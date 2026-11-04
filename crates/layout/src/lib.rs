@@ -235,9 +235,39 @@ pub fn deskew_angle(g: &GrayImage) -> f32 {
     best.0
 }
 
-/// Tight box around the ink inside `bbox`, ignoring components that touch the
-/// box border (ruling-line remains), padded by 3 px of original pixels.
-/// `None` when the cell is empty.
+/// Otsu threshold of a grayscale buffer, and the mean gray levels below / above it.
+pub fn otsu(px: &[u8]) -> (u8, f64, f64) {
+    let mut hist = [0u64; 256];
+    for &p in px {
+        hist[p as usize] += 1;
+    }
+    let total = px.len() as f64;
+    let sum: f64 = hist.iter().enumerate().map(|(i, &c)| i as f64 * c as f64).sum();
+    let (mut sum_b, mut w_b, mut best, mut out) = (0.0, 0.0, -1.0, (127u8, 0.0, 255.0));
+    for (t, &c) in hist.iter().enumerate() {
+        w_b += c as f64;
+        if w_b == 0.0 {
+            continue;
+        }
+        let w_f = total - w_b;
+        if w_f == 0.0 {
+            break;
+        }
+        sum_b += t as f64 * c as f64;
+        let (m_b, m_f) = (sum_b / w_b, (sum - sum_b) / w_f);
+        let between = w_b * w_f * (m_b - m_f).powi(2);
+        if between > best {
+            best = between;
+            out = (t as u8, m_b, m_f);
+        }
+    }
+    out
+}
+
+/// Tight box around the ink inside `bbox` (the crop rules of dev/ml.md (c)):
+/// Otsu inside the cell; components touching the box border (ruling-line remains),
+/// speckle and marks far smaller than the text are ignored; then 3 px of original
+/// pixels are added (never white padding). `None` when the cell is empty.
 pub fn tight_ink(g: &GrayImage, bbox: [u32; 4]) -> Option<[u32; 4]> {
     let [bx, by, bw, bh] = bbox;
     let (bw, bh) = (bw.min(g.width().saturating_sub(bx)), bh.min(g.height().saturating_sub(by)));
@@ -245,40 +275,24 @@ pub fn tight_ink(g: &GrayImage, bbox: [u32; 4]) -> Option<[u32; 4]> {
         return None;
     }
     let sub = image::imageops::crop_imm(g, bx, by, bw, bh).to_image();
-    let mask = binarize(&sub);
+    let (thr, ink_mean, paper_mean) = otsu(sub.as_raw());
+    // No real ink: the two Otsu classes are just paper noise.
+    if paper_mean - ink_mean < 50.0 {
+        return None;
+    }
+    let mask: Vec<bool> = sub.as_raw().iter().map(|&p| p <= thr).collect();
     let (w, h) = (bw as usize, bh as usize);
-    let mut keep = vec![false; w * h];
-    let mut any = false;
-    for [x, y, cw, ch] in components(&mask, w, h) {
-        let touches = x == 0 || y == 0 || x + cw >= w || y + ch >= h;
-        let tiny = cw * ch < 4;
-        if touches || tiny {
-            continue;
-        }
-        for yy in y..y + ch {
-            for xx in x..x + cw {
-                keep[yy * w + xx] = true;
-            }
-        }
-        any = true;
-    }
-    if !any {
+    let comps: Vec<[usize; 4]> =
+        components(&mask, w, h).into_iter().filter(|&[x, y, cw, ch]| !(x == 0 || y == 0 || x + cw >= w || y + ch >= h) && cw * ch >= 6).collect();
+    let band = comps.iter().map(|c| c[3]).max()?;
+    let keep: Vec<[usize; 4]> = comps.into_iter().filter(|c| c[2].max(c[3]) as f64 >= 0.12 * band as f64 && c[2].max(c[3]) >= 3).collect();
+    if keep.is_empty() {
         return None;
     }
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-    for y in 0..h {
-        for x in 0..w {
-            if keep[y * w + x] && mask[y * w + x] {
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x);
-                y1 = y1.max(y);
-            }
-        }
-    }
-    if x1 < x0 {
-        return None;
-    }
+    let x0 = keep.iter().map(|c| c[0]).min()?;
+    let y0 = keep.iter().map(|c| c[1]).min()?;
+    let x1 = keep.iter().map(|c| c[0] + c[2] - 1).max()?;
+    let y1 = keep.iter().map(|c| c[1] + c[3] - 1).max()?;
     let pad = 3;
     let (x0, y0) = (x0.saturating_sub(pad), y0.saturating_sub(pad));
     let (x1, y1) = ((x1 + pad).min(w - 1), (y1 + pad).min(h - 1));
@@ -326,6 +340,21 @@ mod tests {
         let ink = tight_ink(&g, cell).unwrap();
         assert!(ink[0] <= 150 && ink[0] + ink[2] >= 180, "{ink:?}");
         assert_eq!(tight_ink(&g, t[0].cell(3, 3)), None, "empty cell");
+    }
+
+    #[test]
+    fn noise_does_not_grow_the_box() {
+        // Paper noise everywhere (deterministic), one dark word in the middle.
+        let mut g = GrayImage::from_fn(300, 80, |x, y| Luma([215u8.wrapping_add(((x * 7919 + y * 104_729) % 31) as u8)]));
+        for x in 120..180 {
+            for y in 30..50 {
+                g.put_pixel(x, y, Luma([30]));
+            }
+        }
+        let b = tight_ink(&g, [0, 0, 300, 80]).unwrap();
+        assert_eq!(b, [117, 27, 66, 26]);
+        let empty = GrayImage::from_fn(300, 80, |x, y| Luma([215u8.wrapping_add(((x * 7919 + y * 104_729) % 31) as u8)]));
+        assert_eq!(tight_ink(&empty, [0, 0, 300, 80]), None);
     }
 
     #[test]
