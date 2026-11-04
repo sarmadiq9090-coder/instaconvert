@@ -29,6 +29,7 @@ fn router() -> Router<AppState> {
         .route("/docs/{id}/page/{n}", get(page))
         .route("/docs/{id}/crop/{page}/{x}/{y}/{w}/{h}", get(crop))
         .route("/docs/{id}/decide", post(decide))
+        .route("/docs/{id}/user-edit", post(user_edit))
         .route("/docs/{id}/accept-all", post(accept_all))
         .route("/docs/{id}/export/{fmt}", get(export))
         .route("/docs/{id}/save/{fmt}", post(save))
@@ -42,39 +43,113 @@ pub fn err(code: StatusCode, e: &str) -> Response {
 struct ConvertQ {
     name: Option<String>,
     mode: Option<String>,
+    /// Stream `application/x-ndjson` events (also with `Accept: application/x-ndjson`).
+    stream: Option<String>,
+    /// Client-chosen job id for `POST /jobs/{id}/cancel` (`[A-Za-z0-9_-]{1,40}`).
+    job: Option<String>,
 }
 
 fn file_name_only(n: &str) -> String {
     n.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
+/// A valid client job id, or a fresh one.
+pub fn job_id(q: Option<&str>) -> String {
+    match q {
+        Some(j) if !j.is_empty() && j.len() <= 40 && j.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => j.to_string(),
+        _ => {
+            let mut b = [0u8; 8];
+            let _ = getrandom::fill(&mut b);
+            b.iter().map(|x| format!("{x:02x}")).collect()
+        }
+    }
+}
+
+/// `POST /convert?name=&mode=fast|accurate[&stream=1][&job=]` with the file as the body.
+///
+/// Plain: `{id, doc}`. Streaming (`application/x-ndjson`, one JSON per line):
+/// `{ev:"start",pages,job}`, `{ev:"page",i,columns,rows,flags}`…, then
+/// `{ev:"done",id,doc}` or `{ev:"error",error}` (`error`: password, unsupported,
+/// corrupt, too_big, no_pdfium, sandbox, cancelled, internal).
 async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers: HeaderMap, body: Bytes) -> Response {
     if body.is_empty() {
         return err(StatusCode::BAD_REQUEST, "empty");
     }
-    let mode = match q.mode.as_deref() {
+    // The password travels in a header, goes to the worker's stdin, and is dropped.
+    let password = headers.get("x-ic-password").and_then(|v| v.to_str().ok()).map(String::from).filter(|s| !s.is_empty());
+    let job = job_id(q.job.as_deref());
+    let stream = matches!(q.stream.as_deref(), Some("1" | "true")) || headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("application/x-ndjson"));
+    if !stream {
+        return match convert_and_store(&st, body.to_vec(), q.name.as_deref(), q.mode.as_deref(), password, &job, None).await {
+            Ok((id, doc)) => Json(json!({ "id": id, "doc": doc, "job": job })).into_response(),
+            Err((status, code)) => err(status, &code),
+        };
+    }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let (name, mode) = (q.name.clone(), q.mode.clone());
+    tokio::spawn(async move {
+        let r = convert_and_store(&st, body.to_vec(), name.as_deref(), mode.as_deref(), password, &job, Some(tx.clone())).await;
+        let _ = tx.send(match r {
+            Ok((id, doc)) => json!({ "ev": "done", "id": id, "doc": doc }),
+            Err((_, code)) => json!({ "ev": "error", "error": code }),
+        });
+    });
+    let lines = futures_util::stream::unfold(rx, |mut rx| async move {
+        let v = rx.recv().await?;
+        let mut line = v.to_string();
+        line.push('\n');
+        Some((Ok::<_, std::convert::Infallible>(Bytes::from(line)), rx))
+    });
+    ([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], axum::body::Body::from_stream(lines)).into_response()
+}
+
+/// Convert `bytes` in the sandboxed worker and keep the result (also used by
+/// the inbox). Progress events go to `events` (`start` carries the job id).
+/// Errors: (HTTP status, code).
+pub async fn convert_and_store(
+    st: &AppState,
+    bytes: Vec<u8>,
+    name: Option<&str>,
+    mode: Option<&str>,
+    password: Option<String>,
+    job: &str,
+    events: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+) -> Result<(String, Document), (StatusCode, String)> {
+    let mode = match mode {
         Some("accurate") => Mode::Accurate,
         _ => Mode::Fast,
     };
-    // The password travels in a header, goes to the worker's stdin, and is dropped.
-    let password = headers.get("x-ic-password").and_then(|v| v.to_str().ok()).map(String::from).filter(|s| !s.is_empty());
-    let req = worker::Request { name: q.name.as_deref().map(file_name_only), mode, password };
+    let req = worker::Request { name: name.map(file_name_only), mode, password, probe: None };
     let (exe, lib) = (st.worker_exe.clone(), st.lib_dir.clone());
-    let res = tokio::task::spawn_blocking(move || match exe {
-        Some(exe) => worker::convert_in_child(&exe, &body, &req),
-        None => worker::convert_bytes(&body, &req, &lib),
+    let cancel = worker::Cancel::default();
+    st.jobs.convert.lock().unwrap_or_else(|e| e.into_inner()).insert(job.to_string(), cancel.clone());
+    let job2 = job.to_string();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut on_event = |mut ev: serde_json::Value| {
+            if ev["ev"] == "start" {
+                ev["job"] = json!(job2);
+            }
+            if let Some(tx) = &events {
+                let _ = tx.send(ev);
+            }
+        };
+        match exe {
+            Some(exe) => worker::convert_in_child_with(&exe, &bytes, &req, &mut on_event, &cancel),
+            None => worker::convert_bytes_with(&bytes, &req, &lib, &mut on_event),
+        }
     })
     .await;
+    st.jobs.convert.lock().unwrap_or_else(|e| e.into_inner()).remove(job);
     let out = match res {
         Ok(Ok(o)) => o,
-        Ok(Err((code, _detail))) => return err(StatusCode::UNPROCESSABLE_ENTITY, &code),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        Ok(Err((code, _detail))) => return Err((StatusCode::UNPROCESSABLE_ENTITY, code)),
+        Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".into())),
     };
     let id = out.doc.source.sha256[..16].to_string() + &format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % 0xffff);
-    crate::routes::history::record(&st, &id, &out.doc).await;
+    crate::routes::history::record(st, &id, &out.doc).await;
     let doc = out.doc.clone();
     st.docs.lock().await.insert(id.clone(), Arc::new(RwLock::new(Entry::new(out.doc, out.pages))));
-    Json(json!({ "id": id, "doc": doc })).into_response()
+    Ok((id, doc))
 }
 
 async fn entry(st: &AppState, id: &str) -> Option<Arc<RwLock<Entry>>> {
@@ -121,6 +196,39 @@ struct DecideReq {
     raw: Option<String>,
 }
 
+/// Parse what the user typed for `target` (cell, `field/<key>` or `word/<page>/<i>`).
+/// Fields by key: subtotal/vat/total → money; doc_date/invoice_date → date;
+/// vat_rate → money (a trailing % is allowed); anything else → text.
+pub fn parse_for_target(doc: &Document, target: &model::Target, raw: &str) -> Result<model::Value, &'static str> {
+    use model::{Role, Target};
+    let raw = raw.trim();
+    match target {
+        Target::Cell(cref) => {
+            let t = doc.table(&cref.table).ok_or("no such table")?;
+            let col = t.columns.iter().find(|c| c.key == cref.col).ok_or("no such column")?;
+            pipeline::parse_value(col.role, raw, col.cur.as_deref(), true).ok_or("unparsed")
+        }
+        Target::Field(key) => {
+            // The document's currency: the first money column that names one.
+            let cur = doc.tables.iter().flat_map(|t| t.columns.iter()).find(|c| c.role.is_money() && c.cur.is_some()).and_then(|c| c.cur.clone());
+            let role = match key.as_str() {
+                "subtotal" | "vat" | "total" | "vat_rate" => Role::Amount,
+                "doc_date" | "invoice_date" => Role::Date,
+                _ => Role::Details,
+            };
+            let raw = if key == "vat_rate" { raw.trim_end_matches(['%', '٪']).trim() } else { raw };
+            pipeline::parse_value(role, raw, cur.as_deref(), true).ok_or("unparsed")
+        }
+        Target::Word(..) => {
+            if raw.is_empty() {
+                Err("unparsed")
+            } else {
+                Ok(model::Value::Text { s: raw.to_string() })
+            }
+        }
+    }
+}
+
 /// Apply one decision and re-run every check.
 fn apply(doc: &mut Document, r: &DecideReq) -> Result<(), &'static str> {
     let d = match r.action.as_str() {
@@ -130,22 +238,50 @@ fn apply(doc: &mut Document, r: &DecideReq) -> Result<(), &'static str> {
         "edit" => {
             let raw = r.raw.clone().unwrap_or_default();
             let f = doc.flags.iter().find(|f| f.id == r.flag).ok_or("no such flag")?;
-            let cref = f.cell_ref().ok_or("not a cell")?;
-            let t = doc.table(&cref.table).ok_or("no such table")?;
-            let col = t.columns.iter().find(|c| c.key == cref.col).ok_or("no such column")?;
-            let value = pipeline::parse_value(col.role, &raw, col.cur.as_deref(), true).ok_or("unparsed")?;
+            let target = f.target().ok_or("not a cell")?;
+            let value = parse_for_target(doc, &target, &raw)?;
             Decision::Edit { raw, value }
         }
         _ => return Err("bad action"),
     };
-    model::apply_decision(doc, &r.flag, d).map_err(|e| match e {
+    model::apply_decision(doc, &r.flag, d).map_err(decision_err)?;
+    pipeline::revalidate(doc);
+    Ok(())
+}
+
+fn decision_err(e: model::DecisionError) -> &'static str {
+    match e {
         model::DecisionError::NoSuchFlag => "no such flag",
         model::DecisionError::NoSuggestion => "no suggestion",
         model::DecisionError::NotACell => "not a cell",
         model::DecisionError::NoSuchCell => "no such cell",
-    })?;
-    pipeline::revalidate(doc);
-    Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct UserEditReq {
+    /// `t0/r17/amount`, `field/<key>` or `word/<page>/<i>`.
+    target: String,
+    raw: String,
+}
+
+/// F2 on an unflagged target: `model::user_edit` records a `user` flag (undo = reopen it).
+/// Answers `{flag, doc}`.
+async fn user_edit(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<UserEditReq>) -> Response {
+    let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
+    let mut e = e.write().await;
+    let Some(target) = model::Target::parse(&r.target) else { return err(StatusCode::BAD_REQUEST, "bad target") };
+    let value = match parse_for_target(&e.doc, &target, &r.raw) {
+        Ok(v) => v,
+        Err(m) => return err(StatusCode::BAD_REQUEST, m),
+    };
+    match model::user_edit(&mut e.doc, &r.target, r.raw.clone(), value) {
+        Ok(flag) => {
+            pipeline::revalidate(&mut e.doc);
+            Json(json!({ "flag": flag, "doc": e.doc })).into_response()
+        }
+        Err(m) => err(StatusCode::BAD_REQUEST, decision_err(m)),
+    }
 }
 
 async fn decide(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<DecideReq>) -> Response {
@@ -164,15 +300,22 @@ struct AcceptAll {
 }
 
 /// Ctrl+Shift+Enter: accept every open suggestion of one rule (the UI confirms the count first).
+/// Answers `{accepted: [flag ids], skipped: [{id, reason}], doc}`: only flags that were
+/// really accepted are counted.
 async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<AcceptAll>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
     let mut e = e.write().await;
     let ids: Vec<String> = e.doc.flags.iter().filter(|f| f.is_open() && f.check == r.check && f.reason == r.reason && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
-    for id in &ids {
-        let _ = model::apply_decision(&mut e.doc, id, Decision::Accept);
+    let mut accepted = Vec::new();
+    let mut skipped = Vec::new();
+    for id in ids {
+        match model::apply_decision(&mut e.doc, &id, Decision::Accept) {
+            Ok(()) => accepted.push(id),
+            Err(m) => skipped.push(json!({ "id": id, "reason": decision_err(m) })),
+        }
     }
     pipeline::revalidate(&mut e.doc);
-    Json(json!({ "accepted": ids.len(), "doc": e.doc })).into_response()
+    Json(json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc })).into_response()
 }
 
 #[derive(Deserialize)]

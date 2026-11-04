@@ -7,6 +7,11 @@ pub mod state;
 
 pub use state::{AppState, Settings};
 
+/// Parse a user's text for a cell/field/word target (exposed for tests).
+pub fn routes_parse_for_target(doc: &model::Document, target: &model::Target, raw: &str) -> Result<model::Value, &'static str> {
+    routes::docs::parse_for_target(doc, target, raw)
+}
+
 use std::sync::mpsc;
 
 use axum::{Router, extract::DefaultBodyLimit, middleware};
@@ -34,6 +39,22 @@ pub fn app(state: AppState, port: u16) -> Router {
         .layer(DefaultBodyLimit::max(worker::MAX_INPUT))
         .layer(middleware::from_fn_with_state(guard::Guarded { port, token: state.token.clone() }, guard::check))
         .with_state(state)
+}
+
+type ExitHandler = Box<dyn Fn() + Send + Sync>;
+static EXIT: std::sync::OnceLock<ExitHandler> = std::sync::OnceLock::new();
+
+/// How the app quits (the window closes its event loop). Without one
+/// (`--serve`), [`request_exit`] ends the process.
+pub fn set_exit_handler(f: impl Fn() + Send + Sync + 'static) {
+    let _ = EXIT.set(Box::new(f));
+}
+
+pub fn request_exit() {
+    match EXIT.get() {
+        Some(f) => f(),
+        None => std::process::exit(0),
+    }
 }
 
 /// Bind 127.0.0.1:`port` (0 = any) and serve; the bound port is sent on `port_tx`.

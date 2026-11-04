@@ -1,4 +1,6 @@
-//! Shared server state: settings, open documents, the per-launch token.
+//! Shared server state: settings, open documents, the per-launch token, the
+//! inbox of files handed over by Explorer / later launches, background jobs
+//! (update, model downloads) and the event channel the UI listens to.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -100,6 +102,60 @@ impl Images for Entry {
     }
 }
 
+/// A file waiting to be converted (from the command line, Explorer, "Open with").
+#[derive(Debug, Clone, Serialize)]
+pub struct InboxItem {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// The folder's name when the file came from a batch folder.
+    pub batch: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Inbox {
+    items: std::sync::Mutex<Vec<InboxItem>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl Inbox {
+    pub fn list(&self) -> Vec<InboxItem> {
+        self.items.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+    pub fn take(&self, id: &str) -> Option<InboxItem> {
+        let mut v = self.items.lock().ok()?;
+        let i = v.iter().position(|x| x.id == id)?;
+        Some(v.remove(i))
+    }
+    fn push(&self, path: PathBuf, size: u64, batch: Option<String>) -> InboxItem {
+        let n = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let it = InboxItem { id: format!("in{n}"), name, path, size, batch };
+        if let Ok(mut v) = self.items.lock() {
+            v.push(it.clone());
+            // A runaway sender cannot grow it without bound.
+            let excess = v.len().saturating_sub(platform::queue::MAX_FILES);
+            v.drain(..excess);
+        }
+        it
+    }
+}
+
+/// Background jobs' last known state (shown again when the UI reloads).
+#[derive(Default)]
+pub struct Jobs {
+    pub update: std::sync::Mutex<serde_json::Value>,
+    pub models: std::sync::Mutex<serde_json::Map<String, serde_json::Value>>,
+    pub cancel: std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    /// Running conversions by job id (`POST /jobs/{id}/cancel`).
+    pub convert: std::sync::Mutex<HashMap<String, worker::Cancel>>,
+    /// The verified model catalogue (after a refresh).
+    pub catalogue: std::sync::Mutex<Option<Vec<platform::signed::ModelEntry>>>,
+    #[cfg(feature = "updater")]
+    pub available: std::sync::Mutex<Option<platform::update::Available>>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub token: String,
@@ -110,6 +166,10 @@ pub struct AppState {
     pub worker_exe: Option<PathBuf>,
     /// Folder holding pdfium.dll / onnxruntime.dll / models.
     pub lib_dir: PathBuf,
+    pub inbox: Arc<Inbox>,
+    pub jobs: Arc<Jobs>,
+    /// Server-sent events for the UI (`GET /api/app/events`).
+    pub events: tokio::sync::broadcast::Sender<serde_json::Value>,
 }
 
 impl AppState {
@@ -117,7 +177,48 @@ impl AppState {
         let mut b = [0u8; 32];
         getrandom::fill(&mut b).expect("OS random numbers");
         let token = b.iter().map(|x| format!("{x:02x}")).collect();
-        Self { token, settings: Arc::new(RwLock::new(Settings::load(&paths.settings))), paths, docs: Default::default(), worker_exe, lib_dir }
+        let (events, _) = tokio::sync::broadcast::channel(256);
+        Self {
+            token,
+            settings: Arc::new(RwLock::new(Settings::load(&paths.settings))),
+            paths,
+            docs: Default::default(),
+            worker_exe,
+            lib_dir,
+            inbox: Default::default(),
+            jobs: Default::default(),
+            events,
+        }
+    }
+
+    /// Send an event to every connected UI (dropped if none listens).
+    pub fn emit(&self, ev: serde_json::Value) {
+        let _ = self.events.send(ev);
+    }
+
+    /// Check paths handed over by another process and queue them (folders are
+    /// expanded into their convertible files). Returns (accepted, rejected).
+    pub fn enqueue(&self, raw: &[String], cwd: Option<&std::path::Path>) -> (usize, usize) {
+        let (ok, bad) = platform::queue::sanitize(raw, cwd);
+        let mut added = Vec::new();
+        for a in ok {
+            match a.kind {
+                platform::queue::Kind::File => added.push(self.inbox.push(a.path, a.size, None)),
+                platform::queue::Kind::Folder => {
+                    let batch = a.path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    for f in platform::queue::expand_folder(&a.path) {
+                        added.push(self.inbox.push(f.path, f.size, batch.clone()));
+                    }
+                }
+            }
+        }
+        let n = added.len();
+        if n > 0 || !bad.is_empty() {
+            let rejected: Vec<serde_json::Value> =
+                bad.iter().map(|(p, r)| serde_json::json!({ "name": p.rsplit(['\\', '/']).next().unwrap_or(""), "reason": r })).collect();
+            self.emit(serde_json::json!({ "type": "inbox", "items": added, "rejected": rejected }));
+        }
+        (n, bad.len())
     }
 
     pub async fn ui_lang(&self) -> &'static str {
