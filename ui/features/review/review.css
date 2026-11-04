@@ -237,3 +237,103 @@ html[lang="en"] .fly { width: 528px; }
 .lens img { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
 .keys-table td { padding: 4px 10px; }
 .match .next button { white-space: nowrap; }
+
+/* ---- live review layout (final design) ---- */
+.cmd .divider-v { height: 26px; align-self: center; margin: 0 2px; }
+.cmd .file .fi svg { color: var(--bad); }
+.cmd .btn:disabled { opacity: .4; }
+/* The page is always on the physical left (design 3 and 6): RTL reverses the row. */
+html[dir="rtl"] .stage { flex-direction: row-reverse; }
+.ipane .canvas { display: flex; overflow: hidden; }
+.thumbs { overflow-y: auto; }
+button.thumb { border: 0; cursor: pointer; font: inherit; }
+.thumb .w60 { width: 60%; margin-inline-start: auto; }
+.thumb .w70 { width: 70%; }
+.thumb b { font-size: 10px; }
+.thumb b:empty { display: none; }
+.ipane .sheetwrap { display: block; overflow: auto; padding: 0 0 60px; }
+.ipane .bar .boxsw { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.zoom { z-index: 3; }
+.zoom .btn { height: 28px; }
+.zoom .zl { min-width: 44px; text-align: center; }
+.boxes rect.rowsel { fill: rgb(15 111 107 / .10); }
+.boxes .opin circle { fill: var(--warn-icon); stroke: #fff; }
+.boxes .opin text { fill: #fff; font-weight: 700; font-family: var(--font-num); }
+[data-theme="dark"] .boxes .opin text { fill: #2a1a00; }
+.boxes .opin.sel circle { stroke: #111; }
+.rv-filter button { height: 26px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border-radius: 5px; border: 0; background: transparent; font: inherit; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.rv-filter button.on { background: var(--layer-solid); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card), 0 0 0 1px var(--stroke); }
+.rv-filter b { font-weight: 500; font-size: 11.5px; padding: 0 6px; border-radius: 999px; background: var(--subtle-2); }
+.rv-filter b.warn { background: var(--warn-soft); color: var(--warn); }
+.rv-filter b.ok { background: var(--ok-soft); color: var(--ok); }
+.tpane .search { width: 190px; color: var(--text); }
+.grid td.empty { text-align: center; color: var(--text-3); height: 60px; }
+.grid th.chk, .grid td.chk { width: 36px; }
+.grid td.flag .fl { direction: ltr; }
+.grid td .cell-edit { width: 100%; height: 26px; font-family: var(--font-mono); }
+.grid td.cur.flag { box-shadow: inset 0 0 0 2px var(--text), inset 0 0 0 3.5px var(--layer-solid), inset 0 0 0 5px var(--warn-line); }
+
+/* Match bar states: ok (green, only with nothing open), warn (amber), bad (red diff), grey (no total). */
+.match .st.bad { background: var(--bad-soft); color: var(--bad); }
+.match .st.grey { background: var(--subtle-2); color: var(--text-2); }
+.match .st.ok svg { color: var(--ok); }
+.zip button.sg { border: 0; padding: 0; cursor: pointer; }
+.zip .sg.cur { outline: 2px solid var(--text-3); outline-offset: 2px; }
+.match .v.faint { color: var(--text-3); }
+.match .good .v svg { color: var(--ok); }
+
+/* Flag card next to the cell. */
+.tpane .fly { position: absolute; }
+.fly .beak[hidden] { display: none; }
+.fly h4 .x { margin-inline-start: auto; width: 28px; height: 28px; }
+.fly h4 .pin { flex: none; }
+.fly .why .faint { margin-top: 4px; font-size: 12px; }
+.fly .crop { min-height: 74px; }
+.fly .crop .img { filter: none; padding: 4px; }
+.fly .crop .img img { max-height: 90px; }
+.fly .cmp .arrow { font-size: 14px; line-height: 1; height: auto; }
+.fly .chip .num { font-weight: 600; }
+.fly .chip .cf { margin-inline-start: 4px; font-size: 13px; }
+.fly .acts .btn.ok .num { font-weight: 600; }
+.fly .foot { white-space: normal; }
+.lens { display: flex; flex-direction: column; gap: 8px; }
+.lens .cap { font-size: 12px; color: var(--text-2); }
+@media (prefers-reduced-motion: reduce) { .grid td, .fly { transition: none; } }
+
+/* ---- document view (letters, memos, invoices: Document.blocks + fields) ---- */
+.rv-views button { gap: 5px; }
+.docview { flex: 1; min-height: 0; overflow: auto; padding: 18px 26px 120px; position: relative; font-size: 14.5px; line-height: 1.85; }
+.docview .fields { background: var(--layer-alt); border: 1px solid var(--stroke); border-radius: var(--r); padding: 8px 14px 10px; margin-bottom: 16px; }
+.docview .fields h5 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.docview .fields dl { margin: 0; display: grid; grid-template-columns: max-content 1fr max-content 1fr; gap: 4px 12px; align-items: center; }
+.docview .fields dt { color: var(--text-2); font-size: 12.5px; }
+.docview .fields dd { margin: 0; padding: 2px 8px; border-radius: 4px; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: default; }
+.docview .fields dd.flag { background: var(--warn-soft); color: var(--warn); box-shadow: inset 0 0 0 1.5px var(--warn-line); cursor: pointer; }
+.docview .fields dd.cur { box-shadow: inset 0 0 0 2px var(--text), inset 0 0 0 3.5px var(--layer-solid), inset 0 0 0 5px var(--warn-line); }
+.docview .blk { padding: 4px 8px; margin: 0 -8px 6px; border-radius: 6px; unicode-bidi: plaintext; white-space: pre-wrap; cursor: default; }
+.docview .blk.on { background: var(--accent-soft); }
+.docview .blk.al-center { text-align: center; }
+.docview .blk.al-end { text-align: end; }
+.docview .blk.al-justify { text-align: justify; }
+.docview .blk.letterhead { font-weight: 700; font-size: 17px; text-align: center; border-bottom: 1px solid var(--stroke-2); padding-bottom: 8px; margin-bottom: 12px; }
+.docview .blk.heading { font-weight: 700; font-size: 15.5px; }
+.docview .blk.ref_line { font-size: 13px; color: var(--text-2); }
+.docview .blk.signature { text-align: end; font-weight: 600; margin-top: 18px; }
+.docview .blk.footer { font-size: 12px; color: var(--text-3); border-top: 1px solid var(--stroke); padding-top: 6px; margin-top: 18px; }
+.docview .blk-img { display: inline-grid; place-items: center; min-width: 120px; min-height: 60px; border: 1px dashed var(--stroke-2); border-radius: 6px; color: var(--text-3); font-size: 12px; background: var(--paper); }
+.docview .blk-img img { display: block; max-width: 220px; max-height: 120px; }
+.docview mark.flagw { background: var(--warn-soft); color: var(--warn); box-shadow: inset 0 0 0 1.5px var(--warn-line); border-radius: 4px; padding: 1px 4px; font-weight: 600; cursor: pointer; }
+.docview mark.flagw .pin { margin-inline-end: 4px; vertical-align: 1px; }
+.docview mark.flagw.cur { box-shadow: inset 0 0 0 2px var(--text), 0 0 0 2px var(--warn-line); }
+.docview .flagw-pin { border: 0; cursor: pointer; vertical-align: 1px; }
+.boxes rect.blk { fill: transparent; stroke: rgb(61 79 176 / .25); stroke-width: 2; stroke-dasharray: 6 4; }
+.boxes rect.blk.focus { fill: rgb(61 79 176 / .07); stroke: rgb(61 79 176 / .6); }
+/* Review and Processing are full-width work screens (designs 2, 3, 6): feature.json hideNav. */
+.view[data-view="review"], .view[data-view="processing"] { padding-top: 4px; }
+.docview .fixedw { position: relative; box-shadow: inset 0 -2px 0 var(--ok-line); padding: 0 2px; }
+.docview .fields dd.fixed { position: relative; }
+.docview .fields dd.fixed::before { content: ""; position: absolute; top: 0; inset-inline-start: 0; border: 4px solid transparent; border-top-color: var(--ok); border-inline-start-color: var(--ok); }
+.docview .fields dd:not(.flag) { cursor: pointer; }
+.docview .fields dd.cur:not(.flag) { box-shadow: inset 0 0 0 2px var(--accent); }
+.rv-edit-orig { color: var(--text-2); font-size: 13px; margin-bottom: 8px; }
+.modal input.text { width: 100%; }

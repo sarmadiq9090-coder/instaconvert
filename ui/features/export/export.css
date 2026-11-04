@@ -1,0 +1,59 @@
+/* Export dialog, from the approved final design (5-export-ar-light). */
+.modal.ex-dlg { width: 940px; max-width: 94vw; background: var(--layer-alt); border: 1px solid var(--stroke-2); padding: 18px 24px 16px; }
+.ex-top { display: flex; align-items: flex-start; gap: 12px; }
+.ex-top h2 { margin: 0; font-size: 21px; font-weight: 600; }
+.ex-top .sub { color: var(--text-2); font-size: 13px; margin-top: 1px; }
+.ex-top .grow { flex: 1; }
+.ex-top .state { height: 30px; font-size: 13px; padding: 0 12px; font-weight: 600; }
+.ex-sect { font-size: 13px; margin: 12px 0 7px; display: flex; align-items: center; gap: 8px; }
+.ex-sect b { font-weight: 600; }
+.ex-sect .faint { font-size: 12px; }
+.ex-fmts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ex-fmt { position: relative; display: flex; gap: 11px; align-items: center; padding: 9px 12px; border-radius: var(--r); background: var(--layer-solid); border: 1px solid var(--stroke);
+  font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.ex-fmt.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.ex-fmt[disabled] { opacity: .55; cursor: default; }
+.ex-fmt .tile { width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; color: #fff; flex: none; }
+.ex-fmt .tx { min-width: 0; }
+.ex-fmt b { font-size: 14px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; }
+.ex-fmt b small { font: 500 11.5px var(--font-en); color: var(--text-3); }
+.ex-fmt .tx > small { display: block; margin-top: 1px; font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.ex-fmt .tick { position: absolute; top: 8px; inset-inline-end: 8px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+.ex-cols { display: grid; grid-template-columns: 290px 1fr; gap: 14px; }
+.ex-opts { background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: var(--r); padding: 2px 14px; }
+.ex-opt { display: flex; align-items: center; gap: 12px; min-height: 52px; border-bottom: 1px solid var(--stroke); cursor: pointer; }
+.ex-opt:last-child { border-bottom: 0; cursor: default; }
+.ex-opt .tx { flex: 1; font-size: 13px; line-height: 1.35; }
+.ex-opt .tx small { display: block; color: var(--text-3); font-size: 11.5px; }
+.ex-opt .lk { color: var(--text-3); }
+.ex-switch { width: 40px; height: 20px; border-radius: 10px; position: relative; flex: none; cursor: pointer; padding: 0; background: transparent; border: 1px solid var(--text-2); }
+.ex-switch::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-2); }
+.ex-switch.on { background: var(--accent); border-color: var(--accent); }
+.ex-switch.on::after { inset-inline-start: auto; inset-inline-end: 3px; background: var(--layer-solid); }
+.ex-switch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Review-sheet preview: what the reader sees in Excel, without our app (fixed sheet colours). */
+.ex-xl { background: var(--layer-solid); border: 1px solid var(--stroke-2); border-radius: var(--r); overflow: hidden; }
+.ex-xl .xbar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #1f7a45; color: #fff; font-size: 11.5px; font-weight: 600; }
+.ex-xl table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 12px; }
+.ex-xl th, .ex-xl td { border-bottom: 1px solid var(--stroke); padding: 0 8px; height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+.ex-xl th { background: var(--layer-alt); font-weight: 600; font-size: 11.5px; color: var(--text-2); height: 26px; }
+.ex-xl th.c, .ex-xl td.c { width: 38px; text-align: center; }
+.ex-xl th:nth-child(2) { width: 96px; }
+.ex-xl th:nth-child(3), .ex-xl th:nth-child(4) { width: 112px; }
+.ex-xl td.mono { font-size: 12.5px; }
+.ex-xl td.fin { color: var(--ok); font-weight: 600; }
+.ex-xl td.none { color: var(--text-3); text-align: center; }
+.ex-xl .more { font-size: 11.5px; color: var(--text-3); padding: 5px 10px; }
+.modal.ex-dlg .infobar { margin-top: 14px; font-size: 13px; line-height: 1.6; }
+.ex-save { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+.ex-save .k { color: var(--text); font-weight: 600; margin-inline-end: 6px; }
+.ex-status { margin-top: 8px; min-height: 0; font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ex-status:empty { display: none; }
+.ex-status.busy { color: var(--accent); }
+.ex-status.ok { color: var(--ok); }
+.ex-status.bad { color: var(--bad); }
+.ex-status .path { color: var(--text); unicode-bidi: plaintext; }
+.ex-status .manual { flex-basis: 100%; color: var(--text-2); }
+.modal.ex-dlg .acts { align-items: center; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--stroke); }
+.modal.ex-dlg .acts .grow { flex: 1; }

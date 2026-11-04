@@ -1,0 +1,28 @@
+export default {
+  ar: {
+    se_title: "الإعدادات", se_sub: "كل شيء محفوظ على جهازك.",
+    se_lang: "لغة الواجهة", se_lang_auto: "حسب Windows", se_lang_ar: "العربية", se_lang_en: "English",
+    se_theme: "المظهر", se_theme_auto: "حسب Windows", se_theme_light: "فاتح", se_theme_dark: "داكن",
+    se_mode: "طريقة القراءة الافتراضية", se_mode_d: "«سريع» يعمل على أي جهاز بلا تنزيل.",
+    se_export: "التصدير", se_review: "أضِف ورقة «المراجعة» إلى الملفات المصدَّرة", se_review_d: "الأصل والنهائي والسبب وصورة كل خلية معلَّمة",
+    se_history: "السجل", se_history_on: "احفظ سجل التحويلات على هذا الجهاز", se_history_d: "أسماء الملفات والنتائج فقط، لا محتواها",
+    se_keys: "اختصارات لوحة المفاتيح", se_keys_show: "عرض كل الاختصارات",
+    se_about: "حول البرنامج", se_version: "الإصدار {v}", se_schema: "صيغة المستند: {s}", se_free: "مجاني بالكامل · بلا حساب · مفتوح المصدر",
+    se_report: "الإبلاغ عن مشكلة", se_report_d: "صفحة الدعم: {url}", se_crashes: "سجلات أعطال محفوظة على جهازك: {n}",
+    se_releases: "الإصدارات وما الجديد", se_saved: "حُفظ", se_open_link: "فتح",
+    k_open: "فتح ملفات", k_paste: "لصق لقطة شاشة", k_settings: "الإعدادات",
+  },
+  en: {
+    se_title: "Settings", se_sub: "Everything is saved on your PC.",
+    se_lang: "Display language", se_lang_auto: "Follow Windows", se_lang_ar: "العربية", se_lang_en: "English",
+    se_theme: "Theme", se_theme_auto: "Follow Windows", se_theme_light: "Light", se_theme_dark: "Dark",
+    se_mode: "Default reading mode", se_mode_d: "“Fast” works on any PC with no download.",
+    se_export: "Export", se_review: "Add the Review sheet to exported files", se_review_d: "Original, final value, reason and an image of every flagged cell",
+    se_history: "History", se_history_on: "Keep a conversion history on this PC", se_history_d: "File names and results only, not their content",
+    se_keys: "Keyboard shortcuts", se_keys_show: "Show all shortcuts",
+    se_about: "About", se_version: "Version {v}", se_schema: "Document format: {s}", se_free: "Completely free · no account · open source",
+    se_report: "Report a problem", se_report_d: "Support page: {url}", se_crashes: "Crash logs kept on your PC: {n}",
+    se_releases: "Releases and what's new", se_saved: "Saved", se_open_link: "Open",
+    k_open: "Open files", k_paste: "Paste a screenshot", k_settings: "Settings",
+  },
+};
