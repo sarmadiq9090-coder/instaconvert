@@ -1,0 +1,15 @@
+# CC0 (Wikidata). Run each query at https://query.wikidata.org/sparql with Accept: text/csv
+# and save as $D/raw/wikidata/{male,female,cities}.csv (columns ar,en).
+
+# male.csv: male given names written in Arabic script
+SELECT DISTINCT ?ar ?en WHERE { ?n wdt:P31 wd:Q12308941; wdt:P282 wd:Q8196; rdfs:label ?ar. FILTER(LANG(?ar)="ar")
+  OPTIONAL{?n rdfs:label ?en. FILTER(LANG(?en)="en")} } LIMIT 3000
+
+# female.csv: female given names written in Arabic script
+SELECT DISTINCT ?ar ?en WHERE { ?n wdt:P31 wd:Q11879590; wdt:P282 wd:Q8196; rdfs:label ?ar. FILTER(LANG(?ar)="ar")
+  OPTIONAL{?n rdfs:label ?en. FILTER(LANG(?en)="en")} } LIMIT 3000
+
+# cities.csv: cities in Arab-world countries with ar+en labels
+SELECT DISTINCT ?ar ?en WHERE { ?c wdt:P31/wdt:P279* wd:Q515; wdt:P17 ?k.
+  VALUES ?k {wd:Q796 wd:Q851 wd:Q79 wd:Q810 wd:Q858 wd:Q822 wd:Q817 wd:Q843 wd:Q878 wd:Q398 wd:Q842 wd:Q1028 wd:Q262 wd:Q948}
+  ?c rdfs:label ?ar. FILTER(LANG(?ar)="ar") ?c rdfs:label ?en. FILTER(LANG(?en)="en") } LIMIT 3000
