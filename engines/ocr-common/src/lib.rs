@@ -151,6 +151,78 @@ pub fn resize(c: &Crop, nw: u32, nh: u32) -> Vec<f32> {
     r.into_raw().into_iter().map(f32::from).collect()
 }
 
+/// Otsu threshold of a buffer (ink = value ≤ threshold).
+pub fn otsu(px: &[u8]) -> u8 {
+    let mut hist = [0u64; 256];
+    for &p in px {
+        hist[p as usize] += 1;
+    }
+    let total = px.len() as f64;
+    let sum: f64 = hist.iter().enumerate().map(|(i, &c)| i as f64 * c as f64).sum();
+    let (mut sum_b, mut w_b, mut best, mut thr) = (0.0, 0.0, -1.0, 127u8);
+    for (t, &c) in hist.iter().enumerate() {
+        w_b += c as f64;
+        if w_b == 0.0 {
+            continue;
+        }
+        let w_f = total - w_b;
+        if w_f == 0.0 {
+            break;
+        }
+        sum_b += t as f64 * c as f64;
+        let between = w_b * w_f * (sum_b / w_b - (sum - sum_b) / w_f).powi(2);
+        if between > best {
+            best = between;
+            thr = t as u8;
+        }
+    }
+    thr
+}
+
+/// Word spans (x0, x1 exclusive) of a one-line crop, left → right: ink columns separated by
+/// gaps wider than a quarter of the ink height. Each span keeps up to 3 px of original
+/// pixels on both sides (never white padding).
+pub fn word_spans(c: &Crop) -> Vec<(u32, u32)> {
+    let thr = otsu(&c.px);
+    let ink_col: Vec<u32> = (0..c.w).map(|x| (0..c.h).filter(|&y| c.get(x, y) <= thr).count() as u32).collect();
+    let rows: Vec<u32> = (0..c.h).filter(|&y| (0..c.w).any(|x| c.get(x, y) <= thr)).collect();
+    let ink_h = match (rows.first(), rows.last()) {
+        (Some(a), Some(b)) => b - a + 1,
+        _ => return vec![],
+    };
+    let min_gap = (ink_h / 4).max(4);
+    let mut spans: Vec<(u32, u32)> = Vec::new();
+    let (mut start, mut last_ink): (Option<u32>, u32) = (None, 0);
+    for x in 0..c.w {
+        if ink_col[x as usize] > 0 {
+            if let Some(s) = start {
+                if x - last_ink > min_gap {
+                    spans.push((s, last_ink + 1));
+                    start = Some(x);
+                }
+            } else {
+                start = Some(x);
+            }
+            last_ink = x;
+        }
+    }
+    if let Some(s) = start {
+        spans.push((s, last_ink + 1));
+    }
+    spans.into_iter().map(|(a, b)| (a.saturating_sub(3), (b + 3).min(c.w))).collect()
+}
+
+/// Columns `x0..x1` of a crop.
+pub fn sub_crop(c: &Crop, x0: u32, x1: u32) -> Crop {
+    let w = x1 - x0;
+    let mut px = Vec::with_capacity((w * c.h) as usize);
+    for y in 0..c.h {
+        let r = (y * c.w) as usize;
+        px.extend_from_slice(&c.px[r + x0 as usize..r + x1 as usize]);
+    }
+    Crop { w, h: c.h, px }
+}
+
 /// One emitted character.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DChar {
@@ -373,6 +445,22 @@ mod tests {
         let d = ctc_decode(&p, t, c, 0, &v, &|_| true, false);
         assert_eq!(d.text(), "50");
         assert!((d.p_min - 0.55).abs() < 1e-6);
+    }
+
+    #[test]
+    fn words_split_on_wide_gaps() {
+        // Three blobs: 5 px gap (inside a word at height 30) and 40 px gap (between words).
+        let (w, h) = (200u32, 40u32);
+        let mut px = vec![230u8; (w * h) as usize];
+        for (x0, x1) in [(10u32, 40u32), (45, 80), (120, 170)] {
+            for y in 5..35 {
+                for x in x0..x1 {
+                    px[(y * w + x) as usize] = 20;
+                }
+            }
+        }
+        let c = Crop { w, h, px };
+        assert_eq!(word_spans(&c), vec![(7, 83), (117, 173)]);
     }
 
     #[test]

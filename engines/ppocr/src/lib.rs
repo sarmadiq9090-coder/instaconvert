@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use linkme::distributed_slice;
 use model::{ENGINES, Engine, Hints, PageInput, Placement, Read, ReadSink, Slot};
-use ocr_common::{Crop, Decoded, Pool, crop, ctc_decode, numeric_char, resize, visual_to_logical};
+use ocr_common::{Crop, Decoded, Pool, crop, ctc_decode, numeric_char, resize, sub_crop, visual_to_logical, word_spans};
 use ort::value::TensorRef;
 
 /// Model input height.
@@ -109,8 +109,19 @@ pub static V5_AR: Rec = Rec::new("ppocr-v5-ar-rec", "ppocr-v5ar@rapidocr-3.10.0"
 /// What a slot does with a recogniser's output.
 #[derive(Clone, Copy)]
 enum Use {
+    /// Digits and separators only (amounts, serials).
     Number,
+    /// Digits, separators and Latin letters (dates such as "02 Sep 2024").
+    Date,
     Text,
+}
+
+fn date_char(c: char) -> bool {
+    numeric_char(c) || c.is_ascii_alphabetic()
+}
+
+fn has_arabic_letter(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c) || ('\u{0671}'..='\u{06D3}').contains(&c))
 }
 
 struct PpEngine {
@@ -127,18 +138,64 @@ fn read_one(rec: &Rec, usage: Use, c: Option<Crop>) -> Read {
     };
     let r = match usage {
         Use::Number => rec.recognise(&c, &numeric_char),
+        Use::Date => rec.recognise(&c, &date_char),
         Use::Text => rec.recognise(&c, &|_| true),
     };
     match r {
         Ok(d) => {
             let (raw, alts) = match usage {
-                Use::Number => (d.text().trim().to_string(), d.alts(K_ALTS).into_iter().map(|s| s.trim().to_string()).collect()),
+                Use::Number | Use::Date => (d.text().trim().to_string(), d.alts(K_ALTS).into_iter().map(|s| s.trim().to_string()).collect()),
                 Use::Text => (visual_to_logical(&d.text()), vec![]),
             };
-            Read { reader: rec.tag.into(), raw, p_min: d.p_min, alts }
+            let read = Read { reader: rec.tag.into(), raw, p_min: d.p_min, alts };
+            if matches!(usage, Use::Text) && rec.tag == V5_AR.tag && has_arabic_letter(&read.raw) && read.raw.chars().any(|c| c.is_ascii_alphabetic()) {
+                if let Some(m) = read_mixed(&c) {
+                    return m;
+                }
+            }
+            // Latin-only text reads better with the multilingual v6 model (v5-ar is weak on
+            // Latin). Mixed Arabic + Latin stays with v5-ar, which has both scripts.
+            if matches!(usage, Use::Text) && !has_arabic_letter(&read.raw) && rec.tag == V5_AR.tag && V6_SMALL.available() {
+                let latin = read_one(&V6_SMALL, Use::Text, Some(c));
+                if !latin.raw.is_empty() {
+                    return latin;
+                }
+            }
+            read
         }
         Err(_) => Read { reader: rec.tag.into(), raw: String::new(), p_min: 0.0, alts: vec![] },
     }
+}
+
+/// Mixed Arabic + Latin text: word by word, Arabic words with v5-ar and the others with
+/// v6 (better Latin), then visual → logical order over the whole line. `p_min` is the
+/// lowest word's.
+fn read_mixed(c: &Crop) -> Option<Read> {
+    if !V6_SMALL.available() {
+        return None;
+    }
+    let spans = word_spans(c);
+    if spans.len() < 2 {
+        return None;
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut p_min = 1.0f32;
+    for (x0, x1) in spans {
+        let w = sub_crop(c, x0, x1);
+        let a = V5_AR.recognise(&w, &|_| true).ok()?;
+        let (t, p) = if has_arabic_letter(&a.text()) {
+            (a.text(), a.p_min)
+        } else {
+            let l = V6_SMALL.recognise(&w, &|_| true).ok()?;
+            (l.text(), l.p_min)
+        };
+        let t = t.trim().to_string();
+        if !t.is_empty() {
+            words.push(t);
+        }
+        p_min = p_min.min(p);
+    }
+    Some(Read { reader: format!("{}+{}", V5_AR.tag, V6_SMALL.tag), raw: visual_to_logical(&words.join(" ")), p_min, alts: vec![] })
 }
 
 impl Engine for PpEngine {
@@ -158,7 +215,17 @@ impl Engine for PpEngine {
         use rayon::prelude::*;
         let img = page.image.ok_or("ppocr needs page pixels")?;
         self.rec.dict()?;
-        let reads: Vec<(usize, Read)> = page.cells.par_iter().map(|j| (j.idx, read_one(self.rec, self.usage, crop(&img, j.bbox)))).collect();
+        let reads: Vec<(usize, Read)> = page
+            .cells
+            .par_iter()
+            .map(|j| {
+                let usage = match (self.usage, j.role) {
+                    (Use::Number, model::Role::Date) => Use::Date,
+                    (u, _) => u,
+                };
+                (j.idx, read_one(self.rec, usage, crop(&img, j.bbox)))
+            })
+            .collect();
         for (i, r) in reads {
             out.push(i, r);
         }

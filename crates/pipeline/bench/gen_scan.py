@@ -61,10 +61,16 @@ def amount(rng):
     return round(rng.choice([rng.randint(5, 900) * 1000, rng.randint(1000, 99999) + rng.choice([0, 0.25, 0.5, 0.75])]), 2)
 
 
+def chrono(n, rng):
+    """Chronological (month, day) pairs, as on a real statement."""
+    return sorted((rng.randint(1, 12), rng.randint(1, 28)) for _ in range(n))
+
+
 def rows_ar(n, rng, edge=True, mixed=True):
     rows = []
+    md = chrono(n, rng)
     for i in range(1, n + 1):
-        d, m, y = rng.randint(1, 28), rng.randint(1, 12), "2024"
+        (m, d), y = md[i - 1], "2024"
         if edge and i == 5: y = "024"
         date = f"{d:02d}/{m:02d}/{y}"
         if edge and i == 8: date = "45,475.00"
@@ -76,14 +82,15 @@ def rows_ar(n, rng, edge=True, mixed=True):
 
 def rows_en(n, rng):
     rows = []
+    md = chrono(n, rng)
     for i in range(1, n + 1):
-        d, m = rng.randint(1, 28), rng.randint(1, 12)
+        m, d = md[i - 1]
         date = f"{d:02d} {MONTHS[m - 1]} 2024" if rng.random() < 0.2 else f"{d:02d}/{m:02d}/2024"
         rows.append({"serial": str(i), "date": date, "details": rng.choice(DETAILS_EN), "amount": fmt(amount(rng))})
     return rows
 
 
-def draw_table(dr, cx, cols, order, top, rh, header, rows, total_row, indic, lang, fs=46, fsn=40):
+def draw_table(dr, cx, cols, order, top, rh, header, rows, total_row, indic, lang, fs=46, fsn=40, opening_row=None):
     """cols: key -> (x0, x1). Arabic text is shaped RTL by raqm; numbers LTR."""
     def font_for(key, val, bold, is_hdr):
         numeric = key != "details" and not is_hdr
@@ -111,15 +118,16 @@ def draw_table(dr, cx, cols, order, top, rh, header, rows, total_row, indic, lan
                 dr.text(((x0 + x1) // 2, y + rh // 2), text, font=f, fill=0, anchor="mm", direction="rtl" if rtl else "ltr")
 
     row(top, header, True, True)
-    for j, r in enumerate(rows):
+    body = ([opening_row] if opening_row else []) + rows
+    for j, r in enumerate(body):
         row(top + rh * (j + 1), r, False)
     if total_row:
-        row(top + rh * (len(rows) + 1), total_row, True)
+        row(top + rh * (len(body) + 1), total_row, True)
 
 
 def ledger(cx, indic):
     rng = cx.rng
-    rows = rows_ar(25, rng)
+    rows = rows_ar(24, rng)
     opening = 15_000_000.00
     bal = opening
     for r in rows:
@@ -131,10 +139,12 @@ def ledger(cx, indic):
     dr.text((W // 2, 140), "كشف حساب الصندوق لشركة تجريبية", font=cx.font("ar_bold", 50), fill=0, anchor="mm", direction="rtl")
     cols = {"serial": (2210, 2330), "date": (1790, 2210), "details": (980, 1790), "amount": (570, 980), "balance": (150, 570)}
     order = ["serial", "date", "details", "amount", "balance"]
-    hdr = {"serial": "ت", "date": "التاريخ", "details": "التفاصيل", "amount": "المبلغ", "balance": "الرصيد"}
+    # Payments reduce the balance: the column is a debit column ("مدين").
+    hdr = {"serial": "ت", "date": "التاريخ", "details": "التفاصيل", "amount": "مدين", "balance": "الرصيد"}
     tot = {"details": "المجموع", "amount": fmt(total), "balance": fmt(bal)}
-    draw_table(dr, cx, cols, order, 300, 95, hdr, rows, tot, indic, "ar")
-    return img, [table_truth(cols, hdr, rows, tot)]
+    op = {"details": "رصيد سابق", "balance": fmt(opening)}
+    draw_table(dr, cx, cols, order, 300, 95, hdr, rows, tot, indic, "ar", opening_row=op)
+    return img, [table_truth(cols, hdr, rows, tot, op)]
 
 
 def totals(cx, indic):
@@ -173,7 +183,7 @@ def twocol(cx, indic):
 
 def english(cx, indic):
     rng = cx.rng
-    rows = rows_en(25, rng)
+    rows = rows_en(24, rng)
     bal = 2_500_000.00
     for r in rows:
         bal = round(bal + num(r["amount"]), 2)
@@ -186,13 +196,14 @@ def english(cx, indic):
     order = ["serial", "date", "details", "amount", "balance"]
     hdr = {"serial": "No.", "date": "Date", "details": "Description", "amount": "Amount", "balance": "Balance"}
     tot = {"details": "Total", "amount": fmt(total), "balance": fmt(bal)}
-    draw_table(dr, cx, cols, order, 300, 95, hdr, rows, tot, False, "en")
-    return img, [table_truth(cols, hdr, rows, tot)]
+    op = {"details": "Opening balance", "balance": fmt(2_500_000.00)}
+    draw_table(dr, cx, cols, order, 300, 95, hdr, rows, tot, False, "en", opening_row=op)
+    return img, [table_truth(cols, hdr, rows, tot, op)]
 
 
-def table_truth(cols, hdr, rows, tot):
+def table_truth(cols, hdr, rows, tot, opening=None):
     ltr = sorted(cols, key=lambda k: cols[k][0])
-    return {"cols_ltr": ltr, "header": hdr, "rows": rows, "total": tot}
+    return {"cols_ltr": ltr, "header": hdr, "rows": rows, "total": tot, "opening": opening}
 
 
 def degrade(im, kind, seed):

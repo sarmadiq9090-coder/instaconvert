@@ -12,7 +12,7 @@ use numparse::{CurrencyRules, parse_amount};
 use rayon::prelude::*;
 
 use crate::read;
-use crate::roles::{Keywords, has_keyword, role_from_header};
+use crate::roles::{Keywords, has_keyword, near_keyword, role_from_header};
 use crate::text::cell_text;
 use crate::validate::{column_dmy, parse_value, revalidate};
 
@@ -30,11 +30,18 @@ pub(crate) static REASONS: &[model::Reason] = &[
         ar: "طبقة النص في الصفحة {page} غير سليمة؛ قُرئت الصفحة بالتعرف الضوئي",
         en: "The text layer on page {page} is broken; the page was read with OCR",
     },
+    model::Reason {
+        key: "pipe_text_unclear", ar: "النص «{raw}» غير واضح؛ قارنه بالأصل", en: "The text “{raw}” is unclear; compare it with the original"
+    },
     model::Reason { key: "pipe_total_issue", ar: "المجموع المطبوع «{raw}» غير واضح", en: "The printed total “{raw}” is unclear" },
 ];
 
 #[linkme::distributed_slice(model::REASONS)]
 static PIPE_REASONS: &[model::Reason] = REASONS;
+
+/// Below this minimum character probability an OCR'd text cell is flagged.
+/// Calibrated on the synthetic calib split (crates/pipeline/examples/ocr_gate.rs).
+pub const TAU_TEXT: f32 = 0.80;
 
 /// One page as delivered by the PDF/image stage.
 pub struct PageData {
@@ -209,12 +216,33 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                 *kind = RowKind::Subtotal;
             }
         }
-        if let Some((kind, cells)) = rows.iter_mut().rev().find(|(k, c)| *k == RowKind::Data && c.iter().any(|x| !x.raw.is_empty())) {
+        let amount_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money()));
+        if let Some(last) = rows.iter().rposition(|(k, c)| *k == RowKind::Data && c.iter().any(|x| !x.raw.is_empty())) {
+            let cells = &rows[last].1;
             let l: String = cells.iter().zip(&roles).filter(|(_, r)| !r.is_money()).map(|(c, _)| c.raw.as_str()).collect::<Vec<_>>().join(" ");
-            if has_keyword(&l, Keywords::TOTAL) {
+            // A total row: its label (tolerating one OCR slip), or, with no serial and no
+            // date, an amount that is exactly the sum of the rows above it.
+            let sums_up = || -> bool {
+                let Some(ai) = amount_col else { return false };
+                let ids_empty = cells.iter().zip(&roles).filter(|(_, r)| matches!(r, Role::Serial | Role::Date)).all(|(c, _)| c.raw.trim().is_empty());
+                let parse = |s: &str| parse_amount(s, CurrencyRules { decimals: 6 }).ok().filter(|a| a.issues.is_empty()).map(|a| a.money);
+                let Some(want) = parse(&cells[ai].raw) else { return false };
+                let mut sum = model::Money::default();
+                for (k, c) in &rows[..last] {
+                    if *k != RowKind::Data || c[ai].raw.trim().is_empty() {
+                        continue;
+                    }
+                    match parse(&c[ai].raw).and_then(|m| sum.checked_add(m).ok()) {
+                        Some(s) => sum = s,
+                        None => return false,
+                    }
+                }
+                ids_empty && last > 1 && sum.same_value(want)
+            };
+            if near_keyword(&l, Keywords::TOTAL) || sums_up() {
+                let (kind, cells) = &mut rows[last];
                 *kind = RowKind::Subtotal;
-                let i = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money()));
-                total = i.map(|i| (cells[i].raw.clone(), cells[i].bbox));
+                total = amount_col.map(|i| (cells[i].raw.clone(), cells[i].bbox));
             }
         }
         // Drop trailing fully empty rows (ruled but unused lines on the form).
@@ -429,6 +457,21 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
             for r in &mut table.rows {
                 if let Some(c) = r.cells.get_mut(ci) {
                     c.value = parse_value(col.role, &c.raw, col.cur.as_deref(), dmy);
+                }
+            }
+        }
+        // Text the OCR is unsure of is flagged with its crop, never guessed (warn: it cannot
+        // change a number).
+        for r in &table.rows {
+            for (c, col) in r.cells.iter().zip(&table.columns) {
+                if matches!(col.role, Role::Details | Role::Other)
+                    && let Some(rd) = c.reads.first()
+                    && rd.reader != "text-layer"
+                    && !c.raw.trim().is_empty()
+                    && rd.p_min < TAU_TEXT
+                {
+                    let at = model::CellRef::new(&table.id, &r.id, &c.col);
+                    flags.push(Flag::new("pipeline", "pipe_text_unclear").at(&at).crop(c.crop_ref.as_ref()).arg("raw", &c.raw).warn());
                 }
             }
         }

@@ -246,7 +246,8 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
         let colmap: BTreeMap<String, Option<String>> = keys
             .iter()
             .map(|k| {
-                let role = role_of(k);
+                let header = tt["header"][k].as_str().unwrap_or("");
+                let role = pipeline::role_from_header(header).unwrap_or_else(|| role_of(k));
                 let c = pt.columns.iter().find(|c| c.role == role && !used.contains(&c.key)).map(|c| c.key.clone());
                 if let Some(c) = &c {
                     used.push(c.clone());
@@ -347,7 +348,12 @@ fn dump(dir: &Path, id: &str) -> ExitCode {
         }
     };
     let src = Source { sha256: id.into(), kind: SourceKind::Scan, pages: 1, locked: false, name: None };
-    let (doc, _) = convert(&[PageData { i: 0, dpi: 300, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src });
+    let (doc, imgs) = convert(&[PageData { i: 0, dpi: 300, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src });
+    if let Some(p) = std::env::var_os("DUMP_PAGE")
+        && let Some(i) = imgs.first()
+    {
+        let _ = i.save(p);
+    }
     for t in &doc.tables {
         println!("== {} {:?} cols {:?}", t.id, t.shape, t.columns.iter().map(|c| (c.key.as_str(), c.header.as_deref().unwrap_or(""))).collect::<Vec<_>>());
         for r in &t.rows {
@@ -356,9 +362,10 @@ fn dump(dir: &Path, id: &str) -> ExitCode {
                 .iter()
                 .map(|c| {
                     format!(
-                        "{}={:?} [{}]",
+                        "{}={:?} {:?} [{}]",
                         c.col,
                         c.raw,
+                        c.crop_ref.as_ref().map(|r| r.bbox).unwrap_or_default(),
                         c.reads.iter().map(|x| format!("{}:{:?}@{:.2}", &x.reader[..6.min(x.reader.len())], x.raw, x.p_min)).collect::<Vec<_>>().join(" ")
                     )
                 })
