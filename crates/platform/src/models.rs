@@ -40,7 +40,7 @@ pub fn manifest_urls() -> (String, String) {
     }
 }
 
-/// The verified model list for this version.
+/// The signature-checked model list for this version.
 pub fn catalogue(t: &dyn Transport) -> Result<Vec<ModelEntry>, CatalogueError> {
     let keys = signed::trusted_keys();
     if keys.is_empty() {
@@ -79,7 +79,7 @@ impl std::fmt::Display for CatalogueError {
 struct Index(BTreeMap<String, (u64, u64, String)>);
 
 fn index_path(dir: &Path) -> PathBuf {
-    dir.join(".verified.json")
+    dir.join(".hashes.json")
 }
 
 fn load(dir: &Path) -> Index {

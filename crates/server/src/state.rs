@@ -150,7 +150,7 @@ pub struct Jobs {
     pub cancel: std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     /// Running conversions by job id (`POST /jobs/{id}/cancel`).
     pub convert: std::sync::Mutex<HashMap<String, worker::Cancel>>,
-    /// The verified model catalogue (after a refresh).
+    /// The signature-checked model catalogue (after a refresh).
     pub catalogue: std::sync::Mutex<Option<Vec<platform::signed::ModelEntry>>>,
     #[cfg(feature = "updater")]
     pub available: std::sync::Mutex<Option<platform::update::Available>>,

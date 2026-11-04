@@ -5,7 +5,7 @@
 //! - `http://127.0.0.1:<port>` / `http://localhost:<port>` only when a dev feed
 //!   (`INSTACONVERT_UPDATE_FEED`) is set; `file:///` always (tests, CI feeds).
 //!   Integrity never depends on the transport: every byte is checked against
-//!   a sha256 from a minisign-verified manifest.
+//!   a sha256 from a manifest whose minisign signature was checked.
 //! - [`download_resumable`] keeps `<dest>.part`, resumes with `Range`, checks
 //!   size and sha256 and only then renames into place.
 //!

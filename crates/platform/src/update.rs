@@ -3,7 +3,7 @@
 //! 1. **Check** (only when the user asks): the newest GitHub release (pre-releases
 //!    included while we are in beta) that carries `instaconvert-manifest.json`
 //!    and its `.minisig` and is newer than this build; or the manifest at
-//!    `INSTACONVERT_UPDATE_FEED` (tests, CI). The manifest is minisign-verified
+//!    `INSTACONVERT_UPDATE_FEED` (tests, CI). The manifest's minisign signature is checked
 //!    ([`crate::signed`], fails closed without a trusted key) and compared
 //!    with the files on disk by sha256: only changed files are downloaded.
 //! 2. **Stage**: every changed file goes to `.update\<version>\<path>` next to
@@ -169,7 +169,7 @@ pub fn check(t: &dyn Transport, exe_dir: &Path) -> Result<Option<Available>, Err
     plan(m, exe_dir)
 }
 
-/// The changed files of a verified manifest, or `None` if it is not newer.
+/// The changed files of a signature-checked manifest, or `None` if it is not newer.
 pub fn plan(m: Manifest, exe_dir: &Path) -> Result<Option<Available>, Error> {
     if !version::is_newer(&m.version, version::CURRENT) {
         return Ok(None);
