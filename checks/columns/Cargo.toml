@@ -1,0 +1,16 @@
+[package]
+name = "check-columns"
+description = "Columns: role vs content type, mirrored RTL columns, header vs role"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "check-words"
+description = "Amount in words vs figures (tafqit): printed total, column sum, invoice total"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+tafqit = { path = "../../crates/tafqit" }
+
+[lints]
+workspace = true

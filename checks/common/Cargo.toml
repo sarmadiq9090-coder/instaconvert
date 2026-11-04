@@ -1,0 +1,17 @@
+[package]
+name = "check-common"
+description = "Helpers shared by checks (fields, money of cells, flags on fields); not a check itself"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Not a registration: `cargo xtask sync` skips crates with this marker.
+[package.metadata.instaconvert]
+registers = false
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+
+[lints]
+workspace = true

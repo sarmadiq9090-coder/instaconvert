@@ -1,0 +1,16 @@
+[package]
+name = "check-duplicates"
+description = "Rows repeated across overlapping statements (other table or page)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "check-text-order"
+description = "Text-layer order: low order score, reversed digits, visual-order Arabic, presentation forms"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+
+
+[lints]
+workspace = true

@@ -1,0 +1,250 @@
+//! Invoices. Flags only; no line, total or rate is ever recomputed into the document.
+//! - each line: quantity × unit price = line total (rounded to the line total's decimals);
+//! - the lines' tax column uses one rate;
+//! - subtotal = Σ line totals; subtotal + VAT = total; VAT = subtotal × rate;
+//! - the invoice has a number and a readable date.
+
+use check_common::{cell_money, clean_money, column_sum, currency, field, field_flag, field_money, field_raw};
+use linkme::distributed_slice;
+use model::walk::display_text;
+use model::{CHECKS, CellRef, Check, Document, Flag, Money, Reason, Role, RowKind};
+use numparse::parse_date;
+
+pub struct Invoice;
+
+#[distributed_slice(CHECKS)]
+static INVOICE: &dyn Check = &Invoice;
+
+static REASONS: &[Reason] = &[
+    Reason {
+        key: "inv_line",
+        ar: "الكمية {qty} × السعر {price} = {expected}، لكن المجموع في السطر «{raw}»",
+        en: "Quantity {qty} × price {price} = {expected}, but the line total is “{raw}”",
+    },
+    Reason {
+        key: "inv_vat_lines", ar: "نسب الضريبة في الأسطر غير متساوية ({rates})", en: "The lines use different tax rates ({rates})"
+    },
+    Reason {
+        key: "inv_subtotal",
+        ar: "المجموع قبل الضريبة «{raw}» لا يساوي مجموع الأسطر {expected}",
+        en: "The subtotal “{raw}” does not equal the sum of the lines {expected}",
+    },
+    Reason {
+        key: "inv_total",
+        ar: "الإجمالي «{raw}» لا يساوي المجموع قبل الضريبة + الضريبة = {expected}",
+        en: "The total “{raw}” does not equal subtotal + VAT = {expected}",
+    },
+    Reason {
+        key: "inv_vat_rate",
+        ar: "الضريبة «{raw}» لا تساوي {rate}٪ من المجموع قبل الضريبة = {expected}",
+        en: "The VAT “{raw}” is not {rate}% of the subtotal = {expected}",
+    },
+    Reason { key: "inv_no_number", ar: "لم يُعثر على رقم الفاتورة", en: "The invoice number was not found" },
+    Reason { key: "inv_no_date", ar: "لم يُعثر على تاريخ الفاتورة", en: "The invoice date was not found" },
+    Reason { key: "inv_bad_date", ar: "تعذّرت قراءة تاريخ الفاتورة «{raw}»", en: "Could not read the invoice date “{raw}”" },
+];
+
+/// Round half away from zero to `scale` decimals.
+fn round_to(m: Money, scale: u8) -> Option<Money> {
+    if m.scale <= scale {
+        return m.rescale(scale).ok();
+    }
+    let k = 10i128.checked_pow(u32::from(m.scale - scale))?;
+    let (q, r) = (m.minor / k, m.minor % k);
+    let q = if r.abs() * 2 >= k { q + m.minor.signum() } else { q };
+    Some(Money::new(q, scale))
+}
+
+fn mul(a: Money, b: Money) -> Option<Money> {
+    let s = a.scale.checked_add(b.scale)?;
+    let m = Money::new(a.minor.checked_mul(b.minor)?, s);
+    if s > 6 { round_to(m, 6) } else { Some(m) }
+}
+
+/// A percentage like "15%", "١٥٪", "15": the number, as Money.
+fn rate_of(raw: &str) -> Option<Money> {
+    let s: String = raw.chars().filter(|c| !matches!(c, '%' | '٪')).collect();
+    clean_money(s.trim(), Some("ANY"))
+}
+
+pub fn is_invoice(doc: &Document) -> bool {
+    doc.fields.iter().any(|f| f.key.starts_with("invoice_") || matches!(f.key.as_str(), "subtotal" | "vat" | "vat_rate"))
+        || doc.tables.iter().any(|t| t.column(Role::Quantity).is_some() && t.column(Role::UnitPrice).is_some())
+}
+
+impl Check for Invoice {
+    fn id(&self) -> &'static str {
+        "invoice"
+    }
+    fn reasons(&self) -> &'static [Reason] {
+        REASONS
+    }
+    fn run(&self, doc: &Document) -> Vec<Flag> {
+        let mut out = Vec::new();
+        if !is_invoice(doc) {
+            return out;
+        }
+        let cur = currency(doc);
+        let mut lines_sum: Option<Money> = None;
+        for t in &doc.tables {
+            let (Some(q), Some(p), Some(a)) = (t.column(Role::Quantity), t.column(Role::UnitPrice), t.column(Role::Amount)) else { continue };
+            let tax = t.column(Role::Tax);
+            let mut rates: Vec<(Money, String)> = Vec::new();
+            for r in t.rows.iter().filter(|r| r.kind == RowKind::Data) {
+                let get = |k: &str| r.cell(k).and_then(|c| cell_money(c, Some("ANY")));
+                let (Some(qv), Some(pv), Some(av)) = (get(&q.key), get(&p.key), get(&a.key)) else { continue };
+                let Some(expected) = mul(qv, pv).and_then(|e| round_to(e, av.scale)) else { continue };
+                let araw = r.cell(&a.key).map(display_text).unwrap_or("");
+                if !expected.same_value(av) {
+                    out.push(
+                        Flag::new("invoice", "inv_line")
+                            .at(&CellRef::new(&t.id, &r.id, &a.key))
+                            .crop(r.cell(&a.key).and_then(|c| c.crop_ref.as_ref()))
+                            .arg("qty", r.cell(&q.key).map(display_text).unwrap_or(""))
+                            .arg("price", r.cell(&p.key).map(display_text).unwrap_or(""))
+                            .arg("expected", numparse::format_like(araw, expected))
+                            .arg("raw", araw)
+                            .impact(av.checked_sub(expected).map(|d| d.minor_string()).unwrap_or_default()),
+                    );
+                }
+                if let Some(tc) = tax
+                    && let Some(tv) = get(&tc.key)
+                    && av.minor != 0
+                    && tv.minor != 0
+                {
+                    // Rate in basis points: tax / amount × 10000.
+                    let (ta, aa) = (tv.rescale(6).ok(), av.rescale(6).ok());
+                    if let (Some(ta), Some(aa)) = (ta, aa) {
+                        rates.push((Money::new(ta.minor * 10_000 / aa.minor, 0), r.cell(&tc.key).map(display_text).unwrap_or("").to_string()));
+                    }
+                }
+            }
+            // Different rates by more than half a percentage point (50 bp).
+            if let (Some(lo), Some(hi)) = (rates.iter().map(|r| r.0.minor).min(), rates.iter().map(|r| r.0.minor).max())
+                && hi - lo > 50
+            {
+                let list: Vec<String> = {
+                    let mut v: Vec<i128> = rates.iter().map(|r| r.0.minor).collect();
+                    v.sort_unstable();
+                    v.dedup();
+                    v.iter().map(|bp| format!("{}.{:02}%", bp / 100, bp % 100)).collect()
+                };
+                out.push(Flag::new("invoice", "inv_vat_lines").on_table(&t.id).arg("rates", list.join("، ")).warn());
+            }
+            lines_sum = match (lines_sum, column_sum(t, Role::Amount)) {
+                (None, s) => s,
+                (Some(a), Some(b)) => a.checked_add(b).ok(),
+                (Some(_), None) => None,
+            };
+        }
+        let sub = field(doc, "subtotal");
+        let vat = field(doc, "vat");
+        let total = field(doc, "total");
+        let sv = sub.and_then(|f| field_money(f, cur));
+        let vv = vat.and_then(|f| field_money(f, cur));
+        if let (Some(f), Some(s), Some(l)) = (sub, sv, lines_sum)
+            && !s.same_value(l)
+        {
+            out.push(
+                field_flag("invoice", "inv_subtotal", f)
+                    .arg("expected", numparse::format_like(field_raw(f), l))
+                    .impact(s.checked_sub(l).map(|d| d.minor_string()).unwrap_or_default()),
+            );
+        }
+        if let (Some(f), Some(tv)) = (total, total.and_then(|f| field_money(f, cur))) {
+            // Subtotal + VAT; with no VAT line, the subtotal (or the lines) must be the total.
+            let expected = match (sv.or(lines_sum), vv) {
+                (Some(s), Some(v)) => s.checked_add(v).ok(),
+                (Some(s), None) if vat.is_none() => Some(s),
+                _ => None,
+            };
+            if let Some(e) = expected
+                && !e.same_value(tv)
+            {
+                out.push(
+                    field_flag("invoice", "inv_total", f)
+                        .arg("expected", numparse::format_like(field_raw(f), e))
+                        .impact(tv.checked_sub(e).map(|d| d.minor_string()).unwrap_or_default()),
+                );
+            }
+        }
+        if let (Some(f), Some(v), Some(s), Some(rate)) = (vat, vv, sv.or(lines_sum), field(doc, "vat_rate").and_then(|r| rate_of(field_raw(r))))
+            && let Some(e) = mul(s, rate).map(|m| Money::new(m.minor, m.scale + 2)).and_then(|m| round_to(m, v.scale))
+            && (e.checked_sub(v).map_or(true, |d| d.minor.abs() > 1))
+        {
+            out.push(field_flag("invoice", "inv_vat_rate", f).arg("rate", rate).arg("expected", numparse::format_like(field_raw(f), e)));
+        }
+        match field(doc, "invoice_no") {
+            Some(f) if field_raw(f).chars().any(|c| c.is_ascii_digit() || ('٠'..='٩').contains(&c)) => {}
+            Some(f) => out.push(field_flag("invoice", "inv_no_number", f).warn()),
+            None => out.push(Flag::new("invoice", "inv_no_number").warn()),
+        }
+        match field(doc, "invoice_date") {
+            Some(f) if parse_date(field_raw(f), true).is_err() && parse_date(field_raw(f), false).is_err() => {
+                out.push(field_flag("invoice", "inv_bad_date", f))
+            }
+            Some(_) => {}
+            None => out.push(Flag::new("invoice", "inv_no_date").warn()),
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::Field;
+    use model::Shape;
+    use model::build::{doc, table};
+
+    fn invoice(lines: &[&[&str]], fields: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+        let t = table(
+            "t0",
+            Shape::NoTotal,
+            &[("details", Role::Details), ("qty", Role::Quantity), ("price", Role::UnitPrice), ("amount", Role::Amount), ("tax", Role::Tax)],
+            lines,
+        );
+        let mut d = doc(vec![t]);
+        d.fields = fields.iter().map(|(k, v)| Field { key: (*k).into(), raw: (*v).into(), ..Default::default() }).collect();
+        Invoice.run(&d).into_iter().map(|f| (f.reason, f.cell)).collect()
+    }
+
+    const OK_FIELDS: [(&str, &str); 6] =
+        [("invoice_no", "INV-0042"), ("invoice_date", "04/11/2026"), ("subtotal", "100,000"), ("vat_rate", "15%"), ("vat", "15,000"), ("total", "115,000")];
+
+    #[test]
+    fn consistent_invoice_is_silent() {
+        let lines: &[&[&str]] = &[&["ورق", "10", "5,000", "50,000", "7,500"], &["حبر", "2", "25,000", "50,000", "7,500"]];
+        assert!(invoice(lines, &OK_FIELDS).is_empty(), "{:?}", invoice(lines, &OK_FIELDS));
+    }
+
+    #[test]
+    fn every_inconsistency_is_a_flag() {
+        let lines: &[&[&str]] = &[&["ورق", "10", "5,000", "55,000", "7,500"], &["حبر", "2", "25,000", "50,000", "5,000"]];
+        let fields =
+            [("invoice_no", "رقم"), ("invoice_date", "32/13/2026"), ("subtotal", "100,000"), ("vat_rate", "15%"), ("vat", "14,000"), ("total", "116,000")];
+        let r = invoice(lines, &fields);
+        let has = |k: &str, at: Option<&str>| r.iter().any(|(a, b)| a == k && b.as_deref() == at);
+        assert!(has("inv_line", Some("t0/r0/amount")), "{r:?}");
+        assert!(has("inv_vat_lines", Some("t0")));
+        assert!(has("inv_subtotal", Some("field/subtotal")), "lines add to 105,000");
+        assert!(has("inv_total", Some("field/total")));
+        assert!(has("inv_vat_rate", Some("field/vat")));
+        assert!(has("inv_no_number", Some("field/invoice_no")));
+        assert!(has("inv_bad_date", Some("field/invoice_date")));
+    }
+
+    #[test]
+    fn rounding_and_missing_fields() {
+        // 3 × 33.333 = 99.999 → 100.00 on a 2-decimal line total.
+        let lines: &[&[&str]] = &[&["خدمة", "3", "33.333", "100.00", ""]];
+        let r = invoice(lines, &[]);
+        assert_eq!(r, vec![("inv_no_number".to_string(), None), ("inv_no_date".to_string(), None)]);
+    }
+
+    #[test]
+    fn not_an_invoice_is_not_checked() {
+        let d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["1"]])]);
+        assert!(Invoice.run(&d).is_empty());
+    }
+}
