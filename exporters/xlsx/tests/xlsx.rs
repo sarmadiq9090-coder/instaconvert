@@ -36,3 +36,95 @@ fn rtl_typed_cells_formula_guard_and_review() {
     let wbx = part(&out, "xl/workbook.xml");
     assert!(wbx.contains("name=\"البيانات\"") && wbx.contains("name=\"مراجعة\""));
 }
+
+struct Crops;
+impl model::Images for Crops {
+    fn crop_png(&self, c: &model::CropRef) -> Option<Vec<u8>> {
+        let g = image::GrayImage::from_pixel(c.bbox[2], c.bbox[3], image::Luma([60]));
+        let mut out = Vec::new();
+        g.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+        Some(out)
+    }
+    fn page_png(&self, _: u32) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The Review sheet shows the cell crop next to original, value used and reason; openpyxl
+/// reads the workbook back (skipped when not installed).
+#[test]
+fn review_sheet_has_crop_images() {
+    let tb = table("t0", Shape::NoTotal, &[("d", Role::Details), ("a", Role::Amount)], &[&["سحب", "35.13"]]);
+    let mut d = doc(vec![tb]);
+    let crop = model::CropRef { page: 0, bbox: [10, 10, 190, 44], sha256: None };
+    let mut f = Flag::new("x", "num_unparsed").at(&model::CellRef::new("t0", "r0", "a")).crop(Some(&crop));
+    f.id = "f0".into();
+    d.flags.push(f);
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::Ar, review: true, images: Some(&Crops) }, &mut out).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&out)).unwrap();
+    assert!(z.by_name("xl/media/image1.png").is_ok(), "crop embedded");
+    drop(z);
+    let review = part(&out, "xl/worksheets/sheet2.xml");
+    assert!(review.contains("<drawing "), "{review}");
+    let p = std::env::temp_dir().join(format!("ic-xlsx-{}.xlsx", std::process::id()));
+    std::fs::write(&p, &out).unwrap();
+    let py = "import sys,openpyxl\nwb=openpyxl.load_workbook(sys.argv[1])\nws=wb.worksheets[1]\nprint(len(ws._images), ws['B4'].value, ws['C4'].value)";
+    match std::process::Command::new("python3").args(["-I", "-c", py]).arg(&p).output() {
+        Ok(o) if o.status.success() => assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "1 35.13 35.13"),
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains("No module named") => eprintln!("openpyxl missing: skipped"),
+        Ok(o) => panic!("openpyxl: {}", String::from_utf8_lossy(&o.stderr)),
+        Err(_) => eprintln!("python3 missing: skipped"),
+    }
+    let _ = std::fs::remove_file(&p);
+}
+
+/// Invoice fields get their own sheet; a fixed field shows the value used and the
+/// original; a flag on `field/<key>` shows both in the Review sheet.
+#[test]
+fn fields_sheet_and_field_flags() {
+    let mut d = doc(vec![]);
+    d.fields = vec![
+        model::Field { key: "invoice_no".into(), raw: "INV-0042".into(), ..Default::default() },
+        model::Field {
+            key: "total".into(),
+            raw: "118,000".into(),
+            value: Some(model::Value::Money { minor: "118000".into(), scale: 0 }),
+            fix: Some(model::Fix {
+                original: "118,000".into(),
+                value: model::Value::Money { minor: "115000".into(), scale: 0 },
+                raw: "115,000".into(),
+                reason: "inv_total_mismatch".into(),
+                by: model::FixBy::User,
+            }),
+            ..Default::default()
+        },
+    ];
+    let mut f = Flag::new("invoice", "inv_total_mismatch").on_table("field/total");
+    f.id = "f0".into();
+    d.flags.push(f);
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::Ar, review: true, images: None }, &mut out).unwrap();
+    let wbx = part(&out, "xl/workbook.xml");
+    assert!(wbx.contains("name=\"الحقول\""), "{wbx}");
+    let shared = part(&out, "xl/sharedStrings.xml");
+    assert!(shared.contains("رقم الفاتورة") && shared.contains("INV-0042") && shared.contains("118,000") && shared.contains("115,000"));
+    // Typed money for the fixed total.
+    let fields = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(fields.contains("<v>115000</v>"), "{fields}");
+}
+
+/// A letter (blocks, no tables): its lines go to a Text sheet as plain strings.
+#[test]
+fn letter_text_sheet() {
+    use model::{Block, BlockAlign, BlockKind};
+    let b = |kind, text: &str| Block { page: 0, kind, text: text.into(), bbox: None, align: BlockAlign::Start, table: None, crop_ref: None };
+    let mut d = doc(vec![]);
+    d.blocks = vec![b(BlockKind::Letterhead, "وزارة التجربة"), b(BlockKind::Paragraph, "=1+1 نص الكتاب\nالسطر الثاني")];
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::Ar, review: false, images: None }, &mut out).unwrap();
+    assert!(part(&out, "xl/workbook.xml").contains("name=\"النص\""));
+    let s = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(!s.contains("<f>"), "text is never a formula");
+    assert!(part(&out, "xl/sharedStrings.xml").contains("السطر الثاني"));
+}

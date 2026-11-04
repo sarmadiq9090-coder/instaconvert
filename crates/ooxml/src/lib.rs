@@ -5,6 +5,27 @@
 
 use std::io::{Cursor, Write};
 
+use model::Reason;
+
+/// Labels for named fields and the words the exporters share for them.
+static FIELD_REASONS: &[Reason] = &[
+    Reason { key: "exp_fields", ar: "الحقول", en: "Fields" },
+    Reason { key: "exp_text", ar: "النص", en: "Text" },
+    Reason { key: "exp_field", ar: "الحقل", en: "Field" },
+    Reason { key: "fld_ref_no", ar: "العدد", en: "Reference no." },
+    Reason { key: "fld_doc_date", ar: "التاريخ", en: "Date" },
+    Reason { key: "fld_invoice_no", ar: "رقم الفاتورة", en: "Invoice no." },
+    Reason { key: "fld_invoice_date", ar: "تاريخ الفاتورة", en: "Invoice date" },
+    Reason { key: "fld_subtotal", ar: "المجموع قبل الضريبة", en: "Subtotal" },
+    Reason { key: "fld_vat", ar: "الضريبة", en: "VAT" },
+    Reason { key: "fld_vat_rate", ar: "نسبة الضريبة", en: "VAT rate" },
+    Reason { key: "fld_total", ar: "الإجمالي", en: "Total" },
+    Reason { key: "fld_words", ar: "المبلغ كتابةً", en: "Amount in words" },
+];
+
+#[linkme::distributed_slice(model::REASONS)]
+static FIELD_REASONS_REG: &[Reason] = FIELD_REASONS;
+
 pub fn is_arabic(c: char) -> bool {
     matches!(c, '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
         && !matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' | '\u{066B}' | '\u{066C}')
@@ -60,6 +81,29 @@ pub fn runs(s: &str) -> Vec<(bool, String)> {
         }
     }
     out
+}
+
+/// What a Review row shows for a flag: (where, original as read, value used). Works for
+/// cells, fields (`field/<key>`) and words (`word/<page>/<index>`); the value used is the
+/// fix when there is one, so the original is always next to it.
+pub fn review_texts(doc: &model::Document, f: &model::Flag) -> (String, String, String) {
+    use model::Target;
+    let at = f.cell.clone().unwrap_or_default();
+    match f.target() {
+        Some(Target::Cell(r)) => match doc.cell(&r) {
+            Some(c) => (at, c.raw.clone(), model::walk::display_text(c).to_string()),
+            None => (at, String::new(), String::new()),
+        },
+        Some(Target::Field(k)) => match doc.fields.iter().find(|x| x.key == k) {
+            Some(x) => (at, x.raw.clone(), x.fix.as_ref().map_or(x.raw.clone(), |fx| fx.raw.clone())),
+            None => (at, String::new(), String::new()),
+        },
+        Some(Target::Word(p, i)) => match doc.pages.iter().find(|pg| pg.i == p).and_then(|pg| pg.words.get(i)) {
+            Some(w) => (at, w.text.clone(), w.fix.as_ref().map_or(w.text.clone(), |fx| fx.raw.clone())),
+            None => (at, String::new(), String::new()),
+        },
+        None => (at, String::new(), String::new()),
+    }
 }
 
 /// A zip package built in memory, then copied to any writer.
