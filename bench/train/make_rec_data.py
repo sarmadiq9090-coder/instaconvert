@@ -1,0 +1,153 @@
+"""Build line-crop datasets for recogniser training and the held-out gate.
+
+Splits differ by SEED range and by FONT (fonts.py): train fonts / calib fonts / gate fonts are
+disjoint, and seeds never overlap (train 1e6*0+i, calib 1e6*1+i, gate 1e6*2+i).
+
+usage: python bench/train/make_rec_data.py OUT_DIR SPLIT N [--phase 1] [--workers 3]
+writes OUT_DIR/SPLIT/{img/<id>.png, labels.jsonl}. Crops are stored resized to height 48.
+Labels are NORMALISED text (normalise() below): tatweel and tashkeel are rendered on the image
+but never part of the label; hamza forms, ة/ه and ى/ي are kept exactly.
+"""
+import argparse, json, os, pathlib, random, sys
+import numpy as np
+from PIL import Image
+
+HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE))
+from synth.templates import TEMPLATES  # noqa: E402
+from synth.render import render_line, font as get_font, has_arabic  # noqa: E402
+import fonts as F  # noqa: E402
+
+SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000}
+TASHKEEL = "ًٌٍَُِّْ"
+H, MAX_RATIO = 48, 20
+
+
+def normalise(s):
+    s = "".join(c for c in s if c != "ـ" and c not in TASHKEEL and c != "ٰ")
+    return " ".join(s.split())
+
+
+def decorate(text, rng):
+    """Image-side variants that keep the same label: tatweel, sparse tashkeel."""
+    if not has_arabic(text):
+        return text
+    w = text.split(" ")
+    for i, t in enumerate(w):
+        if len(t) > 3 and has_arabic(t) and rng.random() < 0.08:  # tatweel between joining letters
+            j = rng.randint(1, len(t) - 2)
+            if t[j - 1] not in "اأإآدذرزوؤةى" and has_arabic(t[j - 1]) and has_arabic(t[j]):
+                w[i] = t[:j] + "ـ" * rng.randint(1, 3) + t[j:]
+        elif len(t) > 2 and has_arabic(t) and rng.random() < 0.04:
+            j = rng.randint(0, len(t) - 1)
+            if has_arabic(t[j]):
+                w[i] = t[: j + 1] + rng.choice(TASHKEEL) + t[j + 1:]
+    return " ".join(w)
+
+
+def items(doc):
+    out = []
+    for b in doc["blocks"]:
+        if b["type"] == "table":
+            for c in b["header"]:
+                out.append((c["text"], "text", "table_header"))
+            for r in b["rows"]:
+                for c in r:
+                    out.append((c["text"], c["kind"], "table_cell"))
+        else:
+            for ln in b["lines"]:
+                out.append((ln["text"], ln["kind"], b["type"]))
+    return [x for x in out if x[0].strip()]
+
+
+def fit(text, fpath, rng):
+    """Trim long lines at a word boundary so width/height <= MAX_RATIO."""
+    f = get_font(fpath, 40)
+    d = "rtl" if has_arabic(text) else "ltr"
+    while True:
+        bb = f.getbbox(text, direction=d)
+        if (bb[2] - bb[0]) / max(1, (bb[3] - bb[1]) * 1.6) <= MAX_RATIO - 2 or " " not in text:
+            return text
+        text = text.rsplit(" ", 1)[0]
+
+
+def heldout_doc(rng, lang):
+    """GATE-ONLY: lines of held-out real words and of random-letter pseudo-words."""
+    from synth import content as C
+    words = C.HELDOUT_AR if lang == "ar" else C.HELDOUT_EN
+    its = []
+    for _ in range(4):
+        k = rng.randint(1, 6)
+        its.append((" ".join(rng.choice(words) for _ in range(k)), "unseen_word", "paragraph"))
+        its.append((" ".join(C.pseudo_word(rng, lang) for _ in range(rng.randint(1, 4))), "pseudo_word", "paragraph"))
+    return its
+
+
+def check_heldout_disjoint():
+    from synth import content as C
+    train_text = " ".join(" ".join(v) for k, v in vars(C).items() if k.isupper() and isinstance(v, list) and not k.startswith("HELDOUT"))
+    train_words = set(train_text.split())
+    clash = [w for w in C.HELDOUT_AR + C.HELDOUT_EN if w in train_words]
+    assert not clash, f"held-out words also in training lists: {clash}"
+
+
+def job(args):
+    split, start, n, phase, out = args
+    pool = F.load("gate" if split == "gate_vocab" else split)
+    tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
+    rows, i = [], start
+    while len(rows) < n:
+        rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
+        dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]; i += 1
+        if split == "gate_vocab":
+            dt, its = "vocab_heldout", heldout_doc(rng, lang)
+        else:
+            doc = TEMPLATES[dt].build(rng, lang)
+            its = items(doc)
+        # numbers, dates and fields are what must never be silently wrong: oversample them
+        wts = [3 if k in ("amount", "date", "field") else 2 if k in ("serial", "ref") else 1 for _, k, _ in its]
+        for text, kind, btype in rng.choices(its, wts, k=min(len(its), rng.randint(2, 5))):
+            fonts = F.covering(pool, text, lang, rng)
+            if not fonts:
+                continue
+            fo = rng.choice(fonts)
+            text = fit(text, fo["path"], rng)
+            shown = decorate(text, rng)
+            if not F.covering([fo], shown, lang):
+                shown = text
+            arr, meta = render_line(shown, fo["path"], rng, lang, hard=rng.choice([0.3, 0.6, 1.0, 1.0]))
+            h, w = arr.shape[:2]
+            nw = max(8, min(int(round(w * H / h)), H * MAX_RATIO))
+            img = Image.fromarray(arr).resize((nw, H), Image.BILINEAR)
+            sid = f"{split}-{len(rows) + start:07d}"
+            img.save(f"{out}/img/{sid}.png", optimize=False, compress_level=3)
+            label = normalise(text)
+            rows.append({"id": sid, "text": label, "kind": kind, "block": btype, "doc_type": dt, "lang": lang,
+                         "phase": TEMPLATES[dt].PHASE if dt in TEMPLATES else 1, "font": fo["file"], "style": fo["style"],
+                         "indic": any("٠" <= c <= "٩" for c in label),
+                         "arabic": has_arabic(label), **meta})
+            if len(rows) >= n:
+                break
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
+    ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
+    a = ap.parse_args()
+    check_heldout_disjoint()
+    out = pathlib.Path(a.out) / a.split
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    chunk = 500
+    jobs = [(a.split, s, min(chunk, a.n - s), a.phase, str(out)) for s in range(0, a.n, chunk)]
+    from multiprocessing import Pool
+    with Pool(a.workers) as p, open(out / "labels.jsonl", "w") as fo:
+        for rows in p.imap(job, jobs):
+            for r in rows:
+                fo.write(json.dumps(r, ensure_ascii=False) + "\n")
+            print(f"{a.split}: {rows[-1]['id']}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
