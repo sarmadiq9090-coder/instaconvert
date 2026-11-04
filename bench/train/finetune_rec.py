@@ -114,6 +114,7 @@ def main():
     ap.add_argument("--l2sp", type=float, default=1e-3); ap.add_argument("--threads", type=int, default=3)
     ap.add_argument("--bs", type=int, default=64); ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--val", type=int, default=1500); ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--full", action="store_true", help="unfreeze the backbone (GPU recommended)")
     a = ap.parse_args()
     import torch, onnx
     from onnx2torch import convert
@@ -129,18 +130,28 @@ def main():
     keep = [i for i, t in enumerate(targets) if t is not None]
     rows = [rows[i] for i in keep]; targets = [targets[i] for i in keep]
     t0 = time.time()
-    feats, pad = features(bb, inp, a.data, "train", rows, a.threads)
-    print(f"features: {len(feats)} crops in {time.time() - t0:.0f}s", flush=True)
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if a.full:  # end-to-end (backbone unfrozen): images in, meant for a GPU (Kaggle/Colab)
+        import onnx.utils
+        from PIL import Image
+        hd = f"{work}/full_logits.onnx"; onnx.utils.extract_model(a.base, hd, [inp], [LOGITS])
+        widths = [Image.open(f"{a.data}/train/img/{r['id']}.png").size[0] for r in rows]
+        Tlen = [max(40, math.ceil(w / 8)) for w in widths]
+    else:
+        feats, pad = features(bb, inp, a.data, "train", rows, a.threads)
+        Tlen = [f.shape[1] for f in feats]
+    print(f"inputs ready: {len(rows)} crops in {time.time() - t0:.0f}s (full={a.full}, device={dev})", flush=True)
     need = lambda t: len(t) + sum(1 for x, y in zip(t, t[1:]) if x == y)  # CTC: repeats need a blank
-    ok = [i for i in range(len(rows)) if need(targets[i]) <= feats[i].shape[1]]
+    ok = [i for i in range(len(rows)) if need(targets[i]) <= Tlen[i]]
     print(f"usable {len(ok)}/{len(rows)} (label fits CTC length)", flush=True)
     # model-selection slice: last docs of TRAIN fonts/seeds (never calib or gate)
     val, tr = ok[-a.val:], ok[: -a.val]
 
     net = convert(onnx.load(hd))
     pmap = make_trainable_and_map(net, onnx.load(hd))
+    net.to(dev)
     print(f"trainable tensors {len(pmap)}, params {sum(p.numel() for p in net.parameters())}", flush=True)
-    init = {k: v.detach().clone() for k, v in net.named_parameters()}
+    init = {k: v.detach().clone() for k, v in net.named_parameters()}  # L2-SP anchor
     for m in net.modules():
         if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
             m.eval()  # frozen BN statistics (small batches of cached features)
@@ -150,19 +161,25 @@ def main():
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
 
     def batch(ids):
-        T = max(feats[i].shape[1] for i in ids)
+        if a.full:
+            ims = [load_img(a.data, "train", rows[i]["id"]) for i in ids]
+            x = np.zeros((len(ids), 3, 48, max(320, max(im.shape[2] for im in ims))), np.float32)
+            for j, im in enumerate(ims):
+                x[j, :, :, : im.shape[2]] = im
+            return torch.from_numpy(x).to(dev)
+        T = max(Tlen[i] for i in ids)
         x = np.empty((len(ids), 480, 1, T), np.float32); x[:] = pad[None, :, None, None]
         for j, i in enumerate(ids):
-            x[j, :, 0, : feats[i].shape[1]] = feats[i]
-        return torch.from_numpy(x)
+            x[j, :, 0, : Tlen[i]] = feats[i]
+        return torch.from_numpy(x).to(dev)
 
     def evaluate(ids):
         net.eval(); good = 0; ed = 0; n = 0
         with torch.no_grad():
-            srt = sorted(ids, key=lambda i: feats[i].shape[1])
+            srt = sorted(ids, key=lambda i: Tlen[i])
             for k in range(0, len(srt), 128):
                 b = srt[k:k + 128]
-                am = net(batch(b)).argmax(-1).numpy()
+                am = net(batch(b)).argmax(-1).cpu().numpy()
                 for j, i in enumerate(b):
                     seq, prev = [], -1
                     for c in am[j]:
@@ -182,15 +199,16 @@ def main():
     hist = []
     for ep in range(a.epochs):
         # length-bucketed shuffled batches
-        srt = sorted(tr, key=lambda i: feats[i].shape[1] + random.random() * 6)
+        srt = sorted(tr, key=lambda i: Tlen[i] + random.random() * 6)
         bl = [srt[k:k + a.bs] for k in range(0, len(srt), a.bs)]; random.shuffle(bl)
         t1 = time.time(); tot = 0.0
         for b in bl:
             x = batch(b)
             lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
             tg = torch.tensor(sum((targets[i] for i in b), []))
-            loss = ctc(lp, tg, torch.full((len(b),), lp.shape[0], dtype=torch.long),
-                       torch.tensor([len(targets[i]) for i in b]))
+            loss = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
+                       torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev),
+                       torch.tensor([len(targets[i]) for i in b]).to(dev))
             if a.l2sp:
                 loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
             opt.zero_grad(); loss.backward()
@@ -212,9 +230,9 @@ def main():
     byname = {i.name: i for i in full.graph.initializer}
     sd = dict(net.named_parameters())
     for pname, iname in pmap.items():
-        byname[iname].CopyFrom(numpy_helper.from_array(sd[pname].detach().numpy().astype(np.float32), iname))
+        byname[iname].CopyFrom(numpy_helper.from_array(sd[pname].detach().cpu().numpy().astype(np.float32), iname))
     full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
-        {"base": pathlib.Path(a.base).name, "recipe": "frozen backbone; neck+CTC head fine-tuned (CTC, L2-SP) on synthetic phase-1 crops",
+        {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic phase-1 crops",
          "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "train_crops": len(tr), "val_exact_before": round(base_val, 4),
          "val_exact_after": round(best, 4)})))
     onnx.checker.check_model(full)
@@ -228,7 +246,8 @@ def main():
         x = (np.random.default_rng(w).random((2, 3, 48, w), dtype=np.float32) * 2 - 1)
         y1 = s_full.run(None, {inp: x})[0]
         with torch.no_grad():
-            y2 = torch.softmax(net(torch.from_numpy(s_bb.run(None, {inp: x})[0])), -1).numpy()
+            xin = x if a.full else s_bb.run(None, {inp: x})[0]
+            y2 = torch.softmax(net(torch.from_numpy(xin).to(dev)), -1).cpu().numpy()
         worst = max(worst, float(np.abs(y1 - y2).max()))
     print("exported", a.out, "parity max|diff|", worst, flush=True)
     assert worst < 1e-3, "export parity failed"

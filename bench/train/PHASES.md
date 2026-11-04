@@ -46,7 +46,10 @@ kept frozen, so phase-2 models are also checked against phase 1.
    - exact (line/cell exact match), CER, word accuracy;
    - Arabic-Indic exact (lines that contain ٠-٩);
    - numeric silent errors and numeric flag rate;
-   - occluded slice (stamp or signature over text): wrong and not flagged.
+   - occluded slice (stamp or signature over text): wrong and not flagged;
+   - `vocab_heldout` slice: real words that appear in no training list, plus random-letter
+     pseudo-words, so text gains cannot come from a memorised vocabulary (`make_rec_data.py`
+     asserts the lists are disjoint).
 4. **REJECT** if any of the following holds; otherwise ACCEPT:
    - any gate silent error;
    - any metric worse than the baseline for `ar` or `en`, overall or in any `lang/doc_type` or
@@ -88,11 +91,17 @@ Almarai, Noto Kufi Arabic; Tinos, Libre Baskerville, Carlito, IBM Plex Sans Cond
 **Phase 1 is done when:**
 1. The method-1 recogniser candidate is **ACCEPT** on the phase-1 gate against the shipped model,
    with 0 gate silent errors, and the vision worker has wired it through the model manifest (sha256).
-2. Method 2 has its generator (letters, memos, invoices, statements; reading order, paragraphs,
-   alignment, header block, bordered and borderless tables) plus a training recipe and a
-   baseline evaluation. A model trained by that recipe ships only if it passes its own gate:
-   table cell adjacency F1, reading-order Kendall tau, and block-type accuracy, per doc_type
-   and per language, with no drop.
+2. Method 2 has its generator, recipe and baseline evaluation (`layout/`, `results/layout_baseline.json`).
+   - The generator covers letters, memos, invoices and statements: reading order, paragraphs,
+     alignment, the header block, bilingual side-by-side letterheads, and bordered or borderless
+     tables.
+   - Gate metrics, per language and per doc_type: share of pages whose reading order is exactly
+     right, Kendall tau, and table row/column exactness (bordered and borderless).
+   - Measured ceiling: true block boxes plus block-level XY-cut give 100% exact order for both
+     languages. The best rules without blocks reach 76% (ar) and 92% (en).
+   - So the model to train is a block detector (PP-DocLayout-S on `coco_layout.json`, GPU notebook).
+     It ships only if its predicted blocks, ordered the same way, reach at least the best baseline
+     in every `lang/doc_type` slice and beat it overall in both languages.
 3. Results are in `results/`, and model sizes, sha256 and CPU/GPU time are reported.
 
 ## Phase 2 (after phase 1 passes): everything else

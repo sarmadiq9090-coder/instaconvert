@@ -4,6 +4,8 @@ Reading order: Kendall tau between predicted and true order of all text items (l
 cells), and the share of pages whose order is exactly right. Baselines:
   ltr_naive   rows top->bottom, items left->right (direction-blind, typical of LTR tools)
   dir_aware   rows top->bottom, items right->left on RTL pages
+  xycut       recursive XY-cut (blocks/columns first), direction-aware
+  oracle_blocks  true block boxes + XY-cut over blocks: the ceiling for a trained block detector
 Table structure (oracle text boxes, borderless and bordered separately): a projection baseline
 clusters cell text boxes into columns/rows by x/y overlap; score = share of tables whose
 (row, col) assignment is exactly right, and pairwise same-column F1.
@@ -32,7 +34,54 @@ def rows_of(its):
     return [r[1] for r in rows]
 
 
+def xycut(its, rtl, depth=0, gaps=None):
+    """Recursive XY-cut: split on horizontal gaps (top->bottom), then on vertical gaps (columns,
+    right->left on RTL pages); leaves are read row by row."""
+    if len(its) <= 1 or depth > 8:
+        return [o for _, o in sorted(its, key=lambda x: (x[0][1], -x[0][2] if rtl else x[0][0]))]
+    h = sorted(x[0][3] - x[0][1] for x in its)[len(its) // 2]
+    gy, gx = gaps or (0.9 * h, 2.0 * h)
+    for axis in (1, 0):  # 1: y (rows of blocks), 0: x (columns)
+        lo, hi = (1, 3) if axis == 1 else (0, 2)
+        srt = sorted(its, key=lambda x: x[0][lo])
+        groups, cur, end = [], [srt[0]], srt[0][0][hi]
+        gap = gy if axis == 1 else gx
+        for x in srt[1:]:
+            if x[0][lo] - end > gap:
+                groups.append(cur); cur = [x]
+            else:
+                cur.append(x)
+            end = max(end, x[0][hi])
+        groups.append(cur)
+        if len(groups) > 1:
+            if axis == 0 and rtl:
+                groups = groups[::-1]
+            return sum((xycut(g, rtl, depth + 1, gaps) for g in groups), [])
+    out = []
+    for r in rows_of(its):
+        out += [o for _, o in sorted(r, key=lambda x: -x[0][2] if rtl else x[0][0])]
+    return out
+
+
+def by_blocks(p):
+    """Upper bound for a layout DETECTOR: true block boxes (what PP-DocLayout is trained to find),
+    blocks ordered by XY-cut, items inside a block read row by row (direction-aware)."""
+    rtl = p["dir"] == "rtl"
+    groups = [(b["bbox"], [(l["bbox"], l["order"]) for l in b["lines"]]) for b in p["blocks"] if b["type"] != "table"]
+    groups += [(t["bbox"], [(c["text_bbox"], c["order"]) for c in t["cells"] if c["text_bbox"]]) for t in p["tables"]]
+    order = xycut([(bb, k) for k, (bb, _) in enumerate(groups)], rtl, gaps=(0, 20))
+    out = []
+    for k in order:
+        for r in rows_of(groups[k][1]):
+            out += [o for _, o in sorted(r, key=lambda x: -x[0][2] if rtl else x[0][0])]
+    return out
+
+
 def predict(p, mode):
+    if mode == "oracle_blocks":
+        return by_blocks(p)
+    if mode == "xycut":
+        return xycut(items(p), p["dir"] == "rtl")
     rtl = p["dir"] == "rtl" and mode == "dir_aware"
     out = []
     for r in rows_of(items(p)):
@@ -85,7 +134,7 @@ def main():
     R = defaultdict(lambda: defaultdict(list))
     for p in pages:
         for key in (p["lang"], f"{p['lang']}/{p['doc_type']}"):
-            for mode in ("ltr_naive", "dir_aware"):
+            for mode in ("ltr_naive", "dir_aware", "xycut", "oracle_blocks"):
                 pr = predict(p, mode)
                 R[key][f"order_tau_{mode}"].append(kendall(pr))
                 R[key][f"order_exact_{mode}"].append(pr == sorted(pr))
