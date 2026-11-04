@@ -68,8 +68,11 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
-          ./target/release/instaconvert.exe --selftest
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The release exe is a GUI-subsystem app: PowerShell does not record its exit code
+          # unless we wait for the process explicitly.
+          $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
       - name: portable folder
         shell: pwsh
         run: ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist

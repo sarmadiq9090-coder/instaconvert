@@ -16,7 +16,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("sync") => sync(args.iter().any(|a| a == "--check")),
-        Some("owners") => owners(args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)).map(String::as_str).unwrap_or("origin/main")),
+        Some("owners") => {
+            let base = args.iter().position(|a| a == "--base").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(default_base);
+            owners(&base)
+        }
         Some("lint") => lint(),
         _ => Err("usage: cargo xtask sync [--check] | owners [--base <ref>] | lint".into()),
     };
@@ -137,11 +140,25 @@ pub fn owner_of<'a>(globs: &'a [(String, String)], path: &str) -> Option<&'a str
     globs.iter().filter(|(g, _)| glob_match(g, path)).max_by_key(|(g, _)| g.len()).map(|(_, o)| o.as_str())
 }
 
+/// Module branches are cut from the train, so compare against the newest train branch
+/// (local, then origin); fall back to origin/main. `base...HEAD` uses the merge-base.
+fn default_base() -> String {
+    for pattern in ["refs/heads/claude/train-*", "refs/remotes/origin/claude/train-*"] {
+        if let Ok(out) = git(&["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", pattern])
+            && let Some(b) = out.lines().find(|l| !l.is_empty())
+        {
+            return b.to_string();
+        }
+    }
+    "origin/main".to_string()
+}
+
 fn owners(base: &str) -> Result<(), String> {
     let (globs, branches) = read_owners()?;
     let branch =
         std::env::var("GITHUB_HEAD_REF").ok().filter(|s| !s.is_empty()).or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"]).ok()).unwrap_or_default();
     let changed = git(&["diff", "--name-only", &format!("{base}...HEAD")])?;
+    println!("owners: comparing with the merge-base of {base}");
     let mut unowned = Vec::new();
     for f in changed.lines().filter(|l| !l.is_empty()) {
         if owner_of(&globs, f).is_none() {
