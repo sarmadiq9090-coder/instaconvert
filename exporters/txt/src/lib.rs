@@ -78,13 +78,8 @@ pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
         o.push_str(&[t("exp_cell", l), t("exp_original", l), t("exp_value", l), t("exp_reason", l), t("exp_status", l)].join("\t"));
         o.push_str("\r\n");
         for f in &doc.flags {
-            let cell = f.cell_ref().and_then(|r| doc.cell(&r));
-            let orig = cell.map(|c| c.raw.clone()).unwrap_or_default();
-            let val = cell.map(|c| display_text(c).to_string()).unwrap_or_default();
-            o.push_str(
-                &[f.cell.clone().unwrap_or_default(), clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), t(status_key(&f.status), l)]
-                    .join("\t"),
-            );
+            let (at, orig, val) = ooxml::review_texts(doc, f);
+            o.push_str(&[at, clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), t(status_key(&f.status), l)].join("\t"));
             o.push_str("\r\n");
         }
     }

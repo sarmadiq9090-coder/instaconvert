@@ -174,6 +174,9 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
             ws.autofilter(0, 0, last - 1, tb.columns.len().saturating_sub(1) as u16)?;
         }
     }
+    if !doc.fields.is_empty() {
+        fields_sheet(&mut wb, doc, l, &f)?;
+    }
     if opts.review {
         review_sheet(&mut wb, doc, opts, &f, &refs)?;
     }
@@ -190,6 +193,43 @@ fn label(ws: &mut Worksheet, r: u32, tb: &model::Table, text: &str, fmt: &Format
 fn summary_line(doc: &Document, l: Lang) -> String {
     let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
     format!("{}: {}", model::APP_NAME, reason_text(&doc.summary.match_bar, &args, l))
+}
+
+/// Named values (invoice number and date, totals, reference number…): label, value used
+/// (typed when it is money), and the original as read when a fix changed it.
+fn fields_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<(), XlsxError> {
+    let ws = wb.add_worksheet();
+    ws.set_name(sheet_name(&t("exp_fields", l), 1, 1))?;
+    ws.set_right_to_left(l == Lang::Ar);
+    for (i, h) in ["exp_field", "exp_value", "exp_original"].iter().enumerate() {
+        ws.write_string_with_format(0, i as u16, t(h, l), &f.head)?;
+    }
+    for (i, w) in [24.0, 28.0, 28.0].iter().enumerate() {
+        ws.set_column_width(i as u16, *w)?;
+    }
+    for (i, fd) in doc.fields.iter().enumerate() {
+        let r = 1 + i as u32;
+        let key = format!("fld_{}", fd.key);
+        let label = t(&key, l);
+        ws.write_string(r, 0, if label == key { fd.key.clone() } else { label })?;
+        let (value, raw) = match &fd.fix {
+            Some(fx) => (Some(&fx.value), fx.raw.as_str()),
+            None => (fd.value.as_ref(), fd.raw.as_str()),
+        };
+        let cell = model::Cell { col: String::new(), raw: raw.to_string(), value: value.cloned(), crop_ref: None, reads: vec![], fix: None };
+        let state = if doc.flags.iter().any(|x| x.is_open() && x.cell.as_deref() == Some(&format!("field/{}", fd.key))) {
+            Some(&f.open)
+        } else if fd.fix.is_some() {
+            Some(&f.fixed)
+        } else {
+            None
+        };
+        write_cell(ws, r, 1, &cell, f, state)?;
+        if fd.fix.is_some() {
+            ws.write_string(r, 2, &fd.raw)?;
+        }
+    }
+    Ok(())
 }
 
 fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fmts, refs: &std::collections::HashMap<String, String>) -> Result<(), XlsxError> {
@@ -211,11 +251,11 @@ fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fm
     }
     for (i, fl) in doc.flags.iter().enumerate() {
         let r = 3 + i as u32;
-        let cell = fl.cell_ref().and_then(|x| doc.cell(&x));
-        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).or_else(|| fl.cell.clone()).unwrap_or_default();
+        let (where_, orig, used) = ooxml::review_texts(doc, fl);
+        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).unwrap_or(where_);
         ws.write_string(r, 0, at)?;
-        ws.write_string(r, 1, cell.map(|c| c.raw.as_str()).unwrap_or(""))?;
-        ws.write_string(r, 2, cell.map(display_text).unwrap_or(""))?;
+        ws.write_string(r, 1, orig)?;
+        ws.write_string(r, 2, used)?;
         ws.write_string(r, 3, reason_text(&fl.reason, &fl.args, l))?;
         let st = if fl.is_open() { &f.open } else { &f.fixed };
         ws.write_string_with_format(r, 4, t(status_key(&fl.status), l), st)?;

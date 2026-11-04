@@ -14,7 +14,7 @@ use std::io::Write;
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
 use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text, status_key};
-use ooxml::{Package, esc, first_strong_rtl, runs};
+use ooxml::{Package, esc, first_strong_rtl, review_texts, runs};
 
 pub struct Docx;
 
@@ -243,15 +243,9 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             }
             body.push_str("</w:tr>");
             for fl in &doc.flags {
-                let cell = fl.cell_ref().and_then(|x| doc.cell(&x));
+                let (at, orig, used) = review_texts(doc, fl);
                 body.push_str("<w:tr>");
-                for txt in [
-                    fl.cell.clone().unwrap_or_default(),
-                    cell.map(|c| c.raw.clone()).unwrap_or_default(),
-                    cell.map(|c| display_text(c).to_string()).unwrap_or_default(),
-                    reason_text(&fl.reason, &fl.args, l),
-                    t(status_key(&fl.status), l),
-                ] {
+                for txt in [at, orig, used, reason_text(&fl.reason, &fl.args, l), t(status_key(&fl.status), l)] {
                     body.push_str(&tc(&p(&txt, false, rtl_doc), None));
                 }
                 let mut crop = p("", false, rtl_doc);

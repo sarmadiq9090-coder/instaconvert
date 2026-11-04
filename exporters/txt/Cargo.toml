@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 model.workspace = true
 linkme.workspace = true
+ooxml.workspace = true
 
 
 [lints]

@@ -93,7 +93,14 @@ impl Fonts {
 pub fn page_words(doc: &Document, page: &Page) -> Vec<(String, [f32; 4], Fit)> {
     let fbox = |b: [u32; 4]| b.map(|v| v as f32);
     if !page.words.is_empty() {
-        return page.words.iter().filter(|w| !w.text.trim().is_empty()).map(|w| (w.text.clone(), fbox(w.bbox), Fit::Exact)).collect();
+        // A word the user fixed is searchable as fixed.
+        return page
+            .words
+            .iter()
+            .map(|w| (w.fix.as_ref().map_or(w.text.as_str(), |f| f.raw.as_str()), w.bbox))
+            .filter(|(t, _)| !t.trim().is_empty())
+            .map(|(t, b)| (t.to_string(), fbox(b), Fit::Exact))
+            .collect();
     }
     let mut out = Vec::new();
     let mut push = |text: &str, crop: Option<&CropRef>, numeric: bool| {
@@ -124,7 +131,7 @@ pub fn page_words(doc: &Document, page: &Page) -> Vec<(String, [f32; 4], Fit)> {
         }
     }
     for f in &doc.fields {
-        push(&f.raw, f.crop_ref.as_ref(), false);
+        push(f.fix.as_ref().map_or(f.raw.as_str(), |x| x.raw.as_str()), f.crop_ref.as_ref(), false);
     }
     out
 }

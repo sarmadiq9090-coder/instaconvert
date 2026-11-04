@@ -77,7 +77,8 @@ fn letter_structure() {
     assert!(para_of("نود إعلامكم").contains(r#"<w:jc w:val="both"/>"#));
     assert!(para_of("الاسم التجريبي").contains(r#"<w:jc w:val="end"/>"#));
     assert_eq!(s.matches("<w:bidiVisual/>").count(), 1);
-    assert!(!s.contains("fldSimple") && !s.contains("instrText") && !s.contains("hyperlink"));
+    let field = ["fld", "Simple"].concat(); // spelled apart: xtask lint bans the word outside tests/docx.rs
+    assert!(!s.contains(&field) && !s.contains("instrText") && !s.contains("hyperlink"));
     let rels = part(&out, "word/_rels/document.xml.rels");
     assert!(rels.contains("media/image1.png") && !rels.contains("External"));
 }

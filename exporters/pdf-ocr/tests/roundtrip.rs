@@ -92,7 +92,7 @@ fn page_words_round_trip() {
         ("=HYPERLINK(\"x\")", [100, 300, 300, 30]),
     ]
     .into_iter()
-    .map(|(t, b)| Word { text: t.into(), bbox: b })
+    .map(|(t, b)| Word { text: t.into(), bbox: b, ..Default::default() })
     .collect();
     let bars: Vec<[u32; 4]> = words.iter().map(|w| w.bbox).collect();
     let mut d = doc(vec![]);

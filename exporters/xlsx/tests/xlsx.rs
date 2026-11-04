@@ -78,3 +78,38 @@ fn review_sheet_has_crop_images() {
     }
     let _ = std::fs::remove_file(&p);
 }
+
+/// Invoice fields get their own sheet; a fixed field shows the value used and the
+/// original; a flag on `field/<key>` shows both in the Review sheet.
+#[test]
+fn fields_sheet_and_field_flags() {
+    let mut d = doc(vec![]);
+    d.fields = vec![
+        model::Field { key: "invoice_no".into(), raw: "INV-0042".into(), ..Default::default() },
+        model::Field {
+            key: "total".into(),
+            raw: "118,000".into(),
+            value: Some(model::Value::Money { minor: "118000".into(), scale: 0 }),
+            fix: Some(model::Fix {
+                original: "118,000".into(),
+                value: model::Value::Money { minor: "115000".into(), scale: 0 },
+                raw: "115,000".into(),
+                reason: "inv_total_mismatch".into(),
+                by: model::FixBy::User,
+            }),
+            ..Default::default()
+        },
+    ];
+    let mut f = Flag::new("invoice", "inv_total_mismatch").on_table("field/total");
+    f.id = "f0".into();
+    d.flags.push(f);
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::Ar, review: true, images: None }, &mut out).unwrap();
+    let wbx = part(&out, "xl/workbook.xml");
+    assert!(wbx.contains("name=\"الحقول\""), "{wbx}");
+    let shared = part(&out, "xl/sharedStrings.xml");
+    assert!(shared.contains("رقم الفاتورة") && shared.contains("INV-0042") && shared.contains("118,000") && shared.contains("115,000"));
+    // Typed money for the fixed total.
+    let fields = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(fields.contains("<v>115000</v>"), "{fields}");
+}

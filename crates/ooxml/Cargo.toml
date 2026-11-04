@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+model.workspace = true
+linkme.workspace = true
 zip.workspace = true
 # zip uses flate2 without a default backend: pick the pure-Rust one here so every
 # exporter builds on its own (`cargo test -p exporter-…`), not only in the workspace.
