@@ -249,11 +249,27 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
             }
         }
     }
-    let score = |slot: Slot, d: Digits| -> usize {
-        let r = read::run(&[slot], p.i, p.dpi, img, &jobs, d);
-        r.by_cell.iter().filter(|v| v.first().is_some_and(|x| parse_amount(&x.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.is_empty()))).count()
+    // A script wins when its two readers agree on the digits of more cells. Two independent
+    // readers rarely agree on digits of the wrong script; parse success is not used because a
+    // misread separator must not hide the script (it is flagged later).
+    let digits_of = |s: &str| -> String { s.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect() };
+    let score = |a: Slot, b: Slot, d: Digits| -> usize {
+        let ra = read::run(&[a], p.i, p.dpi, img, &jobs, d);
+        let rb = read::run(&[b], p.i, p.dpi, img, &jobs, d);
+        ra.by_cell
+            .iter()
+            .zip(&rb.by_cell)
+            .filter(|(x, y)| match (x.first(), y.first()) {
+                (Some(x), Some(y)) => {
+                    let dx = digits_of(&x.raw);
+                    !dx.is_empty() && dx == digits_of(&y.raw)
+                }
+                _ => false,
+            })
+            .count()
     };
-    if score(Slot::IndicA, Digits::Indic) > score(Slot::NumA, Digits::Western) { Digits::Indic } else { Digits::Western }
+    let (si, sw) = (score(Slot::IndicA, Slot::IndicB, Digits::Indic), score(Slot::NumA, Slot::NumB, Digits::Western));
+    if si > sw { Digits::Indic } else { Digits::Western }
 }
 
 /// Text-layer quality: share of non-empty numeric cells that parse strictly.

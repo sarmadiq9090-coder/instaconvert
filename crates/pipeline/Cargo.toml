@@ -23,6 +23,9 @@ check-agreement = { path = "../../checks/agreement" }
 check-completeness = { path = "../../checks/completeness" }
 check-dates = { path = "../../checks/dates" }
 check-balance = { path = "../../checks/balance" }
+engine-ppocr = { path = "../../engines/ppocr" }
+engine-indic-digits = { path = "../../engines/indic-digits" }
+serde_json.workspace = true
 
 [lints]
 workspace = true
