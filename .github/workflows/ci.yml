@@ -29,6 +29,7 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path packaging/shell-ext/Cargo.toml --check
       - run: cargo xtask sync --check
       - run: cargo xtask lint
       - name: owners
@@ -37,6 +38,12 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources
+      # The Explorer menu DLL is its own workspace (packaging/shell-ext): same licence rules.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: packaging/shell-ext/Cargo.toml
+          command: check licenses bans sources
+          command-arguments: --config deny.toml
 
   linux:
     runs-on: ubuntu-latest
@@ -52,6 +59,10 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      # minisign 0.12 (github.com/jedisct1/minisign), checksum-pinned (same as Lemon's release.yml).
+      MINISIGN_WIN64_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip
+      MINISIGN_WIN64_SHA256: 37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -60,9 +71,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
       - run: cargo clippy --workspace --all-targets
+      # Includes crates/app/tests/sandbox.rs: the real worker in its AppContainer cannot
+      # connect a socket (127.0.0.1 or internet), read/write a user file or start a process.
       - run: cargo test --workspace
         env:
           PDFIUM_DIR: ${{ runner.temp }}/pdfium
+      - name: Explorer menu (instaconvert-shell.dll) - IExplorerCommand harness
+        run: |
+          cargo clippy --manifest-path packaging/shell-ext/Cargo.toml --all-targets
+          cargo test --manifest-path packaging/shell-ext/Cargo.toml
       - name: build release exe
         run: cargo build --release -p app
       - name: selftest
@@ -74,6 +91,56 @@ jobs:
           $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
           Get-Content selftest.txt
           if ($p.ExitCode -ne 0) { exit 1 }
+          foreach ($w in @('ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn')) {
+            if (-not (Select-String -Path selftest.txt -SimpleMatch $w -Quiet)) { Write-Host "::error::selftest is missing '$w'"; exit 1 }
+          }
+      - name: portable updater (signed manifest, test key, file feed)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A debug build that trusts ONLY the public test key (crates/platform/tests/fixtures/signing).
+          cargo build -p app --features test-update-key
+          $t = "${{ runner.temp }}"
+          Invoke-WebRequest $env:MINISIGN_WIN64_URL -OutFile "$t/minisign.zip"
+          if ((Get-FileHash "$t/minisign.zip" -Algorithm SHA256).Hash.ToLower() -ne $env:MINISIGN_WIN64_SHA256) { throw "minisign checksum mismatch" }
+          Expand-Archive "$t/minisign.zip" "$t/minisign" -Force
+          $minisign = (Get-ChildItem "$t/minisign" -Recurse -Filter minisign.exe | Select-Object -First 1).FullName
+          $app = "$t/upd/app"; $feed = "$t/upd/feed"
+          New-Item -ItemType Directory -Force $app, "$feed/files/licenses", "$feed/assets" | Out-Null
+          Copy-Item target/debug/instaconvert.exe, "$t/pdfium/pdfium.dll" $app
+          # The "new version": the same exe with bytes appended (still runs, new sha256), a new licence file.
+          [IO.File]::WriteAllBytes("$feed/files/instaconvert.exe", [IO.File]::ReadAllBytes("$app/instaconvert.exe") + [Text.Encoding]::ASCII.GetBytes("`nupdate-test"))
+          Copy-Item "$app/pdfium.dll" "$feed/files/"
+          Set-Content "$feed/files/licenses/UPDATE-TEST.txt" 'synthetic'
+          $base = "file:///" + ((Resolve-Path "$feed/assets").Path -replace '\\', '/')
+          python -I packaging/manifest.py --version 99.0.0 --dir "$feed/files" --base-url $base --models packaging/models.json --out "$feed/m.json"
+          Get-ChildItem "$feed/files" -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring((Resolve-Path "$feed/files").Path.Length + 1) -replace '\\', '--'
+            Copy-Item $_.FullName "$feed/assets/$rel"
+          }
+          & $minisign -S -s crates/platform/tests/fixtures/signing/test-primary.key -m "$feed/m.json" -x "$feed/m.json.minisig" -t "instaconvert manifest v99.0.0"
+          if ($LASTEXITCODE -ne 0) { throw "minisign failed" }
+          $env:INSTACONVERT_UPDATE_FEED = "file:///" + ((Resolve-Path "$feed/m.json").Path -replace '\\', '/')
+          $exe = "$app/instaconvert.exe"
+          & $exe --update-check; if ($LASTEXITCODE -ne 10) { throw "--update-check: expected 10 (available), got $LASTEXITCODE" }
+          # Tampered manifest: refused (fails closed), nothing changes.
+          Copy-Item "$feed/m.json" "$feed/good.json"
+          (Get-Content "$feed/m.json" -Raw).Replace('"99.0.0"', '"99.0.1"') | Set-Content -NoNewline "$feed/m.json"
+          & $exe --update-apply; if ($LASTEXITCODE -ne 1) { throw "a tampered manifest was not refused" }
+          Copy-Item "$feed/good.json" "$feed/m.json" -Force
+          # A staged file that does not match its sha256 is refused too.
+          Copy-Item "$feed/assets/instaconvert.exe" "$feed/exe.bak"
+          Add-Content "$feed/assets/instaconvert.exe" 'evil'
+          & $exe --update-apply; if ($LASTEXITCODE -ne 1) { throw "a file with the wrong sha256 was not refused" }
+          Copy-Item "$feed/exe.bak" "$feed/assets/instaconvert.exe" -Force
+          Remove-Item -Recurse -Force "$app/.update" -ErrorAction SilentlyContinue
+          # The real thing: the RUNNING exe replaces itself.
+          & $exe --update-apply; if ($LASTEXITCODE -ne 0) { throw "--update-apply failed ($LASTEXITCODE)" }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$feed/files/instaconvert.exe").Hash) { throw "the exe was not swapped" }
+          if (-not (Test-Path "$app/licenses/UPDATE-TEST.txt")) { throw "the new file is missing" }
+          & $exe --version --after-update; if ($LASTEXITCODE -ne 0) { throw "the new exe does not start" }
+          if (Test-Path "$app/.update") { throw ".update was not cleaned up after the update" }
+          Write-Host "portable updater: check, refusals, swap of the running exe and clean-up OK"
       - name: portable folder
         shell: pwsh
         run: ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist
@@ -82,3 +149,68 @@ jobs:
           name: instaconvert-portable-ci
           path: dist/*.zip
           retention-days: 7
+
+  # The Store package: Store build (no updater) + Explorer menu DLL, packed, test-signed,
+  # installed, --selftest inside the package, upgraded over itself (data kept), removed.
+  msix:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
+      - name: build the Store exe and the shell DLL
+        run: |
+          cargo build --release -p app --no-default-features --features store
+          cargo build --release --manifest-path packaging/shell-ext/Cargo.toml
+      - name: lay out and pack (version .0 and .1 for the upgrade test)
+        shell: pwsh
+        run: |
+          $dll = (Get-ChildItem -Recurse -Filter instaconvert_shell.dll packaging/shell-ext/target/release, target/release -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          foreach ($b in 0, 1) {
+            python packaging/msix/make_layout.py --exe target/release/instaconvert.exe --shell $dll --pdfium "${{ runner.temp }}/pdfium" --out "msix$b" --build $b
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ./packaging/msix/pack.ps1 -Layouts "msix$b" -Out "msix-out$b"
+          }
+          Get-Content msix0/identity.txt | ForEach-Object { "MSIX_$_" } | Add-Content $env:GITHUB_ENV -Encoding utf8
+      - name: install, selftest in the package, upgrade, remove
+        shell: powershell
+        run: |
+          $first = (Get-ChildItem msix-out0 -Filter *.msix | Select-Object -First 1).FullName
+          $next = (Get-ChildItem msix-out1 -Filter *.msix | Select-Object -First 1).FullName
+          ./packaging/msix/test-install.ps1 -Package $first -Upgrade $next -Name $env:MSIX_name -Publisher $env:MSIX_publisher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instaconvert-msix-ci
+          path: msix-out0/
+          retention-days: 7
+
+  # Screenshots (ar/en x light/dark) from --serve with a temporary data folder and
+  # synthetic data only. packaging/screenshots/shoot.mjs is the hook: the UI module
+  # adds views to packaging/screenshots/views.json.
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p app
+      - name: shoot
+        run: |
+          export INSTACONVERT_DATA_DIR="$(mktemp -d)"
+          ./target/debug/instaconvert --serve 8791 > serve.log 2>&1 &
+          for i in $(seq 1 60); do grep -q "token=" serve.log && break; sleep 1; done
+          cat serve.log
+          cd packaging/screenshots
+          npm install --no-save --no-audit --no-fund playwright@1.48.2
+          npx playwright install --with-deps chromium
+          node shoot.mjs "$(grep -o 'token=[0-9a-f]*' ../../serve.log | cut -d= -f2)" ../../shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+          retention-days: 14
