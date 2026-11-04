@@ -60,5 +60,10 @@ codegen-units = 1
 strip = true
 panic = "unwind"
 
+# Disk is tight on the shared build machine: minimal debug info.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
