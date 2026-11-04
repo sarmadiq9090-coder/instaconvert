@@ -7,6 +7,8 @@ extern crate check_dates;
 extern crate check_numbers;
 extern crate check_serials;
 extern crate check_totals;
+extern crate engine_indic_digits;
+extern crate engine_ppocr;
 extern crate exporter_docx;
 extern crate exporter_txt;
 extern crate exporter_xlsx;
