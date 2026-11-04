@@ -143,7 +143,6 @@ export default {
       if (files.length) { e.preventDefault(); convertFiles(files.map((f, i) => (f.name && f.name !== "image.png" ? f : new File([f], i ? `screenshot-${i + 1}.png` : "screenshot.png", { type: f.type })))); }
     });
     on("view", (v) => { if (v === "home" && state.info) { render(); syncNavPrivacy(); } });
-    on("relabel", () => syncNavPrivacy());
   },
   onKey(e) {
     if (e.ctrlKey && !e.shiftKey && (e.key === "o" || e.key === "O")) { picker?.click(); return true; }

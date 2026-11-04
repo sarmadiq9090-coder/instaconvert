@@ -8,7 +8,7 @@ import { state, on, emit } from "../../core/state.js";
 import { registerStrings, t, reason, n } from "../../core/i18n.js";
 import { h, toast, modal } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
-import { orderFlags, why, ltr } from "../review/review.js";
+import { orderFlags, why, ltr, fieldLabel } from "../review/review.js";
 import strings from "./strings.js";
 
 registerStrings("export", strings);
@@ -36,8 +36,8 @@ function stateChip(doc) {
   const s = doc.summary;
   // Worst state first; green only when nothing is open (never green with open flags).
   const ok = s.state === "consistent" && s.open === 0;
-  const cls = ok ? "ok" : s.state === "mismatch" || s.state === "empty" ? "bad" : s.state === "no_total" && !s.open ? "" : "warn";
-  return h("span", { class: `chip state ${cls}`, html: icon(ok ? "checkmark_circle_f" : "warning_f") }, " ", reason(s.match_bar, { n: n(s.open), diff: ltr(s.diff ?? "") }));
+  const cls = ok ? "ok" : s.state === "mismatch" || s.state === "empty" ? "bad" : (s.state === "no_total" || s.state === "document") && !s.open ? "" : "warn";
+  return h("span", { class: `chip state ${cls}`, html: icon(ok ? "checkmark_circle_f" : cls ? "warning_f" : "info") }, " ", reason(s.match_bar, { n: n(s.open), diff: ltr(s.diff ?? "") }));
 }
 
 function cellInfo(doc, ref) {
@@ -58,14 +58,21 @@ function preview(doc) {
   for (const f of items.slice(0, PREVIEW_ROWS)) {
     const ci = cellInfo(doc, f.cell);
     const pinNo = openIds.indexOf(f.id) + 1;
-    const orig = ci?.cell?.raw ?? "";
-    const fin = ci?.cell?.fix ? ci.cell.fix.raw : orig;
+    // Targets: a cell, field/<key> or word/<page>/<index> (each keeps its own fix).
+    const tg = f.cell || "";
+    const field = tg.startsWith("field/") ? (doc.fields || []).find((x) => x.key === tg.slice(6)) : null;
+    const [wp, wi] = tg.startsWith("word/") ? tg.slice(5).split("/").map(Number) : [];
+    const word = wp !== undefined ? doc.pages.find((p) => p.i === wp)?.words?.[wi] : null;
+    const own = ci?.cell || field || (word && { raw: word.text, fix: word.fix });
+    const orig = own?.raw ?? "";
+    const fin = own?.fix ? own.fix.raw : orig;
+    const where = ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : field ? fieldLabel(field.key) : word ? t("ex_pv_word", { p: n(wp + 1) }) : t("ex_pv_table");
     const dec = t(`ex_dec_${f.status}`);
     body.append(h("tr", {},
       h("td", { class: "c" }, pinNo ? h("span", { class: "pin" }, n(pinNo)) : h("span", { class: "pin ok", html: icon("checkmark", 12) })),
-      h("td", {}, ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : t("ex_pv_table")),
+      h("td", {}, where),
       h("td", { class: "mono" }, orig || "—"),
-      h("td", { class: `mono${ci?.cell?.fix ? " fin" : ""}` }, fin || "—"),
+      h("td", { class: `mono${own?.fix ? " fin" : ""}` }, fin || "—"),
       h("td", { dir: "auto", title: why(f) }, `${dec} — ${why(f)}`)));
   }
   if (!items.length) body.append(h("tr", {}, h("td", { colspan: "5", class: "none" }, t("ex_pv_none"))));

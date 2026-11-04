@@ -18,7 +18,7 @@ export function modePrivacy(mode) {
 export function modePill(mode = state.mode, privacy = modePrivacy(mode), provider = null) {
   const p = PILL[privacy] ? privacy : "local";
   const main = p === "local" ? t("pill_local", { mode: t(`mode_${mode}`) }) : t(`pill_${p}`, { provider: provider || t("pill_provider") });
-  return h("span", { class: `pill ${PILL[p]}`, title: t(`privacy_${p}_d`), html: `<span class="dot"></span>${icon(p === "local" ? "lock_closed" : "cloud", 12)}` },
+  return h("span", { class: `pill ${PILL[p]}`, title: t(`privacy_${p}_d`, { provider: provider || t("pill_provider") }), html: `<span class="dot"></span>${icon(p === "local" ? "lock_closed" : "cloud", 12)}` },
     " ", main, p === "local" ? h("small", {}, ` · ${t("pill_offline")}`) : null);
 }
 

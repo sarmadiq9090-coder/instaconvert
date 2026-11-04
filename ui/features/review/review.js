@@ -31,6 +31,7 @@ let anchor = null; // selection anchor for Shift+arrows
 let page = 0, zoom = 0, boxes = true, filter = "all";
 // selFlag: the flag the user (or F8) selected; it always wins over "the focused cell's first flag".
 let editing = false, selFlag = null, cardHidden = false, paneView = "table";
+let docSel = null; // doc view: the selected field target (F2 edits it, flagged or not)
 const undo = [], redo = [];
 const pageUrls = new Map(), cropUrls = new Map();
 let els = {};
@@ -40,7 +41,15 @@ let els = {};
 const dataRows = (tb) => tb.rows.filter((r) => r.kind !== "subtotal");
 const cellRef = (tb, row, col) => `${tb.id}/${row.id}/${col.key}`;
 const shown = (c) => (c?.fix ? c.fix.raw : c?.raw ?? "");
-const isCellFlag = (f) => f.cell && f.cell.split("/").length === 3;
+/** A flag's target (doc@1 `cell`): cell ref | field/<key> | word/<page>/<index> | table id | none. */
+function targetOf(f) {
+  const c = f?.cell;
+  if (!c) return null;
+  if (c.startsWith("field/")) return { kind: "field", key: c.slice(6) };
+  if (c.startsWith("word/")) { const [pg, i] = c.slice(5).split("/").map(Number); return { kind: "word", page: pg, i }; }
+  return c.split("/").length === 3 ? { kind: "cell", ref: c } : { kind: "table", id: c };
+}
+const isCellFlag = (f) => targetOf(f)?.kind === "cell";
 function flagsAt(ref) { return doc.flags.filter((f) => f.cell === ref); }
 // One index per document version (the server returns a new object after every decision).
 let idx = { doc: null, open: [], byCell: new Map() };
@@ -102,29 +111,42 @@ function locate(ref) {
   return ri < 0 ? null : { ti, ri, ci: Math.max(ci, 0) };
 }
 
-// Non-cell flags: a field flag is `cell: "field/<key>"` (or overlaps the field's crop); a block
-// flag is a document-level flag whose crop lies in a block. Pages carry `words` for highlights.
+// Non-cell targets. Fields and words carry their own `fix` (written only by apply_decision).
 const overlap = (a, b) => a && b && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+const pageOf = (p) => doc.pages.find((pg) => pg.i === p);
 function fieldOf(f) {
-  const fs = doc.fields || [];
-  if (f.cell?.startsWith("field/")) return fs.find((x) => x.key === f.cell.slice(6)) || null;
-  if (isCellFlag(f) || !f.crop_ref) return null;
-  return fs.find((x) => x.crop_ref && x.crop_ref.page === f.crop_ref.page && overlap(x.crop_ref.bbox, f.crop_ref.bbox)) || null;
+  const tg = targetOf(f);
+  return tg?.kind === "field" ? (doc.fields || []).find((x) => x.key === tg.key) || null : null;
 }
+function wordOf(f) {
+  const tg = targetOf(f);
+  return tg?.kind === "word" ? pageOf(tg.page)?.words?.[tg.i] || null : null;
+}
+/** Where a non-cell flag is on the page: the word's box, the field's crop, or the flag's crop. */
+function cropOf(f) {
+  const tg = targetOf(f);
+  if (tg?.kind === "word") { const w = wordOf(f); return f.crop_ref || (w ? { page: tg.page, bbox: w.bbox } : null); }
+  return f.crop_ref || fieldOf(f)?.crop_ref || null;
+}
+/** The block that shows a word flag (or a document-level flag with a crop). */
 function blockOf(f) {
-  if (isCellFlag(f) || !f.crop_ref || fieldOf(f)) return -1;
-  return (doc.blocks || []).findIndex((b) => b.page === f.crop_ref.page && b.bbox && overlap(b.bbox, f.crop_ref.bbox));
+  const tg = targetOf(f);
+  if (tg && tg.kind !== "word") return -1;
+  const cr = cropOf(f);
+  if (!cr) return -1;
+  return (doc.blocks || []).findIndex((b) => b.page === cr.page && b.bbox && overlap(b.bbox, cr.bbox));
 }
 function flagPage(f) {
   if (isCellFlag(f)) {
     const l = locate(f.cell);
     if (l) { const tb = doc.tables[l.ti], row = dataRows(tb)[l.ri]; return row.cells.find((c) => c.col === tb.columns[l.ci]?.key)?.crop_ref?.page ?? row.page; }
+    return f.crop_ref?.page ?? null;
   }
-  return f.crop_ref?.page ?? fieldOf(f)?.crop_ref?.page ?? null;
+  return cropOf(f)?.page ?? null;
 }
 const pinIds = () => new Map(openFlags().map((f, i) => [f.id, i + 1]));
 const hasDocView = () => (doc.blocks?.length || 0) > 0 || (doc.fields?.length || 0) > 0;
-const docOnly = () => !doc.tables.length && hasDocView();
+const docOnly = () => doc.summary.state === "document" || (!doc.tables.length && hasDocView());
 
 function rowState(tb, row) {
   const refs = tb.columns.map((c) => cellRef(tb, row, c));
@@ -206,7 +228,7 @@ function consistentText() {
 }
 function chipText() {
   const s = doc.summary, rows = count("rv_rows", s.rows);
-  if (docOnly()) return s.open ? t("rv_chip_doc_open", { n: n(s.open) }) : t("rv_state_doc");
+  if (docOnly()) return s.open ? t("rv_chip_doc_open", { n: n(s.open) }) : reason("mb_document");
   if (s.state === "mismatch") return t("rv_chip_mismatch", { diff: ltr(money(s.diff)) });
   if (s.state === "empty") return t("rv_state_empty");
   if (s.open > 0) return t("rv_chip_open", { rows, n: n(s.open) });
@@ -297,25 +319,31 @@ function renderPane() {
 
 const FIELDS = ["ref_no", "doc_date", "invoice_no", "invoice_date", "subtotal", "vat", "vat_rate", "total", "words"];
 const BLOCKS = ["letterhead", "heading", "ref_line", "paragraph", "signature", "stamp", "image", "table", "footer"];
-const fieldLabel = (k) => (FIELDS.includes(k) ? t(`fld_${k}`) : k);
+export const fieldLabel = (k) => (FIELDS.includes(k) ? t(`fld_${k}`) : k);
 const NUMLIKE = /^[-+]?[\d٠-٩][\d٠-٩.,٫٬/\s-]*$/;
 
-/** Text with the flagged words marked (pin + amber), each mark anchoring the flag card. */
-function marked(text, flags, ids, cur) {
+/** Block text with its flagged words (pin + amber, anchoring the card) and fixed words
+ *  (final value, original kept in the tooltip) marked. */
+function marked(text, flags, ids, cur, fixedWords) {
   const out = [];
-  const marks = flags.map((f) => [f, wordsAt(f.crop_ref).join(" ")]).filter(([, w]) => w && text.includes(w));
+  const marks = [
+    ...flags.map((f) => ({ f, w: wordOf(f)?.text || "" })),
+    ...fixedWords.map((w) => ({ fixed: w, w: w.text })),
+  ].filter((m) => m.w && text.includes(m.w));
   let rest = text;
   for (;;) {
     let best = null;
-    for (const m of marks) { const i = rest.indexOf(m[1]); if (i >= 0 && (!best || i < best[0])) best = [i, m]; }
+    for (const m of marks) { const i = rest.indexOf(m.w); if (i >= 0 && (!best || i < best[0])) best = [i, m]; }
     if (!best) break;
-    const [i, [f, w]] = best;
-    out.push(rest.slice(0, i), h("mark", { class: `flagw${cur?.id === f.id ? " cur" : ""}`, "data-anchor": f.id, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, h("span", { class: "pin" }, n(ids.get(f.id))), h("bdi", {}, w)));
-    rest = rest.slice(i + w.length);
-    marks.splice(marks.indexOf(best[1]), 1);
+    const [i, m] = best;
+    out.push(rest.slice(0, i));
+    if (m.f) out.push(h("mark", { class: `flagw${cur?.id === m.f.id ? " cur" : ""}`, "data-anchor": m.f.id, onclick: (e) => { e.stopPropagation(); selectFlag(m.f); } }, h("span", { class: "pin" }, n(ids.get(m.f.id))), h("bdi", {}, m.w)));
+    else out.push(h("span", { class: "fixedw", title: `${t("rv_original")}: ${m.fixed.fix.original}` }, h("bdi", {}, m.fixed.fix.raw)));
+    rest = rest.slice(i + m.w.length);
+    marks.splice(marks.indexOf(m), 1);
   }
   out.push(rest);
-  // A flag whose words are not in the text still gets a pin at the end of its block.
+  // A flag whose word is not in the text still gets a pin at the end of its block.
   for (const f of flags) if (!out.some((x) => x?.dataset?.anchor === f.id)) out.push(" ", h("button", { class: "pin flagw-pin", "data-anchor": f.id, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, n(ids.get(f.id))));
   return out;
 }
@@ -328,11 +356,16 @@ function renderDoc() {
   if (fs.length) {
     els.docv.append(h("section", { class: "fields", "aria-label": t("rv_fields") }, h("h5", {}, t("rv_fields")),
       h("dl", {}, ...fs.flatMap((fd) => {
-        const fl = openFlags().filter((f) => fieldOf(f) === fd);
-        const num = fd.value?.t === "money" || NUMLIKE.test(fd.raw);
+        const tg = `field/${fd.key}`;
+        const fl = openAt(tg);
+        const val = fd.fix ? fd.fix.raw : fd.raw;
+        const num = (fd.fix?.value || fd.value)?.t === "money" || NUMLIKE.test(val || "");
+        const sel = docSel === tg || fl.some((f) => f.id === cur?.id);
         return [h("dt", {}, fieldLabel(fd.key)),
-          h("dd", { class: `${fl.length ? "flag" : ""}${fl.some((f) => f.id === cur?.id) ? " cur" : ""}`, "data-anchor": fl[0]?.id, onclick: () => (fl.length ? selectFlag(fl[0]) : fd.crop_ref && showPage(fd.crop_ref.page)) },
-            fl.length ? h("span", { class: "pin" }, n(ids.get(fl[0].id))) : null, h("span", { class: num ? "num" : "", dir: num ? "ltr" : "auto" }, fd.raw || "—"))];
+          h("dd", { class: `${fl.length ? "flag" : ""}${fd.fix ? " fixed" : ""}${sel ? " cur" : ""}`, "data-anchor": fl[0]?.id, "data-target": tg, tabindex: "-1",
+            title: fd.fix ? `${t("rv_original")}: ${fd.fix.original}` : null,
+            onclick: () => { docSel = tg; if (fl.length) selectFlag(fl[0]); else { cardHidden = true; placeFly(); renderDoc(); if (fd.crop_ref) showPage(fd.crop_ref.page); } } },
+            fl.length ? h("span", { class: "pin" }, n(ids.get(fl[0].id))) : null, h("span", { class: num ? "num" : "", dir: num ? "ltr" : "auto" }, val || "—"))];
       }))));
   }
   (doc.blocks || []).forEach((b, bi) => {
@@ -350,7 +383,8 @@ function renderDoc() {
       el.append(h("button", { class: "btn", onclick: () => { paneView = "table"; renderPane(); } }, h("span", { html: icon("table") }), " ", t("rv_open_table", { rows: t("rv_rows", { n: n(tb ? dataRows(tb).length : 0) }) })));
     } else {
       el.setAttribute("dir", "auto");
-      el.append(...marked(b.text || "", fl, ids, cur));
+      const fixedWords = (pageOf(b.page)?.words || []).filter((w) => w.fix && b.bbox && overlap(w.bbox, b.bbox));
+      el.append(...marked(b.text || "", fl, ids, cur, fixedWords));
     }
     els.docv.append(el);
   });
@@ -540,7 +574,7 @@ function drawBoxes() {
   }
   for (const [f, num] of openFlags().map((x, i) => [x, i + 1])) {
     if (isCellFlag(f)) continue;
-    const cr = f.crop_ref || fieldOf(f)?.crop_ref;
+    const cr = cropOf(f);
     if (!cr || cr.page !== page) continue;
     const [x, y, w, hh] = cr.bbox;
     const r = document.createElementNS(SVG, "rect");
@@ -578,7 +612,8 @@ function toggleBoxes() { boxes = !boxes; drawBoxes(); }
 
 function checksSummary() {
   const tb = doc.tables[0];
-  const list = ["numbers", "dates", "serials", tb?.shape === "balance" ? "balance" : tb?.shape === "no_total" ? null : "totals", "agreement", "completeness"].filter(Boolean);
+  const list = docOnly() ? ["numbers", "dates", "agreement"]
+    : ["numbers", "dates", "serials", tb?.shape === "balance" ? "balance" : tb?.shape === "no_total" ? null : "totals", "agreement", "completeness"].filter(Boolean);
   const rows = list.map((c) => [c, doc.flags.filter((f) => f.check === c && f.status === "open").length]);
   rows.sort((a, b) => b[1] - a[1]);
   return rows.slice(0, 3).map(([c, open]) => h("div", { class: open ? "w" : "ok", html: icon(open ? "warning_f" : "checkmark_circle_f") },
@@ -623,7 +658,7 @@ function renderMatch() {
     return sg;
   });
   const tb = doc.tables[0];
-  const stTitle = w === "ok" ? consistentText() : w === "grey" ? t(docOnly() ? "rv_state_doc" : "rv_state_no_total") : s.state === "empty" ? t("rv_state_empty") : t("rv_st_not_yet");
+  const stTitle = w === "ok" ? consistentText() : w === "grey" ? (docOnly() ? reason("mb_document") : t("rv_state_no_total")) : s.state === "empty" ? t("rv_state_empty") : t("rv_st_not_yet");
   const stSub = w === "ok" ? t("rv_st_done_sub", { rows: count("rv_rows", s.rows) })
     : s.state === "mismatch" && !s.open ? t("rv_st_mismatch_sub", { diff: ltr(money(s.diff)) })
       : w === "grey" ? t(docOnly() ? "rv_st_doc_sub" : "rv_st_no_total_sub") : s.state === "empty" ? reason("mb_empty") : t("rv_st_left", { n: n(s.open) });
@@ -662,6 +697,8 @@ function currentFlag() {
 function selectFlag(f) {
   cardHidden = false;
   selFlag = f.id;
+  const tg = targetOf(f);
+  docSel = tg && (tg.kind === "field" || tg.kind === "word") ? f.cell : null;
   if ((fieldOf(f) || blockOf(f) >= 0) && hasDocView() && paneView !== "doc") { paneView = "doc"; renderPane(); }
   if (paneView === "doc") renderDoc();
   const p = flagPage(f);
@@ -687,18 +724,19 @@ function placeFly() {
   if (!fl || editing) return;
   const pinNo = pinIds().get(fl.id);
   const cellInfo = isCellFlag(fl) ? cellOf(fl.cell) : null;
-  const editable = cellInfo && cellInfo.ri >= 0 && focused()?.ref === fl.cell;
-  const field = cellInfo || isCellFlag(fl) ? null : fieldOf(fl);
-  const bi = cellInfo || field || isCellFlag(fl) ? -1 : blockOf(fl);
+  const field = fieldOf(fl), word = wordOf(fl);
+  const bi = blockOf(fl);
+  const tableId = targetOf(fl)?.kind === "table" ? fl.cell : null;
   const where = cellInfo ? (cellInfo.ri >= 0 ? t("rv_where", { row: n(cellInfo.ri + 1), col: colName(cellInfo.col) }) : t("rv_where_sub", { col: colName(cellInfo.col) }))
-    : !field && fl.cell && doc.tables.find((x) => x.id === fl.cell)?.printed_total && fl.check === "totals" ? t("rv_printed")
-    : field ? fieldLabel(field.key) : bi >= 0 ? t(`blk_${doc.blocks[bi].kind}`) : fl.cell ? t("rv_table_flag") : t("rv_doc_flag");
-  const ptab = !cellInfo && !field && fl.cell ? doc.tables.find((x) => x.id === fl.cell) : null;
+    : tableId && doc.tables.find((x) => x.id === tableId)?.printed_total && fl.check === "totals" ? t("rv_printed")
+    : field ? fieldLabel(field.key) : word ? (bi >= 0 ? t(`blk_${doc.blocks[bi].kind}`) : t("rv_word")) : bi >= 0 ? t(`blk_${doc.blocks[bi].kind}`) : tableId ? t("rv_table_flag") : t("rv_doc_flag");
+  const ptab = tableId ? doc.tables.find((x) => x.id === tableId) : null;
   const ptot = ptab?.printed_total?.crop_ref && fl.crop_ref && overlap(ptab.printed_total.crop_ref.bbox, fl.crop_ref.bbox) ? ptab.printed_total : null;
-  const orig = cellInfo ? cellInfo.cell?.raw ?? "" : field ? field.raw : ptot ? ptot.raw : bi >= 0 ? wordsAt(fl.crop_ref).join(" ") : "";
+  const orig = cellInfo ? cellInfo.cell?.raw ?? "" : field ? field.raw : word ? word.text : ptot ? ptot.raw : bi >= 0 && fl.crop_ref ? wordsAt(fl.crop_ref).join(" ") : "";
+  const editable = cellInfo ? cellInfo.ri >= 0 && focused()?.ref === fl.cell : !!(field || word);
   const isMoney = cellInfo ? MONEY.has(cellInfo.col.role) : field?.value?.t === "money";
   const sugg = fl.suggestion && isMoney && /^-?\d+(\.\d+)?$/.test(fl.suggestion) ? money(fl.suggestion) : fl.suggestion;
-  const cr = fl.crop_ref || cellInfo?.cell?.crop_ref || field?.crop_ref;
+  const cr = cellInfo ? fl.crop_ref || cellInfo.cell?.crop_ref : cropOf(fl);
   const crop = h("div", { class: "crop" }, h("div", { class: "img" }), cr ? h("div", { class: "cap" }, t("rv_from_scan", { p: n(cr.page + 1) })) : null);
   const origEl = h("span", { class: "mono", dir: "auto" }), suggEl = h("span", { class: "mono", dir: "auto" });
   diffDigits(orig || "—", sugg, origEl);
@@ -709,7 +747,7 @@ function placeFly() {
     sugg ? h("button", { class: "btn ok", onclick: () => decide(fl.id, "accept") }, h("span", { html: icon("checkmark") }), " ", t("rv_accept"), " ", h("span", { class: "num" }, sugg), " ", h("kbd", {}, "Enter")) : null,
     h("button", { class: "btn", onclick: () => decide(fl.id, "keep") }, t("rv_keep"), " ", h("kbd", {}, "Esc")),
     editable ? h("button", { class: "btn subtle", onclick: () => startEdit() }, h("span", { html: icon("edit") }), " ", t("rv_edit"), " ", h("kbd", {}, "F2")) : null);
-  const evidence = cellInfo || field || (bi >= 0 && orig) || cr;
+  const evidence = cellInfo || field || word || (bi >= 0 && orig) || cr;
   const fly = h("div", { class: "fly", role: "dialog", "aria-label": t("rv_needs"), "data-flag": fl.id },
     h("span", { class: "beak" }),
     h("h4", {}, pinNo ? h("span", { class: "pin sel" }, n(pinNo)) : h("span", { html: icon("warning_f") }), " ", t("rv_needs"), h("span", { class: "where" }, " · ", where),
@@ -890,12 +928,32 @@ function move(dr, dc, extend) {
   renderMatch();
 }
 
-function startEdit() {
-  const f = focused();
-  if (!f || paneView !== "table") return;
+/** Edit through the target's flag when it has one, otherwise as a user edit (POST /user-edit):
+ *  both keep the original and are undoable (Reopen). */
+function commitEdit(target, raw) {
   const cur = currentFlag();
-  const fl = (cur?.cell === f.ref ? cur : null) || openAt(f.ref)[0] || flagsAt(f.ref)[0];
-  if (!fl) { toast(t("rv_edit_only_flagged")); return; } // each edit is recorded against its flag
+  const fl = (cur?.cell === target ? cur : null) || openAt(target)[0] || flagsAt(target).find((x) => x.check !== "user") || flagsAt(target)[0];
+  return fl ? decide(fl.id, "edit", raw) : userEdit(target, raw);
+}
+
+async function userEdit(target, raw) {
+  try {
+    const r = await api.post(`/docs/${id}/user-edit`, { target, raw });
+    doc = r.doc ?? r;
+    const uf = doc.flags.find((x) => x.check === "user" && x.cell === target);
+    if (uf) { undo.push({ flags: [uf.id], action: "edit", raw }); redo.length = 0; }
+    refresh();
+    return true;
+  } catch (e) {
+    toast(e.message === "unparsed" ? t("rv_edit_bad") : t("rv_user_edit_failed", { e: e.message }), true);
+    return false;
+  }
+}
+
+function startEdit() {
+  if (paneView === "doc") { editDocTarget(); return; }
+  const f = focused();
+  if (!f) return;
   const td = els.tbl.querySelector(`td.cur[data-ti="${focus.ti}"][data-ri="${focus.ri}"][data-ci="${focus.ci}"]`);
   if (!td) return; // the row is filtered out: nothing to edit in place
   editing = true;
@@ -905,21 +963,43 @@ function startEdit() {
   td.append(input);
   input.focus();
   input.select();
+  const stop = () => { editing = false; renderGrid(); placeFly(); els.tbl.focus({ preventScroll: true }); };
   input.addEventListener("keydown", async (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
       editing = false;
-      if (!(await decide(fl.id, "edit", input.value))) { editing = true; input.focus(); }
+      if (await commitEdit(f.ref, input.value)) els.tbl.focus({ preventScroll: true });
+      else { editing = true; input.focus(); }
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      editing = false;
-      renderGrid();
-      placeFly();
+      stop();
     }
   });
-  input.addEventListener("blur", () => { if (editing) { editing = false; renderGrid(); placeFly(); } });
+  input.addEventListener("blur", () => { if (editing) stop(); });
+}
+
+/** F2 in the document view: edit the selected field or flagged word in a small dialog. */
+async function editDocTarget() {
+  const cur = currentFlag();
+  const ct = targetOf(cur);
+  const target = docSel || (ct && (ct.kind === "field" || ct.kind === "word") ? cur.cell : null);
+  if (!target) { toast(t("rv_edit_pick")); return; }
+  const tg = targetOf({ cell: target });
+  const field = tg.kind === "field" ? (doc.fields || []).find((x) => x.key === tg.key) : null;
+  const word = tg.kind === "word" ? pageOf(tg.page)?.words?.[tg.i] : null;
+  if (!field && !word) return;
+  const value = field ? (field.fix ? field.fix.raw : field.raw) : word.fix ? word.fix.raw : word.text;
+  const raw = await modal((box, close) => {
+    const input = h("input", { class: "text", value, dir: "auto", autofocus: true, "aria-label": t("rv_edit"),
+      onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); close(input.value); } } });
+    box.append(h("h2", {}, t("rv_edit"), " · ", field ? fieldLabel(field.key) : t("rv_word")),
+      h("div", { class: "rv-edit-orig" }, t("rv_original"), ": ", h("bdi", { class: "mono" }, field ? field.raw : word.text)), input,
+      h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(null) }, t("common_cancel")), h("button", { class: "btn primary", onclick: () => close(input.value) }, t("rv_save"))));
+    setTimeout(() => { input.focus(); input.select(); });
+  });
+  if (raw !== null && raw !== undefined && raw !== value) await commitEdit(target, raw);
 }
 
 async function acceptAll() {

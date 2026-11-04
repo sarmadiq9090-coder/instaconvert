@@ -330,3 +330,10 @@ button.thumb { border: 0; cursor: pointer; font: inherit; }
 .boxes rect.blk.focus { fill: rgb(61 79 176 / .07); stroke: rgb(61 79 176 / .6); }
 /* Review and Processing are full-width work screens (designs 2, 3, 6): feature.json hideNav. */
 .view[data-view="review"], .view[data-view="processing"] { padding-top: 4px; }
+.docview .fixedw { position: relative; box-shadow: inset 0 -2px 0 var(--ok-line); padding: 0 2px; }
+.docview .fields dd.fixed { position: relative; }
+.docview .fields dd.fixed::before { content: ""; position: absolute; top: 0; inset-inline-start: 0; border: 4px solid transparent; border-top-color: var(--ok); border-inline-start-color: var(--ok); }
+.docview .fields dd:not(.flag) { cursor: pointer; }
+.docview .fields dd.cur:not(.flag) { box-shadow: inset 0 0 0 2px var(--accent); }
+.rv-edit-orig { color: var(--text-2); font-size: 13px; margin-bottom: 8px; }
+.modal input.text { width: 100%; }
