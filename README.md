@@ -5,6 +5,7 @@
 - يعمل على جهازك بلا إنترنت وبلا حساب، مجانًا للأبد.
 - واجهة عربية وإنجليزية تتبع لغة ويندوز، ووضع فاتح وداكن.
 - الحالة الآن: **قيد البناء**. لا توجد نسخة منشورة بعد.
+- الرخصة: Apache-2.0. الاسم والأيقونة علامتان تجاريتان ([TRADEMARKS.md](TRADEMARKS.md)).
 
 **English:** a free, open-source Windows app that turns PDFs and images (bank statements, ledgers, scanned tables, phone photos) into Excel, Word and text, in Arabic and English. Every cell is read, reconciled against the printed total and running balance, and every doubtful number is flagged. Nothing is corrected silently.
 
@@ -21,4 +22,4 @@ cargo run -p app -- --serve 8791      # UI at http://127.0.0.1:8791/
 cargo run -p app -- --cli file.pdf --out file.xlsx
 ```
 
-Licence: MIT. Third-party notices: [NOTICES.md](NOTICES.md).
+Licence: [Apache-2.0](LICENSE) (see [NOTICE](NOTICE)). "InstaConvert" and "FastKiwi" are trademarks: forks must use another name and icon ([TRADEMARKS.md](TRADEMARKS.md)). Third-party notices: [NOTICES.md](NOTICES.md).

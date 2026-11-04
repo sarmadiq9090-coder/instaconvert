@@ -1,11 +1,23 @@
 # Third-party notices
 
-| Component | Licence | Where |
-|---|---|---|
-| PDFium (bblanchon/pdfium-binaries chromium/8125) | BSD-3-Clause / Apache-2.0; bundles FreeType, ICU, libjpeg-turbo (IJG), zlib, lcms, OpenJPEG, libpng, abseil, HarfBuzz | `pdfium.dll` next to the exe; full texts in `licenses/pdfium/` of the package |
-| IBM Plex Sans Arabic, IBM Plex Sans, IBM Plex Mono | SIL OFL 1.1 | `ui/core/fonts/` |
-| Fluent UI System Icons | MIT | `ui/core/icons.js` |
-| Rust crates | MIT / Apache-2.0 / BSD (see `cargo deny list`) | compiled in |
-| option-ext 0.2.0 (via wry → dirs) | MPL-2.0, used unmodified; source: https://crates.io/crates/option-ext and https://github.com/soc/option-ext | compiled in |
+InstaConvert is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`). It ships or downloads the
+components below; each keeps its own licence. The portable package and the MSIX contain a
+`licenses/` folder with every full licence text listed here.
 
-Approved by the owner (2026-11-04): ISC (`libloading`), Zlib (`zlib-rs`) pdfium's bundled third-party code (FreeType, IJG, zlib), and MPL-2.0 for option-ext only.
+| Component | Licence | Where / source |
+|---|---|---|
+| PDFium (bblanchon/pdfium-binaries chromium/8125) | BSD-3-Clause / Apache-2.0 | `pdfium.dll` next to the exe; https://github.com/bblanchon/pdfium-binaries |
+| ↳ bundled in PDFium: FreeType | FreeType License (FTL) | `licenses/pdfium/freetype.txt` |
+| ↳ bundled in PDFium: libjpeg-turbo | IJG + BSD-3-Clause + zlib | `licenses/pdfium/libjpeg_turbo.*` |
+| ↳ bundled in PDFium: zlib, libpng, lcms, OpenJPEG, ICU, HarfBuzz, abseil, others | zlib / libpng / MIT / BSD / Unicode | `licenses/pdfium/*.txt` (copied from the PDFium build) |
+| ONNX Runtime (`onnxruntime.dll`) | MIT, © Microsoft | https://github.com/microsoft/onnxruntime |
+| `ort` crate (Rust bindings for ONNX Runtime) | MIT OR Apache-2.0, © pyke.io | https://github.com/pykeio/ort |
+| PaddleOCR PP-OCR models (detection, Arabic and multilingual recognition) | Apache-2.0, © PaddlePaddle Authors | https://github.com/PaddlePaddle/PaddleOCR; files pinned by sha256 in the model manifest |
+| IBM Plex Sans Arabic, IBM Plex Sans, IBM Plex Mono | SIL OFL 1.1, © IBM Corp. | `ui/core/fonts/` with `ui/core/fonts/OFL.txt` |
+| Noto Naskh Arabic | SIL OFL 1.1, © The Noto Project Authors | `ui/core/fonts/` with `ui/core/fonts/OFL.txt` |
+| Fluent UI System Icons | MIT, © Microsoft | `ui/core/icons.js` |
+| option-ext 0.2.0 (via wry → dirs) | MPL-2.0, used unmodified | source: https://crates.io/crates/option-ext, https://github.com/soc/option-ext |
+| Other Rust crates | MIT / Apache-2.0 / BSD / ISC / Zlib / Unicode-3.0 (see `cargo deny list`) | compiled in |
+
+Owner-approved licence exceptions (2026-11-04): ISC (`libloading`), Zlib (`zlib-rs`), PDFium's
+bundled third-party code (FreeType, IJG, zlib), and MPL-2.0 for `option-ext` only.
