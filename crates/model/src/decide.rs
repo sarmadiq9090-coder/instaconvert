@@ -54,6 +54,13 @@ pub fn apply_decision(doc: &mut Document, flag_id: &str, d: Decision) -> Result<
             {
                 *fix = None;
             }
+            // Undoing a hand edit restores the original and leaves nothing to review:
+            // the `user` flag goes away entirely (owner/manager decision, 2026-11-04).
+            if flag.check == "user" {
+                doc.flags.remove(fi);
+                crate::recompute_summary(doc);
+                return Ok(());
+            }
             FlagStatus::Open
         }
         Decision::Accept => {

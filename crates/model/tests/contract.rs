@@ -210,6 +210,13 @@ fn user_edit_on_an_unflagged_cell() {
     // Same target again reuses the flag.
     assert_eq!(user_edit(&mut d, "t0/r0/details", "x".into(), Value::Text { s: "x".into() }).unwrap(), id);
     assert!(user_edit(&mut d, "t0/r99/details", "x".into(), Value::Text { s: "x".into() }).is_err());
+    // Undo restores the original and removes the user flag: nothing is left open.
+    let before = d.flags.len();
+    apply_decision(&mut d, &id, Decision::Reopen).unwrap();
+    assert!(d.cell(&CellRef::new("t0", "r0", "details")).unwrap().fix.is_none());
+    assert_eq!(d.flags.len(), before - 1);
+    assert!(d.flags.iter().all(|f| f.id != id));
+    assert_eq!(d.summary.state, State::Consistent);
 }
 
 #[test]
