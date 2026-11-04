@@ -1,0 +1,25 @@
+# Arabic ledger or list with a serial, date, details and one amount column, closed by a
+# printed total (no running balance). The owner's own document shape.
+id = "ar-totals-only"
+name_ar = "جدول عربي: ت، التاريخ، التفاصيل، المبلغ، ومجموع مطبوع"
+name_en = "Arabic table: no., date, details, amount, printed total"
+dir = "rtl"
+shape = "totals_only"
+date_order = "dmy"
+anchors = ["المجموع", "المجموع الكلي", "الاجمالي"]
+
+[[columns]]
+role = "serial"
+headers = ["ت", "التسلسل", "رقم", "م"]
+
+[[columns]]
+role = "date"
+headers = ["التاريخ"]
+
+[[columns]]
+role = "details"
+headers = ["التفاصيل", "البيان", "الاسم", "الجهة"]
+
+[[columns]]
+role = "amount"
+headers = ["المبلغ", "المبلغ بالدينار", "القيمة"]

@@ -1,0 +1,29 @@
+# Bilingual (Arabic + English headers) statement printed right-to-left, the layout where
+# readers that assume left-to-right swap the balance and the date (mirrored columns).
+id = "bilingual-mirrored"
+name_ar = "كشف ثنائي اللغة من اليمين لليسار"
+name_en = "Bilingual right-to-left statement"
+dir = "rtl"
+shape = "balance"
+date_order = "dmy"
+anchors = ["statement of account كشف حساب", "كشف حساب statement"]
+
+[[columns]]
+role = "date"
+headers = ["التاريخ date", "date التاريخ"]
+
+[[columns]]
+role = "details"
+headers = ["البيان description", "description البيان", "التفاصيل details"]
+
+[[columns]]
+role = "debit"
+headers = ["مدين debit", "debit مدين"]
+
+[[columns]]
+role = "credit"
+headers = ["دائن credit", "credit دائن"]
+
+[[columns]]
+role = "balance"
+headers = ["الرصيد balance", "balance الرصيد"]
