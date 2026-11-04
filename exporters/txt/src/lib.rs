@@ -5,7 +5,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
-use model::{Document, EXPORTERS, ExportOpts, Exporter, RowKind, reason_text, status_key};
+use model::{BlockKind, Document, EXPORTERS, ExportOpts, Exporter, RowKind, reason_text, status_key};
 
 pub struct Txt;
 
@@ -16,11 +16,10 @@ fn clean(s: &str) -> String {
     s.chars().map(|c| if matches!(c, '\t' | '\r' | '\n') { ' ' } else { c }).collect()
 }
 
-pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
-    let mut o = String::new();
-    let l = opts.lang;
-    for (ti, tb) in doc.tables.iter().enumerate() {
-        if doc.tables.len() > 1 {
+fn table_text(doc: &Document, ti: usize, l: model::Lang, o: &mut String) {
+    let tb = &doc.tables[ti];
+    {
+        if doc.tables.len() > 1 && doc.blocks.is_empty() {
             o.push_str(&reason_text("exp_table", &[("n".to_string(), (ti + 1).to_string())].into(), l));
             o.push_str("\r\n");
         }
@@ -36,6 +35,35 @@ pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
             o.push_str(&format!("{}\t{}\r\n", t("exp_printed_total", l), clean(&p.raw)));
         }
         o.push_str("\r\n");
+    }
+}
+
+/// Letters, memos, invoices: blocks in reading order (each printed line on its own line,
+/// text exactly as read), tables in place. Tables no block points at follow.
+pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
+    let mut o = String::new();
+    let l = opts.lang;
+    let mut used = std::collections::HashSet::new();
+    for b in &doc.blocks {
+        if b.kind == BlockKind::Table {
+            if let Some(ti) = b.table.as_deref().and_then(|id| doc.tables.iter().position(|t| t.id == id))
+                && used.insert(ti)
+            {
+                table_text(doc, ti, l, &mut o);
+            }
+            continue;
+        }
+        if b.text.trim().is_empty() {
+            continue;
+        }
+        for line in b.text.split('\n') {
+            o.push_str(&line.trim_end_matches('\r').replace('\t', " "));
+            o.push_str("\r\n");
+        }
+        o.push_str("\r\n");
+    }
+    for ti in (0..doc.tables.len()).filter(|i| !used.contains(i)) {
+        table_text(doc, ti, l, &mut o);
     }
     o.push_str(&clean(&reason_text(
         &doc.summary.match_bar,
@@ -98,5 +126,18 @@ mod tests {
         assert_eq!(lines[1], "إيداع نقدي\t1,000");
         assert_eq!(lines[2], "سحب\t٢٥٠", "original digits are kept");
         assert!(!s.contains('\n') || s.matches('\n').count() == s.matches("\r\n").count());
+    }
+
+    #[test]
+    fn letter_blocks_in_reading_order() {
+        use model::{Block, BlockAlign};
+        let b = |kind, text: &str| Block { page: 0, kind, text: text.into(), bbox: None, align: BlockAlign::Start, table: None, crop_ref: None };
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &[("d", Role::Details)], &[&["بند"]])]);
+        let mut t = b(BlockKind::Table, "");
+        t.table = Some("t0".into());
+        d.blocks = vec![b(BlockKind::Letterhead, "وزارة التجربة\nالدائرة"), b(BlockKind::RefLine, "العدد: ٤٥"), t, b(BlockKind::Signature, "المدير")];
+        let s = render(&d, &ExportOpts { lang: Lang::Ar, review: false, images: None });
+        let lines: Vec<&str> = s.split("\r\n").filter(|l| !l.is_empty()).collect();
+        assert_eq!(&lines[..6], &["وزارة التجربة", "الدائرة", "العدد: ٤٥", "التفاصيل", "بند", "المدير"]);
     }
 }

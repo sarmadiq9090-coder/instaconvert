@@ -2,13 +2,18 @@
 //! `w:bidiVisual`; paragraph direction follows its first strong character and only
 //! Arabic runs get `w:rtl`. A Review section lists every flag with original,
 //! value used, reason, status and (when available) the cell crop.
+//!
+//! Letters, memos and invoices: when the document has `blocks`, the body follows them in
+//! reading order (letterhead, «العدد/التاريخ» lines, headings, justified paragraphs,
+//! tables in place, signature, stamps as images). Text is written exactly as read; it is
+//! never "corrected". Tables no block points at follow at the end, so nothing is dropped.
 
 use std::fmt::Write as _;
 use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
-use model::{Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, reason_text, status_key};
+use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text, status_key};
 use ooxml::{Package, esc, first_strong_rtl, runs};
 
 pub struct Docx;
@@ -19,23 +24,38 @@ static DOCX: &dyn Exporter = &Docx;
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-/// One paragraph. `bold` for headers. `rtl_default` is used when the text has no strong character.
+/// Paragraph look beyond direction.
+#[derive(Clone, Copy, Default)]
+struct Style {
+    bold: bool,
+    /// Logical alignment (`start`/`end`/`center`/`both`); `None` = the direction's start.
+    jc: Option<&'static str>,
+    /// Font size in half-points.
+    size: Option<u32>,
+}
+
+/// One paragraph. `rtl_default` is used when the text has no strong character.
 fn p(text: &str, bold: bool, rtl_default: bool) -> String {
+    p_styled(text, Style { bold, ..Default::default() }, rtl_default)
+}
+
+fn p_styled(text: &str, st: Style, rtl_default: bool) -> String {
     let rtl = first_strong_rtl(text).unwrap_or(rtl_default);
-    let ppr = if rtl {
-        "<w:bidi/>".to_string()
-    } else if rtl_default {
-        r#"<w:bidi w:val="0"/><w:jc w:val="end"/>"#.to_string()
-    } else {
-        r#"<w:bidi w:val="0"/>"#.to_string()
+    let jc = match st.jc {
+        Some(j) => format!(r#"<w:jc w:val="{j}"/>"#),
+        // An LTR paragraph (numbers, Latin) inside an RTL document lines up with the RTL text.
+        None if !rtl && rtl_default => r#"<w:jc w:val="end"/>"#.to_string(),
+        None => String::new(),
     };
+    let ppr = if rtl { format!("<w:bidi/>{jc}") } else { format!(r#"<w:bidi w:val="0"/>{jc}"#) };
     let mut s = format!("<w:p><w:pPr>{ppr}</w:pPr>");
     for (ar, txt) in runs(text) {
-        let b = if bold { "<w:b/><w:bCs/>" } else { "" };
+        let b = if st.bold { "<w:b/><w:bCs/>" } else { "" };
         let r = if ar { "<w:rtl/>" } else { "" };
+        let sz = st.size.map(|n| format!(r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#)).unwrap_or_default();
         let _ = write!(
             s,
-            r#"<w:r><w:rPr>{b}{r}<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/>{b}{sz}{r}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
             esc(&txt)
         );
     }
@@ -55,13 +75,16 @@ fn tc(inner: &str, fill: Option<&str>) -> String {
     format!("<w:tc>{shd}{inner}</w:tc>")
 }
 
-fn image_xml(rid: &str, id: usize, w_px: u32, h_px: u32) -> String {
-    // Fit into 2.5 cm wide max, keep aspect.
-    let max_w: u64 = 900_000;
-    let (w, h) = (u64::from(w_px.max(1)) * 9525, u64::from(h_px.max(1)) * 9525);
-    let (w, h) = if w > max_w { (max_w, h * max_w / w) } else { (w, h) };
+/// An inline picture `w`×`h` EMU in its own paragraph.
+fn image_xml(rid: &str, id: usize, w: u64, h: u64, jc: Option<&str>, rtl: bool) -> String {
+    let ppr = match (jc, rtl) {
+        (Some(j), true) => format!(r#"<w:pPr><w:bidi/><w:jc w:val="{j}"/></w:pPr>"#),
+        (Some(j), false) => format!(r#"<w:pPr><w:jc w:val="{j}"/></w:pPr>"#),
+        (None, true) => "<w:pPr><w:bidi/></w:pPr>".to_string(),
+        (None, false) => String::new(),
+    };
     format!(
-        r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{id}" name="crop{id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{id}" name="crop{id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+        r#"<w:p>{ppr}<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="{id}" name="image{id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="{id}" name="image{id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
     )
 }
 
@@ -70,47 +93,138 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
         .then(|| (u32::from_be_bytes([png[16], png[17], png[18], png[19]]), u32::from_be_bytes([png[20], png[21], png[22], png[23]])))
 }
 
+/// Pictures collected while writing the body (relationship id, PNG bytes).
+#[derive(Default)]
+struct Media(Vec<(String, Vec<u8>)>);
+
+impl Media {
+    /// Add a picture; returns its paragraph. `max_w` caps the width (EMU), aspect kept.
+    fn picture(&mut self, png: Vec<u8>, natural_w: u64, natural_h: u64, max_w: u64, jc: Option<&str>, rtl: bool) -> String {
+        let (w, h) = (natural_w.max(1), natural_h.max(1));
+        let (w, h) = if w > max_w { (max_w, h * max_w / w) } else { (w, h) };
+        let n = self.0.len() + 1;
+        let rid = format!("rIdImg{n}");
+        let xml = image_xml(&rid, n, w, h.max(1), jc, rtl);
+        self.0.push((rid, png));
+        xml
+    }
+}
+
+fn table_xml(doc: &Document, tb: &Table, l: model::Lang, ti: usize, body: &mut String) {
+    let rtl = tb.dir == Dir::Rtl;
+    if doc.tables.len() > 1 && doc.blocks.is_empty() {
+        body.push_str(&p(&reason_text("exp_table", &[("n".to_string(), (ti + 1).to_string())].into(), l), true, rtl));
+    }
+    body.push_str(&tbl_start(rtl));
+    body.push_str("<w:tr><w:trPr><w:tblHeader/></w:trPr>");
+    for c in &tb.columns {
+        body.push_str(&tc(&p(&header(c, l), true, rtl), Some("DDEFEC")));
+    }
+    body.push_str("</w:tr>");
+    for r in tb.rows.iter().filter(|r| r.kind == RowKind::Data) {
+        body.push_str("<w:tr>");
+        for c in &tb.columns {
+            let cell = r.cell(&c.key);
+            let cref = format!("{}/{}/{}", tb.id, r.id, c.key);
+            let open = doc.flags.iter().any(|f| f.is_open() && f.cell.as_deref() == Some(&cref));
+            let fill = if open {
+                Some("FFE8B3")
+            } else if cell.is_some_and(|c| c.fix.is_some()) {
+                Some("D9F2EF")
+            } else {
+                None
+            };
+            body.push_str(&tc(&p(cell.map(display_text).unwrap_or(""), false, rtl), fill));
+        }
+        body.push_str("</w:tr>");
+    }
+    body.push_str("</w:tbl>");
+    if let Some(pt) = &tb.printed_total {
+        body.push_str(&p(&format!("{}: {}", t("exp_printed_total", l), pt.raw), true, rtl));
+    }
+    if let Some(w) = &tb.words {
+        body.push_str(&p(&w.raw, false, rtl));
+    }
+}
+
+fn jc_of(a: BlockAlign) -> Option<&'static str> {
+    match a {
+        BlockAlign::Start => None,
+        BlockAlign::Center => Some("center"),
+        BlockAlign::End => Some("end"),
+        BlockAlign::Justify => Some("both"),
+    }
+}
+
+/// Text width of the page body (A4 minus 2 cm margins) in EMU.
+const BODY_W_EMU: u64 = 6_120_000;
+
+fn block_xml(doc: &Document, b: &Block, opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
+    let jc = jc_of(b.align);
+    let st = |bold: bool, size: Option<u32>, jc: Option<&'static str>| Style { bold, jc, size };
+    let style = match b.kind {
+        BlockKind::Letterhead => st(true, Some(28), jc.or(Some("center"))),
+        BlockKind::Heading => st(true, Some(28), jc),
+        BlockKind::RefLine => st(false, None, jc),
+        BlockKind::Paragraph => st(false, None, jc),
+        BlockKind::Signature => st(true, None, jc.or(Some("end"))),
+        BlockKind::Footer => st(false, Some(18), jc.or(Some("center"))),
+        BlockKind::Stamp | BlockKind::Image | BlockKind::Table => st(false, None, jc),
+    };
+    if matches!(b.kind, BlockKind::Stamp | BlockKind::Image | BlockKind::Signature) {
+        let crop = b.crop_ref.clone().or_else(|| b.bbox.map(|bb| CropRef { page: b.page, bbox: bb, sha256: None }));
+        if let (Some(img), Some(cr)) = (opts.images, crop.as_ref())
+            && let Some(png) = img.crop_png(cr)
+            && let Some((wpx, hpx)) = png_size(&png)
+        {
+            // Real size on paper: pixels at the page's dpi.
+            let dpi = u64::from(doc.pages.iter().find(|p| p.i == cr.page).map_or(150, |p| p.dpi.max(1)));
+            let (w, h) = (u64::from(wpx) * 914_400 / dpi, u64::from(hpx) * 914_400 / dpi);
+            let img_jc = style.jc.or(if b.kind == BlockKind::Stamp { Some("center") } else { None });
+            body.push_str(&media.picture(png, w, h, BODY_W_EMU, img_jc, rtl_doc));
+            if b.kind != BlockKind::Signature || b.text.trim().is_empty() {
+                return;
+            }
+        }
+    }
+    if b.text.is_empty() && matches!(b.kind, BlockKind::Stamp | BlockKind::Image) {
+        return;
+    }
+    // Each printed line is its own paragraph with the same look.
+    for line in b.text.split('\n') {
+        body.push_str(&p_styled(line.trim_end_matches('\r'), style, rtl_doc));
+    }
+}
+
 pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     let l = opts.lang;
     let rtl_doc = l == model::Lang::Ar;
     let mut body = String::new();
-    let mut media: Vec<(String, Vec<u8>)> = Vec::new();
-    if let Some(name) = &doc.source.name {
-        body.push_str(&p(name, true, rtl_doc));
-    }
-    let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
-    body.push_str(&p(&reason_text(&doc.summary.match_bar, &args, l), false, rtl_doc));
-    for (ti, tb) in doc.tables.iter().enumerate() {
-        let rtl = tb.dir == Dir::Rtl;
-        if doc.tables.len() > 1 {
-            body.push_str(&p(&reason_text("exp_table", &[("n".to_string(), (ti + 1).to_string())].into(), l), true, rtl));
+    let mut media = Media::default();
+    if doc.blocks.is_empty() {
+        if let Some(name) = &doc.source.name {
+            body.push_str(&p(name, true, rtl_doc));
         }
-        body.push_str(&tbl_start(rtl));
-        body.push_str("<w:tr><w:trPr><w:tblHeader/></w:trPr>");
-        for c in &tb.columns {
-            body.push_str(&tc(&p(&header(c, l), true, rtl), Some("DDEFEC")));
+        let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
+        body.push_str(&p(&reason_text(&doc.summary.match_bar, &args, l), false, rtl_doc));
+        for (ti, tb) in doc.tables.iter().enumerate() {
+            table_xml(doc, tb, l, ti, &mut body);
         }
-        body.push_str("</w:tr>");
-        for r in tb.rows.iter().filter(|r| r.kind == RowKind::Data) {
-            body.push_str("<w:tr>");
-            for c in &tb.columns {
-                let cell = r.cell(&c.key);
-                let cref = format!("{}/{}/{}", tb.id, r.id, c.key);
-                let open = doc.flags.iter().any(|f| f.is_open() && f.cell.as_deref() == Some(&cref));
-                let fill = if open {
-                    Some("FFE8B3")
-                } else if cell.is_some_and(|c| c.fix.is_some()) {
-                    Some("D9F2EF")
-                } else {
-                    None
-                };
-                body.push_str(&tc(&p(cell.map(display_text).unwrap_or(""), false, rtl), fill));
+    } else {
+        let mut used = std::collections::HashSet::new();
+        for b in &doc.blocks {
+            if b.kind == BlockKind::Table {
+                if let Some((ti, tb)) = b.table.as_deref().and_then(|id| doc.tables.iter().enumerate().find(|(_, t)| t.id == id))
+                    && used.insert(tb.id.clone())
+                {
+                    table_xml(doc, tb, l, ti, &mut body);
+                }
+                continue;
             }
-            body.push_str("</w:tr>");
+            block_xml(doc, b, opts, rtl_doc, &mut media, &mut body);
         }
-        body.push_str("</w:tbl>");
-        if let Some(pt) = &tb.printed_total {
-            body.push_str(&p(&format!("{}: {}", t("exp_printed_total", l), pt.raw), true, rtl));
+        for (ti, tb) in doc.tables.iter().enumerate().filter(|(_, t)| !used.contains(&t.id)) {
+            table_xml(doc, tb, l, ti, &mut body);
         }
     }
     if opts.review {
@@ -118,6 +232,10 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
         if doc.flags.is_empty() {
             body.push_str(&p(&t("exp_no_flags", l), false, rtl_doc));
         } else {
+            let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
+            if !doc.blocks.is_empty() {
+                body.push_str(&p(&reason_text(&doc.summary.match_bar, &args, l), false, rtl_doc));
+            }
             body.push_str(&tbl_start(rtl_doc));
             body.push_str("<w:tr><w:trPr><w:tblHeader/></w:trPr>");
             for h in ["exp_cell", "exp_original", "exp_value", "exp_reason", "exp_status", "exp_crop"] {
@@ -141,10 +259,8 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
                     && let Some(png) = img.crop_png(cr)
                     && let Some((w, h)) = png_size(&png)
                 {
-                    let n = media.len() + 1;
-                    let rid = format!("rIdImg{n}");
-                    crop = image_xml(&rid, n, w, h);
-                    media.push((rid, png));
+                    // Fit into 2.5 cm wide max, keep aspect.
+                    crop = media.picture(png, u64::from(w) * 9525, u64::from(h) * 9525, 900_000, None, false);
                 }
                 body.push_str(&tc(&crop, None));
                 body.push_str("</w:tr>");
@@ -156,18 +272,15 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     let document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>{sect_bidi}</w:sectPr></w:body></w:document>"#
     );
-    let mut ct = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
-    );
-    ct.shrink_to_fit();
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
     let mut doc_rels = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
     );
-    for (i, (rid, _)) in media.iter().enumerate() {
+    for (i, (rid, _)) in media.0.iter().enumerate() {
         let _ = write!(
             doc_rels,
-            r#"<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/crop{}.png"/>"#,
+            r#"<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image{}.png"/>"#,
             i + 1
         );
     }
@@ -177,8 +290,8 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     pkg.add("_rels/.rels", rels.as_bytes())?;
     pkg.add("word/document.xml", document.as_bytes())?;
     pkg.add("word/_rels/document.xml.rels", doc_rels.as_bytes())?;
-    for (i, (_, png)) in media.iter().enumerate() {
-        pkg.add(&format!("word/media/crop{}.png", i + 1), png)?;
+    for (i, (_, png)) in media.0.iter().enumerate() {
+        pkg.add(&format!("word/media/image{}.png", i + 1), png)?;
     }
     let mut out = Vec::new();
     pkg.finish_into(&mut out)?;
