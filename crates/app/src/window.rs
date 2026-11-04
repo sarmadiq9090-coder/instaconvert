@@ -47,11 +47,8 @@ pub fn run(url: &str, webview_dir: &std::path::Path) -> anyhow::Result<()> {
 
     event_loop.run(move |event: Event<'_, ()>, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                *control_flow = ControlFlow::Exit;
-            }
-            _ => {}
+        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
+            *control_flow = ControlFlow::Exit;
         }
     });
 }
