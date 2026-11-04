@@ -110,6 +110,32 @@ fn invoice_and_memo_keep_text_as_read() {
     assert!(s.contains(r#"<w:bidi w:val="0"/><w:jc w:val="end"/>"#), "LTR line in an Arabic document");
 }
 
+/// An Iraqi-style letterhead: ministry on the right, logo in the middle, number and
+/// date on the left, all on one line. They stay side by side, right-to-left.
+#[test]
+fn letterhead_parts_side_by_side() {
+    let at = |kind, text: &str, bbox: [u32; 4], align| Block { page: 0, kind, text: text.into(), bbox: Some(bbox), align, table: None, crop_ref: None };
+    let mut d = doc(vec![]);
+    d.pages = vec![Page { i: 0, dpi: 150, width: 1240, height: 1754, ..Default::default() }];
+    let mut logo = at(BlockKind::Image, "", [560, 60, 120, 120], BlockAlign::Center);
+    logo.crop_ref = Some(CropRef { page: 0, bbox: [560, 60, 120, 120], sha256: None });
+    d.blocks = vec![
+        at(BlockKind::Letterhead, "جمهورية العراق\nوزارة التجربة", [850, 60, 330, 130], BlockAlign::Center),
+        logo,
+        at(BlockKind::RefLine, "العدد: ٤٥\nالتاريخ: 2026/11/04", [60, 70, 330, 100], BlockAlign::Start),
+        at(BlockKind::Paragraph, "نص الكتاب.", [100, 400, 1000, 60], BlockAlign::Justify),
+    ];
+    let s = part(&export(&d), "word/document.xml");
+    let tbl_end = s.find("</w:tbl>").unwrap();
+    let (head, rest) = s.split_at(tbl_end);
+    assert!(head.contains("<w:bidiVisual/>") && head.contains(r#"<w:insideV w:val="nil"/>"#));
+    // First cell (rightmost) = ministry, then logo, then number/date.
+    let (m, l, r) = (head.find("وزارة التجربة").unwrap(), head.find("<w:drawing>").unwrap(), head.find("العدد").unwrap());
+    assert!(m < l && l < r, "{m} {l} {r}");
+    assert_eq!(head.matches("<w:tc>").count(), 3);
+    assert!(rest.contains("نص الكتاب"), "the body is not in the header row");
+}
+
 /// python-docx and LibreOffice read the letter (skipped when not installed).
 #[test]
 fn letter_opens_in_python_docx_and_libreoffice() {

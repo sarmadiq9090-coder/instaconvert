@@ -10,6 +10,7 @@ use model::Reason;
 /// Labels for named fields and the words the exporters share for them.
 static FIELD_REASONS: &[Reason] = &[
     Reason { key: "exp_fields", ar: "الحقول", en: "Fields" },
+    Reason { key: "exp_text", ar: "النص", en: "Text" },
     Reason { key: "exp_field", ar: "الحقل", en: "Field" },
     Reason { key: "fld_ref_no", ar: "العدد", en: "Reference no." },
     Reason { key: "fld_doc_date", ar: "التاريخ", en: "Date" },

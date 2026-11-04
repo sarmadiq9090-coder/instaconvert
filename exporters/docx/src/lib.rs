@@ -196,6 +196,42 @@ fn block_xml(doc: &Document, b: &Block, opts: &ExportOpts<'_>, rtl_doc: bool, me
     }
 }
 
+/// How many blocks from the first one sit on the same printed line (same page, boxes
+/// overlapping vertically by at least half the shorter one). Tables never join a line.
+fn same_line(blocks: &[Block]) -> usize {
+    let Some(first) = blocks.first() else { return 0 };
+    let Some(a) = first.bbox else { return 1 };
+    let overlap = |b: [u32; 4]| {
+        let top = a[1].max(b[1]);
+        let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+        bottom > top && (bottom - top) * 2 >= a[3].min(b[3])
+    };
+    1 + blocks[1..].iter().take_while(|b| b.kind != BlockKind::Table && b.page == first.page && b.bbox.is_some_and(overlap)).count()
+}
+
+/// A borderless one-row table, cells in visual order (with `bidiVisual` in Arabic the
+/// first cell is the rightmost, so cells go right-to-left there).
+fn side_by_side(doc: &Document, blocks: &[Block], opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
+    let mut order: Vec<&Block> = blocks.iter().collect();
+    order.sort_by_key(|b| b.bbox.map_or(0, |x| x[0]));
+    if rtl_doc {
+        order.reverse();
+    }
+    let bv = if rtl_doc { "<w:bidiVisual/>" } else { "" };
+    body.push_str(&format!(
+        r#"<w:tbl><w:tblPr>{bv}<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="nil"/><w:start w:val="nil"/><w:bottom w:val="nil"/><w:end w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tr>"#
+    ));
+    for b in order {
+        let mut cell = String::new();
+        block_xml(doc, b, opts, rtl_doc, media, &mut cell);
+        if !cell.contains("<w:p>") && !cell.contains("<w:p ") {
+            cell.push_str("<w:p/>");
+        }
+        body.push_str(&format!("<w:tc>{cell}</w:tc>"));
+    }
+    body.push_str("</w:tr></w:tbl>");
+}
+
 pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     let l = opts.lang;
     let rtl_doc = l == model::Lang::Ar;
@@ -212,16 +248,28 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
         }
     } else {
         let mut used = std::collections::HashSet::new();
-        for b in &doc.blocks {
+        let mut i = 0;
+        while i < doc.blocks.len() {
+            let b = &doc.blocks[i];
             if b.kind == BlockKind::Table {
                 if let Some((ti, tb)) = b.table.as_deref().and_then(|id| doc.tables.iter().enumerate().find(|(_, t)| t.id == id))
                     && used.insert(tb.id.clone())
                 {
                     table_xml(doc, tb, l, ti, &mut body);
                 }
+                i += 1;
+                continue;
+            }
+            // Blocks printed side by side (letterhead: ministry | logo | number and date)
+            // become one borderless row, so the header keeps its shape.
+            let n = same_line(&doc.blocks[i..]);
+            if n >= 2 {
+                side_by_side(doc, &doc.blocks[i..i + n], opts, rtl_doc, &mut media, &mut body);
+                i += n;
                 continue;
             }
             block_xml(doc, b, opts, rtl_doc, &mut media, &mut body);
+            i += 1;
         }
         for (ti, tb) in doc.tables.iter().enumerate().filter(|(_, t)| !used.contains(&t.id)) {
             table_xml(doc, tb, l, ti, &mut body);

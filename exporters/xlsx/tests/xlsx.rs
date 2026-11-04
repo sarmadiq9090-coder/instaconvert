@@ -113,3 +113,18 @@ fn fields_sheet_and_field_flags() {
     let fields = part(&out, "xl/worksheets/sheet1.xml");
     assert!(fields.contains("<v>115000</v>"), "{fields}");
 }
+
+/// A letter (blocks, no tables): its lines go to a Text sheet as plain strings.
+#[test]
+fn letter_text_sheet() {
+    use model::{Block, BlockAlign, BlockKind};
+    let b = |kind, text: &str| Block { page: 0, kind, text: text.into(), bbox: None, align: BlockAlign::Start, table: None, crop_ref: None };
+    let mut d = doc(vec![]);
+    d.blocks = vec![b(BlockKind::Letterhead, "وزارة التجربة"), b(BlockKind::Paragraph, "=1+1 نص الكتاب\nالسطر الثاني")];
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::Ar, review: false, images: None }, &mut out).unwrap();
+    assert!(part(&out, "xl/workbook.xml").contains("name=\"النص\""));
+    let s = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(!s.contains("<f>"), "text is never a formula");
+    assert!(part(&out, "xl/sharedStrings.xml").contains("السطر الثاني"));
+}

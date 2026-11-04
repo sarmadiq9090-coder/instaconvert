@@ -174,6 +174,9 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
             ws.autofilter(0, 0, last - 1, tb.columns.len().saturating_sub(1) as u16)?;
         }
     }
+    if doc.blocks.iter().any(|b| !b.text.trim().is_empty()) {
+        text_sheet(&mut wb, doc, l, &f)?;
+    }
     if !doc.fields.is_empty() {
         fields_sheet(&mut wb, doc, l, &f)?;
     }
@@ -193,6 +196,28 @@ fn label(ws: &mut Worksheet, r: u32, tb: &model::Table, text: &str, fmt: &Format
 fn summary_line(doc: &Document, l: Lang) -> String {
     let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
     format!("{}: {}", model::APP_NAME, reason_text(&doc.summary.match_bar, &args, l))
+}
+
+/// Letters and memos: every printed line of the non-table blocks, in reading order, as
+/// text (never a formula, never "corrected").
+fn text_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<(), XlsxError> {
+    let ws = wb.add_worksheet();
+    ws.set_name(sheet_name(&t("exp_text", l), 1, 1))?;
+    ws.set_right_to_left(l == Lang::Ar);
+    ws.set_column_width(0, 100)?;
+    let mut r = 0u32;
+    for b in doc.blocks.iter().filter(|b| b.kind != model::BlockKind::Table) {
+        let bold = matches!(b.kind, model::BlockKind::Letterhead | model::BlockKind::Heading);
+        for line in b.text.split('\n').map(|x| x.trim_end_matches('\r')).filter(|x| !x.trim().is_empty()) {
+            if bold {
+                ws.write_string_with_format(r, 0, line, &f.head)?;
+            } else {
+                ws.write_string(r, 0, line)?;
+            }
+            r += 1;
+        }
+    }
+    Ok(())
 }
 
 /// Named values (invoice number and date, totals, reference number…): label, value used
