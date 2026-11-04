@@ -88,9 +88,23 @@ pub fn decode_image(bytes: &[u8]) -> Result<Decoded, InputError> {
     Ok(Decoded { kind: SourceKind::Image, pages: vec![PageData { i: 0, dpi: SCAN_DPI, image: g, chars: vec![] }], locked: false })
 }
 
-fn bind(lib_dir: &Path) -> Result<Pdfium, InputError> {
+/// pdfium-render binds the library once per process: a second `bind_to_library` fails.
+/// The first successful binding is kept and reused by every later conversion (the
+/// `thread_safe` feature serialises calls). A failed bind is not cached, so a later call
+/// with the right `lib_dir` can still succeed.
+static PDFIUM: std::sync::OnceLock<Pdfium> = std::sync::OnceLock::new();
+static BIND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn bind(lib_dir: &Path) -> Result<&'static Pdfium, InputError> {
+    if let Some(p) = PDFIUM.get() {
+        return Ok(p);
+    }
+    let _g = BIND_LOCK.lock().map_err(|e| InputError::NoPdfium(e.to_string()))?;
+    if let Some(p) = PDFIUM.get() {
+        return Ok(p);
+    }
     let b = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(lib_dir)).map_err(|e| InputError::NoPdfium(format!("{e:?}")))?;
-    Ok(Pdfium::new(b))
+    Ok(PDFIUM.get_or_init(|| Pdfium::new(b)))
 }
 
 pub fn decode_pdf(bytes: &[u8], password: Option<&str>, lib_dir: &Path) -> Result<Decoded, InputError> {
