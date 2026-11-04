@@ -1,7 +1,8 @@
 // The status pill and the nav privacy box follow the ACTIVE mode / the document's privacy
 // class (doc@1 `privacy`: local | private | public | depends). Never a static claim.
 // Used by home, processing and review. Strings live in home/strings.js (pill_*, privacy_*).
-import { state } from "../../core/state.js";
+// The nav privacy box belongs to the shell: we only emit("privacy", cls, provider).
+import { state, emit } from "../../core/state.js";
 import { t } from "../../core/i18n.js";
 import { h } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
@@ -21,15 +22,8 @@ export function modePill(mode = state.mode, privacy = modePrivacy(mode), provide
     " ", main, p === "local" ? h("small", {}, ` · ${t("pill_offline")}`) : null);
 }
 
-/** Update the nav privacy box (built by main.js) to the active privacy class. */
-export function syncNavPrivacy(privacy = modePrivacy(state.mode)) {
-  const box = document.getElementById("privacy");
-  if (!box) return;
-  const p = PILL[privacy] ? privacy : "local";
-  box.classList.toggle("public", p === "public");
-  box.classList.toggle("private", p === "private" || p === "depends");
-  const span = box.querySelector("span");
-  if (!span) return;
-  span.textContent = "";
-  span.append(h("b", {}, p === "local" ? t("privacy_local_t") : t(`privacy_${p}_t`)), p === "local" ? t("privacy_local_d") : t(`privacy_${p}_d`));
+/** Tell the shell the active privacy class; main.js updates the nav privacy box
+ *  (texts privacy_<cls>_t/_d: local in core/strings.js, the others in home/strings.js). */
+export function syncNavPrivacy(privacy = modePrivacy(state.mode), provider = null) {
+  emit("privacy", PILL[privacy] ? privacy : "local", provider);
 }

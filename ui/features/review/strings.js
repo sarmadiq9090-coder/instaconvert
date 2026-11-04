@@ -1,5 +1,6 @@
 export default {
   ar: {
+    rv_prev_page: "الصفحة السابقة", rv_next_page: "الصفحة التالية", rv_zoom_in: "تكبير", rv_zoom_out: "تصغير", rv_row_state: "حالة الصف", rv_where_sub: "سطر مجموع فرعي · {col}", rv_undo_failed: "تعذّر التراجع أو الإعادة: {e}",
     rv_opening: "الرصيد الافتتاحي", rv_from_page: "من الصفحة {p}", rv_closing_src: "من آخر قيد", rv_diff_pending: "قد يتغيّر بعد قراراتك", rv_doc_flag: "على مستوى المستند",
     rv_v_table: "الجدول", rv_v_doc: "المستند", rv_doc_hint: "بترتيب القراءة؛ الكلمات المعلَّمة مرقّمة كما على الصورة", rv_fields: "الحقول",
     rv_open_table: "فتح الجدول ({rows})", rv_state_doc: "مستند بلا جدول للمطابقة", rv_chip_doc_open: "{n} ملاحظات تنتظر قرارك",
@@ -39,6 +40,7 @@ export default {
     k_export: "تصدير", k_boxes: "إظهار حدود الخلايا", k_zoom: "تكبير / تصغير / ملاءمة", k_panes: "التنقل بين الأجزاء", k_find: "بحث", k_help: "الاختصارات",
   },
   en: {
+    rv_prev_page: "Previous page", rv_next_page: "Next page", rv_zoom_in: "Zoom in", rv_zoom_out: "Zoom out", rv_row_state: "Row status", rv_where_sub: "Subtotal row · {col}", rv_undo_failed: "Could not undo or redo: {e}",
     rv_opening: "Opening balance", rv_from_page: "From page {p}", rv_closing_src: "From the last entry", rv_diff_pending: "May change with your decisions", rv_doc_flag: "Whole document",
     rv_v_table: "Table", rv_v_doc: "Document", rv_doc_hint: "In reading order; flagged words carry the same numbers as on the scan", rv_fields: "Fields",
     rv_open_table: "Open the table ({rows})", rv_state_doc: "A document with no table to check", rv_chip_doc_open: "{n} flags need your decision",

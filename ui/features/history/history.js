@@ -26,9 +26,13 @@ async function clearAll() {
   const ok = await modal((box, close) => box.append(h("h2", {}, t("hi_clear")), h("p", {}, t("hi_clear_q")),
     h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, t("common_cancel")), h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, t("hi_clear")))));
   if (!ok) return;
-  await api.del("/history").catch((e) => toast(e.message, true));
-  toast(t("hi_cleared"));
-  render();
+  try {
+    await api.del("/history");
+    toast(t("hi_cleared"));
+  } catch (e) {
+    toast(t("hi_clear_failed", { e: e.message }), true);
+  }
+  render(); // shows what the server really has
 }
 
 async function render() {

@@ -139,7 +139,7 @@ export async function openExport(id) {
       const warn = openCount > 0;
       box.append(
         h("div", { class: "ex-top" },
-          h("div", {}, h("h2", { id: "ex-title" }, t("ex_title")), h("div", { class: "sub" }, h("bdi", {}, doc.source.name || "—"), " — ", t("rv_pages", { n: n(doc.source.pages) }), "، ", t("rv_rows", { n: n(doc.summary.rows) }))),
+          h("div", {}, h("h2", { id: "ex-title" }, t("ex_title")), h("div", { class: "sub" }, h("bdi", {}, doc.source.name || "—"), " — ", t("ex_sub", { pages: t("rv_pages", { n: n(doc.source.pages) }), rows: t("rv_rows", { n: n(doc.summary.rows) }) }))),
           h("span", { class: "grow" }), stateChip(doc)),
         h("div", { class: "ex-sect" }, h("b", {}, t("ex_format")), h("span", { class: "faint" }, t("ex_format_note"))),
         tiles,

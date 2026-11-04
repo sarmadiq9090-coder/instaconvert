@@ -1,6 +1,6 @@
 export default {
   ar: {
-    ex_title: "تصدير", ex_format: "الصيغة", ex_format_note: "— ست صيغ فقط",
+    ex_title: "تصدير", ex_sub: "{pages}، {rows}", ex_format: "الصيغة", ex_format_note: "— ست صيغ فقط",
     ex_xlsx_d: "أرقام حقيقية، وورقة «المراجعة»", ex_docx_d: "نص وجدول قابلة للتعديل باتجاهها الصحيح",
     ex_pptx_d: "شريحة لكل جدول أو صفحة", ex_images_d: "صورة بدقة عالية لكل صفحة",
     ex_txt_d: "نص عادي UTF-8 بترتيب القراءة الصحيح", ex_pdf_d: "الصورة كما هي + طبقة نص للبحث والنسخ",
@@ -25,7 +25,7 @@ export default {
     ex_dec_accepted: "قبول", ex_dec_kept: "إبقاء الأصل", ex_dec_edited: "تعديل يدوي", ex_dec_open: "بلا قرار",
   },
   en: {
-    ex_title: "Export", ex_format: "Format", ex_format_note: "— six formats only",
+    ex_title: "Export", ex_sub: "{pages}, {rows}", ex_format: "Format", ex_format_note: "— six formats only",
     ex_xlsx_d: "Real numbers, plus the Review sheet", ex_docx_d: "Editable text and tables, in the right direction",
     ex_pptx_d: "One slide per table or page", ex_images_d: "One high-resolution image per page",
     ex_txt_d: "Plain UTF-8 text in reading order", ex_pdf_d: "The page as it is, with a text layer for search and copy",

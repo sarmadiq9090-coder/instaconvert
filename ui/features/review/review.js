@@ -29,7 +29,8 @@ let doc = null, id = null;
 let focus = { ti: 0, ri: 0, ci: 0 };
 let anchor = null; // selection anchor for Shift+arrows
 let page = 0, zoom = 0, boxes = true, filter = "all";
-let editing = false, tableFlag = null, cardHidden = false, paneView = "table";
+// selFlag: the flag the user (or F8) selected; it always wins over "the focused cell's first flag".
+let editing = false, selFlag = null, cardHidden = false, paneView = "table";
 const undo = [], redo = [];
 const pageUrls = new Map(), cropUrls = new Map();
 let els = {};
@@ -41,7 +42,18 @@ const cellRef = (tb, row, col) => `${tb.id}/${row.id}/${col.key}`;
 const shown = (c) => (c?.fix ? c.fix.raw : c?.raw ?? "");
 const isCellFlag = (f) => f.cell && f.cell.split("/").length === 3;
 function flagsAt(ref) { return doc.flags.filter((f) => f.cell === ref); }
-function openAt(ref) { return flagsAt(ref).filter((f) => f.status === "open"); }
+// One index per document version (the server returns a new object after every decision).
+let idx = { doc: null, open: [], byCell: new Map() };
+function index() {
+  if (idx.doc !== doc) {
+    const open = orderFlags(doc), byCell = new Map();
+    for (const f of open) if (f.cell) (byCell.get(f.cell) || byCell.set(f.cell, []).get(f.cell)).push(f);
+    idx = { doc, open, byCell };
+  }
+  return idx;
+}
+const NONE = [];
+function openAt(ref) { return index().byCell.get(ref) || NONE; }
 const colName = (c) => c.header || reason(`col_${c.role}`);
 
 function absBig(s) { try { const b = BigInt(s || "0"); return b < 0n ? -b : b; } catch { return 0n; } }
@@ -53,7 +65,7 @@ export function orderFlags(d) {
     || (absBig(b.impact_minor) > absBig(a.impact_minor) ? 1 : absBig(b.impact_minor) < absBig(a.impact_minor) ? -1 : 0) || i - j);
   return o.map(([f]) => f);
 }
-const openFlags = () => orderFlags(doc);
+const openFlags = () => index().open;
 /** Pin numbers (cell ref → 1-based), the same on the scan, the table and the Match bar. */
 function pins() {
   const m = new Map();
@@ -68,6 +80,16 @@ function focused() {
   const col = tb.columns[focus.ci];
   if (!row || !col) return null;
   return { tb, row, col, cell: row.cells.find((c) => c.col === col.key), ref: cellRef(tb, row, col) };
+}
+
+/** The flag's own cell, wherever it is (data or subtotal row); ri = -1 for a subtotal row. */
+function cellOf(ref) {
+  const [tid, rid, ck] = (ref || "").split("/");
+  const tb = doc.tables.find((x) => x.id === tid);
+  const row = tb?.rows.find((r) => r.id === rid);
+  const col = tb?.columns.find((c) => c.key === ck);
+  if (!row || !col) return null;
+  return { tb, row, col, ri: dataRows(tb).indexOf(row), ref, cell: row.cells.find((c) => c.col === ck) };
 }
 
 function locate(ref) {
@@ -224,14 +246,14 @@ function render() {
   els.zoomLbl = h("span", { class: "zl num" });
   const ipane = h("div", { class: "pane ipane" },
     h("div", { class: "bar" },
-      h("button", { class: "btn icon subtle", "aria-label": "prev", onclick: () => showPage(page - 1), html: icon(rtl ? "chevron_right" : "chevron_left") }),
+      h("button", { class: "btn icon subtle", "aria-label": t("rv_prev_page"), onclick: () => showPage(page - 1), html: icon(rtl ? "chevron_right" : "chevron_left") }),
       els.pageLbl,
-      h("button", { class: "btn icon subtle", "aria-label": "next", onclick: () => showPage(page + 1), html: icon(rtl ? "chevron_left" : "chevron_right") }),
+      h("button", { class: "btn icon subtle", "aria-label": t("rv_next_page"), onclick: () => showPage(page + 1), html: icon(rtl ? "chevron_left" : "chevron_right") }),
       h("span", { class: "grow" }), h("label", { class: "boxsw" }, els.boxSw, " ", t("rv_boxes"))),
     h("div", { class: "canvas" }, els.thumbs, els.sheet),
     h("div", { class: "zoom" },
-      h("button", { class: "btn icon", title: "Ctrl+-", "aria-label": "zoom out", onclick: () => setZoom(zoomNow() / 1.2), html: icon("zoom_out") }), els.zoomLbl,
-      h("button", { class: "btn icon", title: "Ctrl+=", "aria-label": "zoom in", onclick: () => setZoom(zoomNow() * 1.2), html: icon("zoom_in") }),
+      h("button", { class: "btn icon", title: "Ctrl+-", "aria-label": t("rv_zoom_out"), onclick: () => setZoom(zoomNow() / 1.2), html: icon("zoom_out") }), els.zoomLbl,
+      h("button", { class: "btn icon", title: "Ctrl+=", "aria-label": t("rv_zoom_in"), onclick: () => setZoom(zoomNow() * 1.2), html: icon("zoom_in") }),
       h("button", { class: "btn", title: "Ctrl+0", onclick: () => setZoom(0) }, h("span", { html: icon("page_fit") }), " ", t("rv_fit"))));
 
   // Table pane.
@@ -371,7 +393,7 @@ function renderGrid() {
     const head = h("tr", {}, h("th", { class: "idx" }, "#"),
       ...tb.columns.map((c) => h("th", { class: MONEY.has(c.role) ? "amt" : "" }, h("span", { dir: "auto" }, colName(c)),
         h("small", {}, [colName(c) !== reason(`col_${c.role}`) ? reason(`col_${c.role}`) : null, c.cur].filter(Boolean).join(" · ")))),
-      h("th", { class: "chk", "aria-label": "✓" }));
+      h("th", { class: "chk", "aria-label": t("rv_row_state") }));
     const fixedW = 46 + 36 + tb.columns.reduce((a, c) => a + (MONEY.has(c.role) ? 124 : WIDTH[c.role] || 0), 0);
     const flexCols = tb.columns.filter((c) => !MONEY.has(c.role) && !WIDTH[c.role]).length;
     table.style.minWidth = `${fixedW + flexCols * 170}px`; // details keep a readable width; the pane scrolls
@@ -398,7 +420,7 @@ function renderGrid() {
         const txt = cell?.fix && MONEY.has(col.role) && /^-?\d{4,}(\.\d+)?$/.test(cell.fix.raw) ? money(cell.fix.raw) : shown(cell);
         if (open.length) td.append(h("span", { class: "fl", html: icon("warning_f", 12) }, " ", txt));
         else td.append(txt);
-        td.addEventListener("mousedown", (e) => { cardHidden = false; setFocus({ ti, ri, ci }, e.shiftKey); });
+        td.addEventListener("mousedown", (e) => { cardHidden = false; els.tbl.focus({ preventScroll: true }); setFocus({ ti, ri, ci }, e.shiftKey); });
         td.addEventListener("dblclick", () => startEdit());
         tr.append(td);
       });
@@ -628,19 +650,18 @@ function renderMatch() {
 
 function currentFlag() {
   if (cardHidden) return null;
-  const f = focused();
-  if (f) {
-    const o = openAt(f.ref);
-    if (o.length) return o[0];
+  if (selFlag) {
+    const s = doc.flags.find((x) => x.id === selFlag && x.status === "open");
+    if (s) return s;
   }
-  if (tableFlag) return doc.flags.find((x) => x.id === tableFlag && x.status === "open") || null;
-  return null;
+  const f = focused();
+  return f ? openAt(f.ref)[0] || null : null;
 }
 
 /** Select a non-cell flag (table, field or block): switch to the view that shows it. */
 function selectFlag(f) {
   cardHidden = false;
-  tableFlag = f.id;
+  selFlag = f.id;
   if ((fieldOf(f) || blockOf(f) >= 0) && hasDocView() && paneView !== "doc") { paneView = "doc"; renderPane(); }
   if (paneView === "doc") renderDoc();
   const p = flagPage(f);
@@ -665,10 +686,11 @@ function placeFly() {
   const fl = currentFlag();
   if (!fl || editing) return;
   const pinNo = pinIds().get(fl.id);
-  const cellInfo = isCellFlag(fl) ? focused() : null;
-  const field = cellInfo ? null : fieldOf(fl);
-  const bi = cellInfo || field ? -1 : blockOf(fl);
-  const where = cellInfo ? t("rv_where", { row: n(focus.ri + 1), col: colName(cellInfo.col) })
+  const cellInfo = isCellFlag(fl) ? cellOf(fl.cell) : null;
+  const editable = cellInfo && cellInfo.ri >= 0 && focused()?.ref === fl.cell;
+  const field = cellInfo || isCellFlag(fl) ? null : fieldOf(fl);
+  const bi = cellInfo || field || isCellFlag(fl) ? -1 : blockOf(fl);
+  const where = cellInfo ? (cellInfo.ri >= 0 ? t("rv_where", { row: n(cellInfo.ri + 1), col: colName(cellInfo.col) }) : t("rv_where_sub", { col: colName(cellInfo.col) }))
     : !field && fl.cell && doc.tables.find((x) => x.id === fl.cell)?.printed_total && fl.check === "totals" ? t("rv_printed")
     : field ? fieldLabel(field.key) : bi >= 0 ? t(`blk_${doc.blocks[bi].kind}`) : fl.cell ? t("rv_table_flag") : t("rv_doc_flag");
   const ptab = !cellInfo && !field && fl.cell ? doc.tables.find((x) => x.id === fl.cell) : null;
@@ -686,7 +708,7 @@ function placeFly() {
   const acts = h("div", { class: "acts" },
     sugg ? h("button", { class: "btn ok", onclick: () => decide(fl.id, "accept") }, h("span", { html: icon("checkmark") }), " ", t("rv_accept"), " ", h("span", { class: "num" }, sugg), " ", h("kbd", {}, "Enter")) : null,
     h("button", { class: "btn", onclick: () => decide(fl.id, "keep") }, t("rv_keep"), " ", h("kbd", {}, "Esc")),
-    cellInfo ? h("button", { class: "btn subtle", onclick: () => startEdit() }, h("span", { html: icon("edit") }), " ", t("rv_edit"), " ", h("kbd", {}, "F2")) : null);
+    editable ? h("button", { class: "btn subtle", onclick: () => startEdit() }, h("span", { html: icon("edit") }), " ", t("rv_edit"), " ", h("kbd", {}, "F2")) : null);
   const evidence = cellInfo || field || (bi >= 0 && orig) || cr;
   const fly = h("div", { class: "fly", role: "dialog", "aria-label": t("rv_needs"), "data-flag": fl.id },
     h("span", { class: "beak" }),
@@ -718,7 +740,7 @@ function positionFly() {
   if (!fly?.isConnected) return;
   const pane = els.tpane.getBoundingClientRect();
   const fl = currentFlag();
-  const anchorEl = !fl ? null : isCellFlag(fl) ? els.tbl.querySelector("td.cur") : els.tpane.querySelector(`[data-anchor="${CSS.escape(fl.id)}"]`);
+  const anchorEl = !fl ? null : isCellFlag(fl) ? (focused()?.ref === fl.cell ? els.tbl.querySelector("td.cur") : null) : els.tpane.querySelector(`[data-anchor="${CSS.escape(fl.id)}"]`);
   const fw = fly.offsetWidth, fh = fly.offsetHeight;
   const beak = fly.querySelector(".beak");
   if (!anchorEl) {
@@ -746,14 +768,25 @@ async function post(body) {
   return api.post(`/docs/${id}/decide`, body);
 }
 
+/** After a decision, go to the flag that followed it in review order (not "the cell's next flag"). */
+function advanceFrom(order, pos) {
+  const open = new Map(openFlags().map((f) => [f.id, f]));
+  for (let k = 1; k <= order.length; k++) {
+    const f = open.get(order[(pos + k) % order.length]);
+    if (f) { goToFlag(f); return; }
+  }
+  if (open.size) goToFlag(openFlags()[0]); else { selFlag = null; placeFly(); renderMatch(); }
+}
+
 async function decide(flag, action, raw) {
+  const order = openFlags().map((f) => f.id), pos = Math.max(0, order.indexOf(flag));
   try {
     doc = await post({ flag, action, raw });
     undo.push({ flags: [flag], action, raw });
     redo.length = 0;
-    tableFlag = null;
+    selFlag = null;
     refresh();
-    nextFlag(1, true);
+    advanceFrom(order, pos);
   } catch (e) {
     toast(e.message === "unparsed" ? t("rv_edit_bad") : e.message, true);
     return false;
@@ -772,12 +805,23 @@ function refresh() {
   placeFly();
 }
 
+/** A decision call failed: say so, and show the server's current document. */
+async function resync(e) {
+  toast(t("rv_undo_failed", { e: e.message }), true);
+  try { doc = await api.get(`/docs/${id}`); } catch { /* keep what we have */ }
+  refresh();
+}
+
 async function undoLast() {
   const last = undo.pop();
   if (!last) return;
   try {
     for (const f of last.flags) doc = await post({ flag: f, action: "reopen" });
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    undo.push(last); // nothing moves; reload the server's truth (a batch may be half done)
+    await resync(e);
+    return;
+  }
   redo.push(last);
   const loc = locate(doc.flags.find((f) => f.id === last.flags[0])?.cell);
   cardHidden = false;
@@ -790,34 +834,44 @@ async function redoLast() {
   if (!r) return;
   try {
     for (const f of r.flags) doc = await post({ flag: f, action: r.action, raw: r.raw });
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    redo.push(r);
+    await resync(e);
+    return;
+  }
   undo.push(r);
   refresh();
 }
 
 function nextFlag(dir, quiet = false) {
   const open = openFlags();
-  if (!open.length) { tableFlag = null; placeFly(); renderMatch(); if (!quiet) toast(t("rv_none_left")); return; }
+  if (!open.length) { selFlag = null; placeFly(); renderMatch(); if (!quiet) toast(t("rv_none_left")); return; }
   const cur = currentFlag();
   let i = cur ? open.findIndex((f) => f.id === cur.id) : -1;
   i = i < 0 ? (dir > 0 ? 0 : open.length - 1) : (i + dir + open.length) % open.length;
-  const f = open[i];
+  goToFlag(open[i]);
+}
+
+/** Show flag f: focus its cell (table view) or select it in the document view. */
+function goToFlag(f) {
   cardHidden = false;
+  // Keys go to the review, not to the button that was clicked (Enter must accept, not click again).
+  const ae = document.activeElement;
+  if (control(ae) && !ae.closest(".fly")) (paneView === "doc" && !isCellFlag(f) ? els.docv : els.tbl)?.focus({ preventScroll: true });
   const loc = isCellFlag(f) ? locate(f.cell) : null;
   if (loc) {
-    tableFlag = null;
     if (paneView !== "table") { paneView = "table"; renderPane(); }
     if (filter !== "all" && !visibleRows(loc.ti).includes(loc.ri)) { filter = "all"; paintHeader(); renderGrid(); }
-    setFocus(loc);
+    setFocus(loc, false, f.id);
     renderMatch();
   } else selectFlag(f);
 }
 
-function setFocus(f, extend = false) {
+function setFocus(f, extend = false, sel = null) {
   if (!extend) anchor = null;
   else if (!anchor) anchor = { ...focus };
   focus = f;
-  tableFlag = null;
+  selFlag = sel;
   markFocus();
   const p = focusedPage();
   if (p !== undefined && p !== page) showPage(p); else drawBoxes();
@@ -838,12 +892,14 @@ function move(dr, dc, extend) {
 
 function startEdit() {
   const f = focused();
-  if (!f) return;
-  const fl = openAt(f.ref)[0] || flagsAt(f.ref)[0];
+  if (!f || paneView !== "table") return;
+  const cur = currentFlag();
+  const fl = (cur?.cell === f.ref ? cur : null) || openAt(f.ref)[0] || flagsAt(f.ref)[0];
   if (!fl) { toast(t("rv_edit_only_flagged")); return; } // each edit is recorded against its flag
+  const td = els.tbl.querySelector(`td.cur[data-ti="${focus.ti}"][data-ri="${focus.ri}"][data-ci="${focus.ci}"]`);
+  if (!td) return; // the row is filtered out: nothing to edit in place
   editing = true;
   root.querySelector(".fly")?.remove();
-  const td = els.tbl.querySelector("td.cur");
   const input = h("input", { class: "text cell-edit", value: shown(f.cell), dir: NUMERIC.has(f.col.role) ? "ltr" : "auto", "aria-label": t("rv_edit") });
   td.textContent = "";
   td.append(input);
@@ -941,12 +997,18 @@ export function showShortcuts() {
 
 // ---------------------------------------------------------------- feature
 
+/** Text entry has focus: keys belong to it (Esc, arrows, Space, Enter, Ctrl+C/Z/Y…). */
+const typing = (el) => !!el && (el.matches?.("input, textarea, select") || el.isContentEditable);
+/** A focused control: Space/Enter activate it; arrows move within it. */
+const control = (el) => !!el?.closest?.('button, a[href], [role="button"], [role="tab"], [role="switch"], [role="radio"], [role="slider"]');
+
 function onKey(e) {
-  if (e.key === "F1") { showShortcuts(); return true; }
   if (state.view !== "review" || !doc || editing || document.querySelector(".modal-back")) return false;
-  if (e.target === els.find && e.key !== "F8") return false;
-  const rtl = doc.tables[focus.ti]?.dir !== "ltr";
+  const tgt = e.target instanceof Element ? e.target : document.activeElement;
+  if (typing(tgt) && e.key !== "F8") return false;
   const k = e.key;
+  if (control(tgt) && (k === " " || k === "Enter" || k.startsWith("Arrow"))) return false;
+  const rtl = doc.tables[focus.ti]?.dir !== "ltr";
   if (paneView === "doc" && k.startsWith("Arrow")) return false;
   if (k === "ArrowLeft") { move(0, rtl ? 1 : -1, e.shiftKey); return true; }
   if (k === "ArrowRight") { move(0, rtl ? -1 : 1, e.shiftKey); return true; }
@@ -957,7 +1019,6 @@ function onKey(e) {
   if (k === "F6") { (document.activeElement === els.tbl ? els.sheet : els.tbl).focus(); return true; }
   if (k === "Enter" && e.ctrlKey && e.shiftKey) { acceptAll(); return true; }
   if (k === "Enter") {
-    if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return false;
     const fl = currentFlag();
     if (fl?.suggestion) decide(fl.id, "accept"); else move(1, 0, false);
     return true;
@@ -989,13 +1050,13 @@ export default {
       state.doc = d;
       state.docId = docId;
       focus = { ti: 0, ri: 0, ci: 0 };
-      anchor = null; tableFlag = null; cardHidden = false; filter = "all"; zoom = 0; page = 0;
+      anchor = null; selFlag = null; cardHidden = false; filter = "all"; zoom = 0; page = 0;
       paneView = d.tables.length ? "table" : "doc";
       undo.length = 0;
       redo.length = 0;
       ctx.show("review");
       render();
-      syncNavPrivacy(d.privacy || "local");
+      syncNavPrivacy(d.privacy || "local", d.provider);
       if (d.summary.open) nextFlag(1, true);
     });
     on("review-next", () => { if (doc) { ctx.show("review"); cardHidden = false; nextFlag(1, true); } });
@@ -1005,8 +1066,11 @@ export default {
     document.addEventListener("keyup", (e) => { if (e.key === " ") lens(false); });
   },
   onKey,
-  onEscape() {
+  help: showShortcuts,
+  onEscape(e) {
     if (state.view !== "review" || !doc || editing) return false;
+    // Esc in the search box (or any text entry) must never record a decision.
+    if (typing(e?.target instanceof Element ? e.target : document.activeElement)) return false;
     const fl = currentFlag();
     if (fl) { decide(fl.id, "keep"); return true; }
     return false;

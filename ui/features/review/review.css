@@ -328,8 +328,5 @@ button.thumb { border: 0; cursor: pointer; font: inherit; }
 .docview .flagw-pin { border: 0; cursor: pointer; vertical-align: 1px; }
 .boxes rect.blk { fill: transparent; stroke: rgb(61 79 176 / .25); stroke-width: 2; stroke-dasharray: 6 4; }
 .boxes rect.blk.focus { fill: rgb(61 79 176 / .07); stroke: rgb(61 79 176 / .6); }
-/* Review and Processing are full-width work screens (designs 2, 3, 6): the nav steps aside;
-   "Back" returns Home. (Styles the shell's nav from here; see the report.) */
-body:has(.view[data-view="review"]:not([hidden])) .nav,
-body:has(.view[data-view="processing"]:not([hidden])) .nav { display: none; }
+/* Review and Processing are full-width work screens (designs 2, 3, 6): feature.json hideNav. */
 .view[data-view="review"], .view[data-view="processing"] { padding-top: 4px; }
