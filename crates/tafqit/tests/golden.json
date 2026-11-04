@@ -1,0 +1,620 @@
+{
+ "source": "tafket tests/golden/cases.json (ar and en cases for the units in src/units.rs)",
+ "cases": [
+  {
+   "id": "G01",
+   "input": "0",
+   "unit": "riyal",
+   "cleaned": "0",
+   "expected": "صفر ريال"
+  },
+  {
+   "id": "G02",
+   "input": "1",
+   "unit": "riyal",
+   "cleaned": "1",
+   "expected": "ريال واحد"
+  },
+  {
+   "id": "G03",
+   "input": "2",
+   "unit": "riyal",
+   "cleaned": "2",
+   "expected": "ريالان"
+  },
+  {
+   "id": "G04",
+   "input": "3",
+   "unit": "riyal",
+   "cleaned": "3",
+   "expected": "ثلاثة ريالات"
+  },
+  {
+   "id": "G05",
+   "input": "10",
+   "unit": "riyal",
+   "cleaned": "10",
+   "expected": "عشرة ريالات"
+  },
+  {
+   "id": "G06",
+   "input": "11",
+   "unit": "riyal",
+   "cleaned": "11",
+   "expected": "أحد عشر ريالاً"
+  },
+  {
+   "id": "G07",
+   "input": "12",
+   "unit": "riyal",
+   "cleaned": "12",
+   "expected": "اثنا عشر ريالاً"
+  },
+  {
+   "id": "G08",
+   "input": "13",
+   "unit": "riyal",
+   "cleaned": "13",
+   "expected": "ثلاثة عشر ريالاً"
+  },
+  {
+   "id": "G09",
+   "input": "19",
+   "unit": "riyal",
+   "cleaned": "19",
+   "expected": "تسعة عشر ريالاً"
+  },
+  {
+   "id": "G10",
+   "input": "20",
+   "unit": "riyal",
+   "cleaned": "20",
+   "expected": "عشرون ريالاً"
+  },
+  {
+   "id": "G11",
+   "input": "21",
+   "unit": "riyal",
+   "cleaned": "21",
+   "expected": "واحد وعشرون ريالاً"
+  },
+  {
+   "id": "G12",
+   "input": "100",
+   "unit": "riyal",
+   "cleaned": "100",
+   "expected": "مائة ريال"
+  },
+  {
+   "id": "G13",
+   "input": "101",
+   "unit": "riyal",
+   "cleaned": "101",
+   "expected": "مائة وواحد ريال"
+  },
+  {
+   "id": "G14",
+   "input": "200",
+   "unit": "riyal",
+   "cleaned": "200",
+   "expected": "مائتان ريال"
+  },
+  {
+   "id": "G15",
+   "input": "1000",
+   "unit": "riyal",
+   "cleaned": "1000",
+   "expected": "ألف ريال"
+  },
+  {
+   "id": "G16",
+   "input": "2000",
+   "unit": "riyal",
+   "cleaned": "2000",
+   "expected": "ألفان ريال"
+  },
+  {
+   "id": "G17",
+   "input": "3000",
+   "unit": "riyal",
+   "cleaned": "3000",
+   "expected": "ثلاثة آلاف ريال"
+  },
+  {
+   "id": "G18",
+   "input": "11000",
+   "unit": "riyal",
+   "cleaned": "11000",
+   "expected": "أحد عشر ألف ريال"
+  },
+  {
+   "id": "G19",
+   "input": "1000000",
+   "unit": "riyal",
+   "cleaned": "1000000",
+   "expected": "مليون ريال"
+  },
+  {
+   "id": "G20",
+   "input": "1001000",
+   "unit": "riyal",
+   "cleaned": "1001000",
+   "expected": "مليون وألف ريال"
+  },
+  {
+   "id": "G21",
+   "input": "1",
+   "unit": "lira",
+   "cleaned": "1",
+   "expected": "ليرة واحدة"
+  },
+  {
+   "id": "G22",
+   "input": "2",
+   "unit": "lira",
+   "cleaned": "2",
+   "expected": "ليرتان"
+  },
+  {
+   "id": "G23",
+   "input": "3",
+   "unit": "lira",
+   "cleaned": "3",
+   "expected": "ثلاث ليرات"
+  },
+  {
+   "id": "G24",
+   "input": "8",
+   "unit": "lira",
+   "cleaned": "8",
+   "expected": "ثماني ليرات"
+  },
+  {
+   "id": "G25",
+   "input": "11",
+   "unit": "lira",
+   "cleaned": "11",
+   "expected": "إحدى عشرة ليرة"
+  },
+  {
+   "id": "G26",
+   "input": "13",
+   "unit": "lira",
+   "cleaned": "13",
+   "expected": "ثلاث عشرة ليرة"
+  },
+  {
+   "id": "G27",
+   "input": "21",
+   "unit": "lira",
+   "cleaned": "21",
+   "expected": "إحدى وعشرون ليرة"
+  },
+  {
+   "id": "G28",
+   "input": "1001005",
+   "unit": "riyal",
+   "cleaned": "1001005",
+   "expected": "مليون وألف وخمسة ريالات"
+  },
+  {
+   "id": "G29",
+   "input": "125",
+   "unit": "riyal",
+   "cleaned": "125",
+   "options": {
+    "hundredsForm": "مئة"
+   },
+   "expected": "مئة وخمسة وعشرون ريالاً"
+  },
+  {
+   "id": "G30",
+   "input": "200000",
+   "unit": "riyal",
+   "cleaned": "200000",
+   "expected": "مائتا ألف ريال"
+  },
+  {
+   "id": "G31",
+   "input": "11000",
+   "unit": "none",
+   "cleaned": "11000",
+   "expected": "أحد عشر ألفاً"
+  },
+  {
+   "id": "G32",
+   "input": "1250.75",
+   "unit": "SAR",
+   "cleaned": "1250.75",
+   "expected": "ألف ومائتان وخمسون ريالاً سعودياً وخمس وسبعون هللة"
+  },
+  {
+   "id": "G33",
+   "input": "0.50",
+   "unit": "SAR",
+   "cleaned": "0.5",
+   "expected": "خمسون هللة"
+  },
+  {
+   "id": "G34",
+   "input": "15.00",
+   "unit": "SAR",
+   "cleaned": "15",
+   "expected": "خمسة عشر ريالاً سعودياً"
+  },
+  {
+   "id": "G35",
+   "input": "2.01",
+   "unit": "SAR",
+   "cleaned": "2.01",
+   "expected": "ريالان سعوديان وهللة واحدة"
+  },
+  {
+   "id": "G36",
+   "input": "١٢٣٫٤٥",
+   "unit": "SAR",
+   "cleaned": "123.45",
+   "expected": "مائة وثلاثة وعشرون ريالاً سعودياً وخمس وأربعون هللة"
+  },
+  {
+   "id": "G37",
+   "input": "5.250",
+   "unit": "KWD",
+   "cleaned": "5.25",
+   "expected": "خمسة دنانير كويتية ومائتان وخمسون فلساً"
+  },
+  {
+   "id": "G38",
+   "input": "1500.125",
+   "unit": "IQD",
+   "cleaned": "1500.125",
+   "expected": "ألف وخمسمائة دينار عراقي ومائة وخمسة وعشرون فلساً"
+  },
+  {
+   "id": "G39",
+   "input": "0.003",
+   "unit": "OMR",
+   "cleaned": "0.003",
+   "expected": "ثلاث بيسات"
+  },
+  {
+   "id": "G40",
+   "input": "2,500",
+   "unit": "SAR",
+   "cleaned": "2500",
+   "options": {
+    "prefix": "فقط",
+    "suffix": "لا غير"
+   },
+   "expected": "فقط ألفان وخمسمائة ريال سعودي لا غير"
+  },
+  {
+   "id": "G41",
+   "input": "10.125",
+   "unit": "SAR",
+   "cleaned": "10.125",
+   "expected": "عشرة ريالات سعودية وثلاث عشرة هللة"
+  },
+  {
+   "id": "G42",
+   "input": "0.999",
+   "unit": "SAR",
+   "cleaned": "0.999",
+   "expected": "ريال سعودي واحد"
+  },
+  {
+   "id": "G43",
+   "input": "0",
+   "unit": "SAR",
+   "cleaned": "0",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Zero Saudi Riyals",
+   "review": [
+    "EN2"
+   ]
+  },
+  {
+   "id": "G44",
+   "input": "1",
+   "unit": "SAR",
+   "cleaned": "1",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Saudi Riyal"
+  },
+  {
+   "id": "G45",
+   "input": "2",
+   "unit": "riyal",
+   "cleaned": "2",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Riyals"
+  },
+  {
+   "id": "G46",
+   "input": "21",
+   "unit": "riyal",
+   "cleaned": "21",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Twenty-One Riyals",
+   "review": [
+    "EN5"
+   ]
+  },
+  {
+   "id": "G47",
+   "input": "71",
+   "unit": "riyal",
+   "cleaned": "71",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Seventy-One Riyals"
+  },
+  {
+   "id": "G48",
+   "input": "80",
+   "unit": "riyal",
+   "cleaned": "80",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Eighty Riyals"
+  },
+  {
+   "id": "G49",
+   "input": "81",
+   "unit": "riyal",
+   "cleaned": "81",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Eighty-One Riyals"
+  },
+  {
+   "id": "G50",
+   "input": "91",
+   "unit": "riyal",
+   "cleaned": "91",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Ninety-One Riyals"
+  },
+  {
+   "id": "G51",
+   "input": "100",
+   "unit": "riyal",
+   "cleaned": "100",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Hundred Riyals"
+  },
+  {
+   "id": "G52",
+   "input": "200",
+   "unit": "riyal",
+   "cleaned": "200",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Hundred Riyals"
+  },
+  {
+   "id": "G53",
+   "input": "201",
+   "unit": "riyal",
+   "cleaned": "201",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Hundred One Riyals",
+   "review": [
+    "EN1"
+   ]
+  },
+  {
+   "id": "G54",
+   "input": "1000",
+   "unit": "riyal",
+   "cleaned": "1000",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Thousand Riyals"
+  },
+  {
+   "id": "G55",
+   "input": "2000",
+   "unit": "riyal",
+   "cleaned": "2000",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Thousand Riyals"
+  },
+  {
+   "id": "G56",
+   "input": "200000",
+   "unit": "riyal",
+   "cleaned": "200000",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Hundred Thousand Riyals"
+  },
+  {
+   "id": "G57",
+   "input": "1000000",
+   "unit": "riyal",
+   "cleaned": "1000000",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Million Riyals"
+  },
+  {
+   "id": "G58",
+   "input": "2000000",
+   "unit": "USD",
+   "cleaned": "2000000",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Million US Dollars"
+  },
+  {
+   "id": "G59",
+   "input": "1001005",
+   "unit": "riyal",
+   "cleaned": "1001005",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Million One Thousand Five Riyals"
+  },
+  {
+   "id": "G60",
+   "input": "1250.75",
+   "unit": "SAR",
+   "cleaned": "1250.75",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Thousand Two Hundred Fifty Saudi Riyals and Seventy-Five Halalas"
+  },
+  {
+   "id": "G61",
+   "input": "5.250",
+   "unit": "KWD",
+   "cleaned": "5.25",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Five Kuwaiti Dinars and Two Hundred Fifty Fils"
+  },
+  {
+   "id": "G62",
+   "input": "1.999",
+   "unit": "TND",
+   "cleaned": "1.999",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Tunisian Dinar and Nine Hundred Ninety-Nine Millimes"
+  },
+  {
+   "id": "G63",
+   "input": "10.50",
+   "unit": "MAD",
+   "cleaned": "10.5",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Ten Moroccan Dirhams and Fifty Centimes"
+  },
+  {
+   "id": "G64",
+   "input": "21",
+   "unit": "EGP",
+   "cleaned": "21",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Twenty-One Egyptian Pounds"
+  },
+  {
+   "id": "G65",
+   "input": "10.125",
+   "unit": "SAR",
+   "cleaned": "10.125",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Ten Saudi Riyals and Thirteen Halalas"
+  },
+  {
+   "id": "G66",
+   "input": "0.999",
+   "unit": "SAR",
+   "cleaned": "0.999",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Saudi Riyal"
+  },
+  {
+   "id": "G67",
+   "input": "12.05",
+   "unit": "none",
+   "cleaned": "12.05",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Twelve Point Zero Five",
+   "review": [
+    "EN3"
+   ]
+  },
+  {
+   "id": "G68",
+   "input": "1",
+   "unit": "km_per_hour",
+   "cleaned": "1",
+   "options": {
+    "language": "en"
+   },
+   "expected": "One Kilometre per Hour"
+  },
+  {
+   "id": "G69",
+   "input": "2,500",
+   "unit": "SAR",
+   "cleaned": "2500",
+   "options": {
+    "language": "en",
+    "prefix": "Say",
+    "suffix": "Only"
+   },
+   "expected": "Say Two Thousand Five Hundred Saudi Riyals Only"
+  },
+  {
+   "id": "G105",
+   "input": "2",
+   "unit": "lira",
+   "cleaned": "2",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Lira"
+  },
+  {
+   "id": "G106",
+   "input": "3",
+   "unit": "ton",
+   "cleaned": "3",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Three Tonnes"
+  },
+  {
+   "id": "G107",
+   "input": "2.5",
+   "unit": "liter",
+   "cleaned": "2.5",
+   "options": {
+    "language": "en"
+   },
+   "expected": "Two Litres and Five Hundred Millilitres"
+  }
+ ]
+}

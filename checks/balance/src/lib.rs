@@ -121,12 +121,14 @@ impl Check for Balance {
                 let next_agrees_with =
                     |b: Money| next.is_some_and(|n| matches!((n.delta, n.bal), (Some(d), Some(nb)) if add(b, d).is_some_and(|x| x.same_value(nb))));
                 if next_agrees_with(expected) && !next_agrees_with(got) {
+                    // Written like the printed balance (grouping, digits, sign style).
+                    let shown = numparse::format_like(doc.cell(&r).map_or("", raw_of), expected);
                     out.push(
                         Flag::new("balance", "bal_fix_balance")
                             .at(&r)
                             .crop(crop.as_ref())
-                            .arg("alt", expected)
-                            .suggest(expected.to_string())
+                            .arg("alt", &shown)
+                            .suggest(shown)
                             .arg("suggestion_minor", expected.minor)
                             .arg("suggestion_scale", expected.scale),
                     );
@@ -145,12 +147,13 @@ impl Check for Balance {
                     if let Some((k, alt)) = target {
                         let cr = CellRef::new(&t.id, &rows[i].id, &k);
                         let crop = doc.cell(&cr).and_then(|c| c.crop_ref.clone());
+                        let shown = numparse::format_like(doc.cell(&cr).map_or("", raw_of), alt);
                         out.push(
                             Flag::new("balance", "bal_fix_amount")
                                 .at(&cr)
                                 .crop(crop.as_ref())
-                                .arg("alt", alt)
-                                .suggest(alt.to_string())
+                                .arg("alt", &shown)
+                                .suggest(shown)
                                 .arg("suggestion_minor", alt.minor)
                                 .arg("suggestion_scale", alt.scale),
                         );
@@ -160,6 +163,11 @@ impl Check for Balance {
         }
         out
     }
+}
+
+/// The text the user sees in the cell: a fix's raw if fixed, else the original.
+fn raw_of(c: &model::Cell) -> &str {
+    model::walk::display_text(c)
 }
 
 #[cfg(test)]
@@ -190,5 +198,28 @@ mod tests {
         let f = run(&[&["", "1000", "1000"], &["300", "", "800"], &["", "50", "850"]]);
         assert_eq!(f[0].0, "bal_row");
         assert_eq!(f[1], ("bal_fix_amount".into(), Some("t0/r1/dr".into()), Some("200".into())));
+    }
+
+    /// Suggestions keep the printed shape; the typed value stays in the args.
+    #[test]
+    fn suggestions_keep_the_printed_format() {
+        let f = run(&[&["", "1,000,000", "1,000,000"], &["200,000", "", "300,000"], &["", "50,000", "850,000"]]);
+        assert_eq!(f[1].2.as_deref(), Some("800,000"));
+        let f = run(&[&["", "1,000,000", "1,000,000"], &["300,000", "", "800,000"], &["", "50,000", "850,000"]]);
+        assert_eq!(f[1].2.as_deref(), Some("200,000"));
+        // Arabic-Indic digits with ٬ ٫ (build::cell only parses ASCII, so set the values here).
+        let mut t = table(
+            "t0",
+            Shape::Balance,
+            &[("dr", Role::Debit), ("cr", Role::Credit), ("bal", Role::Balance)],
+            &[&["", "1000", "1000"], &["200", "", "300"], &["", "50", "850"]],
+        );
+        t.rows[1].cells[2].raw = "٣٠٠٫٠٠".into();
+        t.rows[1].cells[2].value = Some(model::Value::Money { minor: "30000".into(), scale: 2 });
+        t.opening_balance = Some(total("0", "bal"));
+        let fl = Balance.run(&doc(vec![t]));
+        let fix = fl.iter().find(|f| f.reason == "bal_fix_balance").unwrap();
+        assert_eq!(fix.suggestion.as_deref(), Some("٨٠٠٫٠٠"));
+        assert_eq!((fix.args["suggestion_minor"].as_str(), fix.args["suggestion_scale"].as_str()), ("800", "0"));
     }
 }
