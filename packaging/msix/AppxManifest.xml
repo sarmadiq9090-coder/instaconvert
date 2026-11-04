@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX manifest template for the Microsoft Store version of InstaConvert.
+  packaging/msix/make_layout.py fills the {{…}} values from identity.json and
+  Cargo.toml. Tests keep it in step with the program:
+  crates/app/tests/msix_manifest.rs (StartupTask id, alias, exe, DLL, CLSID,
+  file types = platform::queue::EXTENSIONS, runFullTrust only, startup off).
+  The Store build of the exe has no updater (the app crate's "store" feature
+  without the default "updater" feature).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop desktop4 desktop5 com rescap">
+
+  <Identity
+    Name="{{IDENTITY_NAME}}"
+    Publisher="{{PUBLISHER}}"
+    Version="{{VERSION}}"
+    ProcessorArchitecture="{{ARCH}}" />
+
+  <Properties>
+    <DisplayName>{{DISPLAY_NAME}}</DisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
+    <Description>Convert PDFs and images of statements and tables to Excel, Word and text, offline. Every uncertain number is flagged.</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Resources>
+    <Resource Language="ar" />
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <!-- A desktop program: WebView2 window, local server on 127.0.0.1, the
+         sandboxed worker (AppContainer + Job object), packaged COM for the
+         Explorer menu. No internetClient is declared for the worker; the app
+         itself only goes online when the user asks (model downloads). -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+
+  <Applications>
+    <Application Id="InstaConvert" Executable="instaconvert.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="{{DISPLAY_NAME}}"
+        Description="Convert PDFs and images of statements and tables to Excel, Word and text, offline."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          ShortName="InstaConvert"
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\SmallTile.png"
+          Square310x310Logo="Assets\LargeTile.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- instaconvert.exe with cli and selftest arguments from a terminal. -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="instaconvert.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="instaconvert.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+        <!-- "Open with": the file arrives as the first argument. -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="instaconvert.documents">
+            <uap:DisplayName>{{DISPLAY_NAME}}</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.pdf</uap:FileType>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <!-- Start with Windows: OFF until the user turns it on (Settings in the app,
+             or Settings > Apps > Startup). Never enabled behind the user's back. -->
+        <desktop:Extension Category="windows.startupTask" Executable="instaconvert.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="InstaConvertStartup" Enabled="false" DisplayName="{{DISPLAY_NAME}}" />
+        </desktop:Extension>
+        <!-- Explorer right-click "Convert with InstaConvert" (Windows 11 top-level menu,
+             "Show more options" on Windows 10): files of the supported types and folders
+             (batch). The verb is the IExplorerCommand in instaconvert-shell.dll. -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop4:ItemType Type=".pdf">
+              <desktop4:Verb Id="InstaConvertConvert" Clsid="44161E1D-BD2A-4125-92BC-4C063ADC9DDB" />
+            </desktop4:ItemType>
+            <desktop4:ItemType Type=".png">
+              <desktop4:Verb Id="InstaConvertConvert" Clsid="44161E1D-BD2A-4125-92BC-4C063ADC9DDB" />
+            </desktop4:ItemType>
+            <desktop4:ItemType Type=".jpg">
+              <desktop4:Verb Id="InstaConvertConvert" Clsid="44161E1D-BD2A-4125-92BC-4C063ADC9DDB" />
+            </desktop4:ItemType>
+            <desktop4:ItemType Type=".jpeg">
+              <desktop4:Verb Id="InstaConvertConvert" Clsid="44161E1D-BD2A-4125-92BC-4C063ADC9DDB" />
+            </desktop4:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="InstaConvertConvertFolder" Clsid="44161E1D-BD2A-4125-92BC-4C063ADC9DDB" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="InstaConvert Explorer menu">
+              <com:Class Id="44161E1D-BD2A-4125-92BC-4C063ADC9DDB" Path="instaconvert-shell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
