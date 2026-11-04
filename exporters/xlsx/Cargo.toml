@@ -1,0 +1,17 @@
+[package]
+name = "exporter-xlsx"
+description = "Exports the canonical document to .xlsx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+linkme.workspace = true
+rust_xlsxwriter.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
+
+[lints]
+workspace = true

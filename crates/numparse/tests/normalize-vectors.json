@@ -1,0 +1,356 @@
+{
+ "schemaVersion": 1,
+ "description": "normalizeNumber vectors shared by tafket (TS) and InstaSheet (Rust). Extracted from tafket tests/golden/cases.json and tests/core.test.ts.",
+ "cases": [
+  {
+   "input": "0",
+   "cleaned": "0",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1",
+   "cleaned": "1",
+   "src": "tafket golden"
+  },
+  {
+   "input": "2",
+   "cleaned": "2",
+   "src": "tafket golden"
+  },
+  {
+   "input": "3",
+   "cleaned": "3",
+   "src": "tafket golden"
+  },
+  {
+   "input": "10",
+   "cleaned": "10",
+   "src": "tafket golden"
+  },
+  {
+   "input": "11",
+   "cleaned": "11",
+   "src": "tafket golden"
+  },
+  {
+   "input": "12",
+   "cleaned": "12",
+   "src": "tafket golden"
+  },
+  {
+   "input": "13",
+   "cleaned": "13",
+   "src": "tafket golden"
+  },
+  {
+   "input": "19",
+   "cleaned": "19",
+   "src": "tafket golden"
+  },
+  {
+   "input": "20",
+   "cleaned": "20",
+   "src": "tafket golden"
+  },
+  {
+   "input": "21",
+   "cleaned": "21",
+   "src": "tafket golden"
+  },
+  {
+   "input": "100",
+   "cleaned": "100",
+   "src": "tafket golden"
+  },
+  {
+   "input": "101",
+   "cleaned": "101",
+   "src": "tafket golden"
+  },
+  {
+   "input": "200",
+   "cleaned": "200",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1000",
+   "cleaned": "1000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "2000",
+   "cleaned": "2000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "3000",
+   "cleaned": "3000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "11000",
+   "cleaned": "11000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1000000",
+   "cleaned": "1000000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1001000",
+   "cleaned": "1001000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "8",
+   "cleaned": "8",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1001005",
+   "cleaned": "1001005",
+   "src": "tafket golden"
+  },
+  {
+   "input": "125",
+   "cleaned": "125",
+   "src": "tafket golden"
+  },
+  {
+   "input": "200000",
+   "cleaned": "200000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1250.75",
+   "cleaned": "1250.75",
+   "src": "tafket golden"
+  },
+  {
+   "input": "0.50",
+   "cleaned": "0.5",
+   "src": "tafket golden"
+  },
+  {
+   "input": "15.00",
+   "cleaned": "15",
+   "src": "tafket golden"
+  },
+  {
+   "input": "2.01",
+   "cleaned": "2.01",
+   "src": "tafket golden"
+  },
+  {
+   "input": "١٢٣٫٤٥",
+   "cleaned": "123.45",
+   "src": "tafket golden"
+  },
+  {
+   "input": "5.250",
+   "cleaned": "5.25",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1500.125",
+   "cleaned": "1500.125",
+   "src": "tafket golden"
+  },
+  {
+   "input": "0.003",
+   "cleaned": "0.003",
+   "src": "tafket golden"
+  },
+  {
+   "input": "2,500",
+   "cleaned": "2500",
+   "src": "tafket golden"
+  },
+  {
+   "input": "10.125",
+   "cleaned": "10.125",
+   "src": "tafket golden"
+  },
+  {
+   "input": "0.999",
+   "cleaned": "0.999",
+   "src": "tafket golden"
+  },
+  {
+   "input": "71",
+   "cleaned": "71",
+   "src": "tafket golden"
+  },
+  {
+   "input": "80",
+   "cleaned": "80",
+   "src": "tafket golden"
+  },
+  {
+   "input": "81",
+   "cleaned": "81",
+   "src": "tafket golden"
+  },
+  {
+   "input": "91",
+   "cleaned": "91",
+   "src": "tafket golden"
+  },
+  {
+   "input": "201",
+   "cleaned": "201",
+   "src": "tafket golden"
+  },
+  {
+   "input": "2000000",
+   "cleaned": "2000000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1.999",
+   "cleaned": "1.999",
+   "src": "tafket golden"
+  },
+  {
+   "input": "10.50",
+   "cleaned": "10.5",
+   "src": "tafket golden"
+  },
+  {
+   "input": "12.05",
+   "cleaned": "12.05",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1.01",
+   "cleaned": "1.01",
+   "src": "tafket golden"
+  },
+  {
+   "input": "21000",
+   "cleaned": "21000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "80000000",
+   "cleaned": "80000000",
+   "src": "tafket golden"
+  },
+  {
+   "input": "1000000.5",
+   "cleaned": "1000000.5",
+   "src": "tafket golden"
+  },
+  {
+   "input": "200.02",
+   "cleaned": "200.02",
+   "src": "tafket golden"
+  },
+  {
+   "input": "2.5",
+   "cleaned": "2.5",
+   "src": "tafket golden"
+  },
+  {
+   "input": " 1 500 ",
+   "cleaned": "1500",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "١٬٢٣٤٫٥٠",
+   "cleaned": "1234.5",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "۱۲۳",
+   "cleaned": "123",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "007",
+   "cleaned": "7",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "0007.0100",
+   "cleaned": "7.01",
+   "src": "tafket core.test"
+  },
+  {
+   "input": ".5",
+   "cleaned": "0.5",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "5.",
+   "cleaned": "5",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "+12",
+   "cleaned": "12",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "1,000,000",
+   "cleaned": "1000000",
+   "src": "tafket core.test"
+  },
+  {
+   "input": " 1 000",
+   "cleaned": "1000",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "0000999999999999999",
+   "cleaned": "999999999999999",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "",
+   "error": "EMPTY",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "   ",
+   "error": "EMPTY",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "abc",
+   "error": "INVALID_FORMAT",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "1.2.3",
+   "error": "INVALID_FORMAT",
+   "src": "tafket core.test"
+  },
+  {
+   "input": ".",
+   "error": "INVALID_FORMAT",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "1e5",
+   "error": "INVALID_FORMAT",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "-5",
+   "error": "NEGATIVE",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "−5",
+   "error": "NEGATIVE",
+   "src": "tafket core.test"
+  },
+  {
+   "input": "1000000000000000",
+   "error": "TOO_LARGE",
+   "src": "tafket core.test"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+# Third-party notices
+
+| Component | Licence | Where |
+|---|---|---|
+| PDFium (bblanchon/pdfium-binaries chromium/8125) | BSD-3-Clause / Apache-2.0; bundles FreeType, ICU, libjpeg-turbo (IJG), zlib, lcms, OpenJPEG, libpng, abseil, HarfBuzz | `pdfium.dll` next to the exe; full texts in `licenses/pdfium/` of the package |
+| IBM Plex Sans Arabic, IBM Plex Sans, IBM Plex Mono | SIL OFL 1.1 | `ui/core/fonts/` |
+| Fluent UI System Icons | MIT | `ui/core/icons.js` |
+| Rust crates | MIT / Apache-2.0 / BSD (see `cargo deny list`) | compiled in |
+
+Pending owner ruling: ISC (`libloading`), Zlib (`zlib-rs`, `foldhash`) and pdfium's bundled third-party code (FreeType, IJG, zlib).

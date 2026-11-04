@@ -1,0 +1,250 @@
+//! Excel: one RTL sheet per table with typed cells, a SUM row next to the printed
+//! total, and a Review sheet (cell, original, value used, reason, status, crop).
+//! Formula-injection guard: data cells are only ever strings, numbers or dates.
+
+mod formulas;
+
+use std::io::Write;
+
+use linkme::distributed_slice;
+use model::walk::{col_letter, display_text, header, t};
+use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, RowKind, Value, reason_text, status_key};
+use rust_xlsxwriter::{Color, ExcelDateTime, Format, FormatAlign, Image, Note, Workbook, Worksheet, XlsxError};
+
+pub struct Xlsx;
+
+#[distributed_slice(EXPORTERS)]
+static XLSX: &dyn Exporter = &Xlsx;
+
+/// Largest integer an f64 holds exactly.
+const MAX_EXACT: i128 = 1 << 53;
+
+struct Fmts {
+    head: Format,
+    date: Format,
+    text: Format,
+    money: [Format; 7],
+    open: Format,
+    fixed: Format,
+}
+
+fn money_fmt(scale: u8) -> Format {
+    let frac = if scale == 0 { String::new() } else { format!(".{}", "0".repeat(usize::from(scale))) };
+    Format::new().set_num_format(format!("#,##0{frac};[Red]-#,##0{frac}"))
+}
+
+fn fmts() -> Fmts {
+    Fmts {
+        head: Format::new().set_bold().set_background_color(Color::RGB(0xDDEFEC)).set_align(FormatAlign::Center),
+        date: Format::new().set_num_format("yyyy-mm-dd"),
+        text: Format::new(),
+        money: [0, 1, 2, 3, 4, 5, 6].map(money_fmt),
+        open: Format::new().set_background_color(Color::RGB(0xFFE8B3)),
+        fixed: Format::new().set_background_color(Color::RGB(0xD9F2EF)),
+    }
+}
+
+fn sheet_name(base: &str, n: usize, total: usize) -> String {
+    let s = if total > 1 { format!("{base} {n}") } else { base.to_string() };
+    s.chars().filter(|c| !"[]:*?/\\".contains(*c)).take(31).collect()
+}
+
+/// Write one data cell; returns the money value written (for the cached SUM).
+fn write_cell(ws: &mut Worksheet, r: u32, c: u16, cell: &Cell, f: &Fmts, state: Option<&Format>) -> Result<Option<model::Money>, XlsxError> {
+    let pick = |base: &Format| -> Format { state.map_or_else(|| base.clone(), |s| base.clone().merge(s)) };
+    match cell.effective() {
+        Some(Value::Money { minor, scale }) => {
+            if let Ok(m) = model::Money::from_parts(minor, *scale)
+                && m.minor.abs() < MAX_EXACT
+            {
+                let v = m.minor as f64 / 10f64.powi(i32::from(m.scale));
+                ws.write_number_with_format(r, c, v, &pick(&f.money[usize::from(m.scale.min(6))]))?;
+                return Ok(Some(m));
+            }
+            ws.write_string_with_format(r, c, display_text(cell), &pick(&f.text))?;
+        }
+        Some(Value::Date { iso, cal: Calendar::Gregorian }) => {
+            let p: Vec<u16> = iso.split('-').filter_map(|x| x.parse().ok()).collect();
+            match (p.len() == 3).then(|| ExcelDateTime::from_ymd(p[0], p[1] as u8, p[2] as u8)) {
+                Some(Ok(d)) => {
+                    ws.write_datetime_with_format(r, c, &d, &pick(&f.date))?;
+                }
+                _ => {
+                    ws.write_string_with_format(r, c, display_text(cell), &pick(&f.text))?;
+                }
+            }
+        }
+        // Hijri dates, ints, text and unparsed cells keep their printed form as a string.
+        _ => {
+            ws.write_string_with_format(r, c, display_text(cell), &pick(&f.text))?;
+        }
+    }
+    Ok(None)
+}
+
+pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError> {
+    let l = opts.lang;
+    let f = fmts();
+    let mut wb = Workbook::new();
+    let mut refs: std::collections::HashMap<String, String> = Default::default();
+    let n_tables = doc.tables.len();
+    for (ti, tb) in doc.tables.iter().enumerate() {
+        let name = sheet_name(&t("exp_data", l), ti + 1, n_tables);
+        let ws = wb.add_worksheet();
+        ws.set_name(&name)?;
+        ws.set_right_to_left(tb.dir == Dir::Rtl);
+        for (ci, col) in tb.columns.iter().enumerate() {
+            ws.write_string_with_format(0, ci as u16, header(col, l), &f.head)?;
+            let width = if col.role == model::Role::Details { 40.0 } else { 16.0 };
+            ws.set_column_width(ci as u16, width)?;
+        }
+        let mut sums: Vec<Option<model::Money>> = vec![Some(model::Money::default()); tb.columns.len()];
+        let mut r = 1u32;
+        for row in tb.rows.iter().filter(|x| x.kind == RowKind::Data) {
+            for (ci, col) in tb.columns.iter().enumerate() {
+                let Some(cell) = row.cell(&col.key) else { continue };
+                let cref = format!("{}/{}/{}", tb.id, row.id, col.key);
+                refs.insert(cref.clone(), format!("'{name}'!{}{}", col_letter(ci), r + 1));
+                let open: Vec<_> = doc.flags.iter().filter(|x| x.is_open() && x.cell.as_deref() == Some(&cref)).collect();
+                let state = if !open.is_empty() {
+                    Some(&f.open)
+                } else if cell.fix.is_some() {
+                    Some(&f.fixed)
+                } else {
+                    None
+                };
+                let m = write_cell(ws, r, ci as u16, cell, &f, state)?;
+                if col.role.is_money() {
+                    sums[ci] = match (sums[ci], m) {
+                        (Some(a), Some(b)) => a.checked_add(b).ok(),
+                        (s, None) if cell.raw.trim().is_empty() && cell.fix.is_none() => s,
+                        _ => None,
+                    };
+                }
+                let mut note = String::new();
+                for x in &open {
+                    note.push_str(&reason_text(&x.reason, &x.args, l));
+                    note.push('\n');
+                }
+                if let Some(fix) = &cell.fix {
+                    note.push_str(&format!("{}: {}", t("exp_original", l), fix.original));
+                }
+                if !note.is_empty() {
+                    ws.insert_note(r, ci as u16, &Note::new(note.trim_end()).set_author(model::APP_NAME))?;
+                }
+            }
+            r += 1;
+        }
+        // SUM row under each money column that can be summed, then the printed total.
+        let last = r;
+        let mut wrote_sum = false;
+        for (ci, col) in tb.columns.iter().enumerate() {
+            if matches!(col.role, model::Role::Amount | model::Role::Debit | model::Role::Credit) && last > 1 {
+                let result = sums[ci].map(|m| m.to_string()).unwrap_or_default();
+                let scale = sums[ci].map_or(0, |m| m.scale.min(6));
+                formulas::sum(ws, r, ci as u16, 2, last, &result, &f.money[usize::from(scale)].clone().merge(&f.head))?;
+                wrote_sum = true;
+            }
+        }
+        if wrote_sum {
+            label(ws, r, tb, &t("exp_total", l), &f.head)?;
+            r += 1;
+        }
+        if let Some(p) = &tb.printed_total {
+            label(ws, r, tb, &t("exp_printed_total", l), &f.head)?;
+            let ci = p.col.as_deref().and_then(|k| tb.columns.iter().position(|c| c.key == k)).unwrap_or(tb.columns.len().saturating_sub(1));
+            match p.minor.as_deref().and_then(|m| model::Money::from_parts(m, p.scale).ok()).filter(|m| m.minor.abs() < MAX_EXACT) {
+                Some(m) => {
+                    ws.write_number_with_format(
+                        r,
+                        ci as u16,
+                        m.minor as f64 / 10f64.powi(i32::from(m.scale)),
+                        &f.money[usize::from(m.scale.min(6))].clone().merge(&f.head),
+                    )?;
+                }
+                None => {
+                    ws.write_string_with_format(r, ci as u16, &p.raw, &f.open)?;
+                }
+            }
+            r += 1;
+        }
+        ws.write_string(r + 1, 0, summary_line(doc, l))?;
+        ws.set_freeze_panes(1, 0)?;
+        if last > 1 {
+            ws.autofilter(0, 0, last - 1, tb.columns.len().saturating_sub(1) as u16)?;
+        }
+    }
+    if opts.review {
+        review_sheet(&mut wb, doc, opts, &f, &refs)?;
+    }
+    wb.save_to_buffer()
+}
+
+/// Put a label in the details column (or the first non-money column).
+fn label(ws: &mut Worksheet, r: u32, tb: &model::Table, text: &str, fmt: &Format) -> Result<(), XlsxError> {
+    let ci = tb.columns.iter().position(|c| c.role == model::Role::Details).or_else(|| tb.columns.iter().position(|c| !c.role.is_money())).unwrap_or(0);
+    ws.write_string_with_format(r, ci as u16, text, fmt)?;
+    Ok(())
+}
+
+fn summary_line(doc: &Document, l: Lang) -> String {
+    let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
+    format!("{}: {}", model::APP_NAME, reason_text(&doc.summary.match_bar, &args, l))
+}
+
+fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fmts, refs: &std::collections::HashMap<String, String>) -> Result<(), XlsxError> {
+    let l = opts.lang;
+    let ws = wb.add_worksheet();
+    ws.set_name(sheet_name(&t("exp_review", l), 1, 1))?;
+    ws.set_right_to_left(l == Lang::Ar);
+    ws.write_string_with_format(0, 0, summary_line(doc, l), &f.head)?;
+    let heads = ["exp_cell", "exp_original", "exp_value", "exp_reason", "exp_status", "exp_crop"];
+    for (i, h) in heads.iter().enumerate() {
+        ws.write_string_with_format(2, i as u16, t(h, l), &f.head)?;
+    }
+    for (i, w) in [22.0, 18.0, 18.0, 60.0, 18.0, 30.0].iter().enumerate() {
+        ws.set_column_width(i as u16, *w)?;
+    }
+    if doc.flags.is_empty() {
+        ws.write_string(3, 0, t("exp_no_flags", l))?;
+        return Ok(());
+    }
+    for (i, fl) in doc.flags.iter().enumerate() {
+        let r = 3 + i as u32;
+        let cell = fl.cell_ref().and_then(|x| doc.cell(&x));
+        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).or_else(|| fl.cell.clone()).unwrap_or_default();
+        ws.write_string(r, 0, at)?;
+        ws.write_string(r, 1, cell.map(|c| c.raw.as_str()).unwrap_or(""))?;
+        ws.write_string(r, 2, cell.map(display_text).unwrap_or(""))?;
+        ws.write_string(r, 3, reason_text(&fl.reason, &fl.args, l))?;
+        let st = if fl.is_open() { &f.open } else { &f.fixed };
+        ws.write_string_with_format(r, 4, t(status_key(&fl.status), l), st)?;
+        if let (Some(img), Some(crop)) = (opts.images, fl.crop_ref.as_ref())
+            && let Some(png) = img.crop_png(crop)
+            && let Ok(im) = Image::new_from_buffer(&png)
+        {
+            ws.set_row_height(r, 30)?;
+            ws.insert_image_fit_to_cell(r, 5, &im, false)?;
+        }
+    }
+    Ok(())
+}
+
+impl Exporter for Xlsx {
+    fn id(&self) -> &'static str {
+        "xlsx"
+    }
+    fn ext(&self) -> &'static str {
+        "xlsx"
+    }
+    fn mime(&self) -> &'static str {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    }
+    fn order(&self) -> u32 {
+        10
+    }
+    fn export(&self, doc: &Document, opts: &ExportOpts<'_>, out: &mut dyn Write) -> Result<(), String> {
+        let b = build(doc, opts).map_err(|e| e.to_string())?;
+        out.write_all(&b).map_err(|e| e.to_string())
+    }
+}

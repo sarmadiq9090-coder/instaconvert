@@ -1,0 +1,14 @@
+[package]
+name = "check-completeness"
+description = "Completeness: no rows, missing cells, duplicated rows at page breaks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+
+[lints]
+workspace = true

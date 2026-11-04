@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo xtask sync --check
+      - run: cargo xtask lint
+      - name: owners
+        if: github.event_name == 'pull_request'
+        run: cargo xtask owners --base origin/${{ github.base_ref }}
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 packaging/fetch.py linux "$HOME/pdfium"
+      - run: cargo clippy --workspace --all-targets
+      - run: PDFIUM_DIR="$HOME/pdfium" cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
+      - run: cargo clippy --workspace --all-targets
+      - run: cargo test --workspace
+        env:
+          PDFIUM_DIR: ${{ runner.temp }}/pdfium
+      - name: build release exe
+        run: cargo build --release -p app
+      - name: selftest
+        shell: pwsh
+        run: |
+          Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
+          ./target/release/instaconvert.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: portable folder
+        shell: pwsh
+        run: ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instaconvert-portable-ci
+          path: dist/*.zip
+          retention-days: 7

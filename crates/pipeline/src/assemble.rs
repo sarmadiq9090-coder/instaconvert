@@ -1,0 +1,422 @@
+//! Turning pages into tables.
+
+use std::collections::BTreeMap;
+
+use image::GrayImage;
+use layout::{Grid, deskew_angle, detect, rotate, tight_ink};
+use model::{
+    Cell, CellJob, Column, CropRef, Digits, Dir, Document, Flag, Mode, Page, PrintedTotal, Read, Role, Row, RowKind, Shape, Slot, Source, SourceKind, Table,
+    TextChar, TextOrder,
+};
+use numparse::{CurrencyRules, parse_amount};
+use rayon::prelude::*;
+
+use crate::read;
+use crate::roles::{Keywords, has_keyword, role_from_header};
+use crate::text::cell_text;
+use crate::validate::{column_dmy, parse_value, revalidate};
+
+pub(crate) static REASONS: &[model::Reason] = &[
+    model::Reason {
+        key: "pipe_engine_missing",
+        ar: "قارئ «{slot}» غير متوفر؛ لم تُقرأ بعض الخلايا",
+        en: "The “{slot}” reader is not available; some cells were not read",
+    },
+    model::Reason {
+        key: "pipe_no_grid", ar: "لم يُعثر على جدول مسطّر في الصفحة {page}", en: "No ruled table was found on page {page}"
+    },
+    model::Reason {
+        key: "pipe_text_order",
+        ar: "طبقة النص في الصفحة {page} غير سليمة؛ قُرئت الصفحة بالتعرف الضوئي",
+        en: "The text layer on page {page} is broken; the page was read with OCR",
+    },
+    model::Reason { key: "pipe_total_issue", ar: "المجموع المطبوع «{raw}» غير واضح", en: "The printed total “{raw}” is unclear" },
+];
+
+#[linkme::distributed_slice(model::REASONS)]
+static PIPE_REASONS: &[model::Reason] = REASONS;
+
+/// One page as delivered by the PDF/image stage.
+pub struct PageData {
+    pub i: u32,
+    pub dpi: u32,
+    /// Rendered page (always present: the grid is found on pixels).
+    pub image: GrayImage,
+    /// Text-layer characters in page pixels; empty for scans and images.
+    pub chars: Vec<TextChar>,
+}
+
+pub struct Options {
+    pub mode: Mode,
+    pub source: Source,
+}
+
+struct PCell {
+    raw: String,
+    reads: Vec<Read>,
+    bbox: [u32; 4],
+}
+
+struct PTable {
+    page: u32,
+    rtl: bool,
+    roles: Vec<Role>,
+    headers: Vec<Option<String>>,
+    rows: Vec<(RowKind, Vec<PCell>)>,
+    /// (raw, bbox) of a printed total row's amount, if this segment ends with one.
+    total: Option<(String, [u32; 4])>,
+    opening: Option<(String, [u32; 4])>,
+}
+
+struct PageOut {
+    page: Page,
+    tables: Vec<PTable>,
+    flags: Vec<Flag>,
+    image: GrayImage,
+}
+
+fn is_arabic_text(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) && !('\u{0660}'..='\u{066C}').contains(&c) && !('\u{06F0}'..='\u{06F9}').contains(&c))
+}
+
+/// Grid columns are left→right; logical order for RTL is right→left.
+fn logical_cols(g: &Grid, rtl: bool) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..g.cols()).collect();
+    if rtl {
+        v.reverse();
+    }
+    v
+}
+
+fn profile_role(raws: &[String]) -> Role {
+    let filled: Vec<&String> = raws.iter().filter(|r| !r.trim().is_empty()).collect();
+    if filled.is_empty() {
+        return Role::Other;
+    }
+    let n = filled.len();
+    let dates = filled.iter().filter(|r| numparse::parse_date(r, true).is_ok() && r.contains(['/', '-'])).count();
+    let ints = filled.iter().filter(|r| numparse::parse_int(r).is_some_and(|(v, _)| v < 100_000)).count();
+    let money = filled.iter().filter(|r| parse_amount(r, CurrencyRules { decimals: 6 }).is_ok()).count();
+    if dates * 2 > n {
+        Role::Date
+    } else if ints * 10 >= n * 9 && filled.len() > 2 {
+        Role::Serial
+    } else if money * 2 > n {
+        Role::Amount
+    } else {
+        Role::Details
+    }
+}
+
+fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<Flag>, GrayImage) {
+    let mut flags = Vec::new();
+    let img = if text_layer {
+        p.image.clone()
+    } else {
+        let a = deskew_angle(&p.image);
+        if a.abs() > 0.05 { rotate(&p.image, a) } else { p.image.clone() }
+    };
+    let grids = detect(&img);
+    if grids.is_empty() {
+        flags.push(Flag::new("pipeline", "pipe_no_grid").arg("page", p.i + 1));
+    }
+    let mut out = Vec::new();
+    for g in grids.iter().filter(|g| g.rows() >= 1 && g.cols() >= 1) {
+        // Cell boxes: tight ink (None = empty cell).
+        let boxes: Vec<Vec<Option<[u32; 4]>>> = (0..g.rows()).map(|r| (0..g.cols()).map(|c| tight_ink(&img, g.cell(r, c)).or(None)).collect()).collect();
+        let text_of = |r: usize, c: usize| -> String { cell_text(&p.chars, g.cell(r, c)) };
+        // Read a set of (row, col) cells with the given slots.
+        let read_cells = |cells: &[(usize, usize)], role: Role, digits: Digits| -> (Vec<Vec<Read>>, Vec<Slot>) {
+            if text_layer {
+                let v = cells
+                    .iter()
+                    .map(|&(r, c)| {
+                        let t = text_of(r, c);
+                        if t.is_empty() { vec![] } else { vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }] }
+                    })
+                    .collect();
+                return (v, vec![]);
+            }
+            let jobs: Vec<CellJob> = cells.iter().enumerate().filter_map(|(i, &(r, c))| boxes[r][c].map(|b| CellJob { idx: i, bbox: b, role })).collect();
+            let mut res = read::run(read::slots_for(role, digits), p.i, p.dpi, &img, &jobs, digits);
+            res.by_cell.resize(cells.len(), Vec::new());
+            (res.by_cell, res.missing)
+        };
+        let mut missing: Vec<Slot> = Vec::new();
+        // Header row → roles and direction.
+        let hdr: Vec<(usize, usize)> = (0..g.cols()).map(|c| (0, c)).collect();
+        let (hreads, m) = read_cells(&hdr, Role::Details, Digits::Western);
+        missing.extend(m);
+        let htext: Vec<String> = hreads.iter().map(|r| r.first().map(|x| x.raw.clone()).unwrap_or_default()).collect();
+        let hroles: Vec<Option<Role>> = htext.iter().map(|h| role_from_header(h)).collect();
+        let has_header = hroles.iter().filter(|r| r.is_some()).count() >= 2;
+        let rtl = if has_header { htext.iter().any(|h| is_arabic_text(h)) } else { true };
+        let order = logical_cols(g, rtl);
+        let first = usize::from(has_header);
+        // Unknown columns: profile them from a text read of their cells.
+        let mut roles: Vec<Role> = Vec::new();
+        for &c in &order {
+            let r = if has_header { hroles[c] } else { None };
+            let r = r.unwrap_or_else(|| {
+                let cells: Vec<(usize, usize)> = (first..g.rows()).map(|r| (r, c)).collect();
+                let (reads, m) = read_cells(&cells, Role::Details, Digits::Western);
+                missing.extend(m);
+                profile_role(&reads.iter().map(|r| r.first().map(|x| x.raw.clone()).unwrap_or_default()).collect::<Vec<_>>())
+            });
+            roles.push(r);
+        }
+        // Digits: Western unless an Indic reader parses clearly more numeric cells.
+        let digits = if text_layer { Digits::Western } else { detect_digits(&img, p, g, &order, &roles, &boxes, first) };
+        // Read every column with its readers.
+        let mut cols_reads: Vec<Vec<Vec<Read>>> = Vec::new();
+        for (li, &c) in order.iter().enumerate() {
+            let cells: Vec<(usize, usize)> = (first..g.rows()).map(|r| (r, c)).collect();
+            let (reads, m) = read_cells(&cells, roles[li], digits);
+            missing.extend(m);
+            cols_reads.push(reads);
+        }
+        let mut rows = Vec::new();
+        for ri in 0..g.rows() - first {
+            let gr = ri + first;
+            let cells: Vec<PCell> = order
+                .iter()
+                .enumerate()
+                .map(|(li, &c)| {
+                    let reads = cols_reads[li][ri].clone();
+                    PCell { raw: reads.first().map(|r| r.raw.clone()).unwrap_or_default(), reads, bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)) }
+                })
+                .collect();
+            rows.push((RowKind::Data, cells));
+        }
+        // Special rows: opening (first), total / carried (last).
+        let label = |cells: &Vec<PCell>| -> String {
+            cells.iter().zip(&roles).filter(|(_, r)| !r.is_money()).map(|(c, _)| c.raw.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        let money_of = |cells: &Vec<PCell>, want: Role| -> Option<(String, [u32; 4])> {
+            let i = roles.iter().position(|r| *r == want).or_else(|| roles.iter().position(|r| r.is_money()))?;
+            Some((cells[i].raw.clone(), cells[i].bbox))
+        };
+        let mut total = None;
+        let mut opening = None;
+        if let Some((_, cells)) = rows.first()
+            && has_keyword(&label(cells), Keywords::OPENING)
+        {
+            opening = money_of(cells, Role::Balance);
+            rows[0].0 = RowKind::Subtotal;
+        }
+        for (kind, cells) in rows.iter_mut() {
+            if *kind == RowKind::Data && has_keyword(&label(cells), Keywords::CARRIED) {
+                *kind = RowKind::Subtotal;
+            }
+        }
+        if let Some((kind, cells)) = rows.iter_mut().rev().find(|(k, c)| *k == RowKind::Data && c.iter().any(|x| !x.raw.is_empty())) {
+            let l: String = cells.iter().zip(&roles).filter(|(_, r)| !r.is_money()).map(|(c, _)| c.raw.as_str()).collect::<Vec<_>>().join(" ");
+            if has_keyword(&l, Keywords::TOTAL) {
+                *kind = RowKind::Subtotal;
+                let i = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money()));
+                total = i.map(|i| (cells[i].raw.clone(), cells[i].bbox));
+            }
+        }
+        // Drop trailing fully empty rows (ruled but unused lines on the form).
+        while rows.last().is_some_and(|(_, c)| c.iter().all(|x| x.raw.trim().is_empty() && x.reads.is_empty())) {
+            rows.pop();
+        }
+        missing.sort_by_key(|s| format!("{s:?}"));
+        missing.dedup();
+        for s in missing {
+            flags.push(Flag::new("pipeline", "pipe_engine_missing").arg("slot", format!("{s:?}")).arg("page", p.i + 1));
+        }
+        let headers = if has_header { order.iter().map(|&c| Some(htext[c].clone()).filter(|s| !s.is_empty())).collect() } else { vec![None; order.len()] };
+        let _ = mode;
+        out.push(PTable { page: p.i, rtl, roles, headers, rows, total, opening });
+    }
+    (out, flags, img)
+}
+
+fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles: &[Role], boxes: &[Vec<Option<[u32; 4]>>], first: usize) -> Digits {
+    let (Some(_), Some(_)) = (model::engine(Slot::IndicA), model::engine(Slot::NumA)) else { return Digits::Western };
+    let mut jobs = Vec::new();
+    for (li, &c) in order.iter().enumerate() {
+        if !roles[li].is_money() {
+            continue;
+        }
+        for r in first..g.rows() {
+            if let Some(b) = boxes[r][c] {
+                jobs.push(CellJob { idx: jobs.len(), bbox: b, role: roles[li] });
+            }
+            if jobs.len() >= 12 {
+                break;
+            }
+        }
+    }
+    let score = |slot: Slot, d: Digits| -> usize {
+        let r = read::run(&[slot], p.i, p.dpi, img, &jobs, d);
+        r.by_cell.iter().filter(|v| v.first().is_some_and(|x| parse_amount(&x.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.is_empty()))).count()
+    };
+    if score(Slot::IndicA, Digits::Indic) > score(Slot::NumA, Digits::Western) { Digits::Indic } else { Digits::Western }
+}
+
+/// Text-layer quality: share of non-empty numeric cells that parse strictly.
+fn text_order_score(t: &[PTable]) -> f32 {
+    let (mut n, mut ok) = (0usize, 0usize);
+    for pt in t {
+        for (_, cells) in &pt.rows {
+            for (c, role) in cells.iter().zip(&pt.roles) {
+                if role.is_money() && !c.raw.trim().is_empty() {
+                    n += 1;
+                    ok += usize::from(parse_amount(&c.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.is_empty()));
+                }
+            }
+        }
+    }
+    if n == 0 { 1.0 } else { ok as f32 / n as f32 }
+}
+
+fn process_page(p: &PageData, mode: Mode) -> PageOut {
+    let t0 = std::time::Instant::now();
+    let text_layer = !p.chars.is_empty();
+    let (mut tables, mut flags, mut image) = page_tables(p, mode, text_layer);
+    let mut text_order = None;
+    if text_layer {
+        let score = text_order_score(&tables);
+        let fallback = score < 0.9 && model::engine(Slot::NumA).is_some();
+        if fallback {
+            let (t, f, i) = page_tables(p, mode, false);
+            tables = t;
+            flags = f;
+            image = i;
+            flags.push(Flag::new("pipeline", "pipe_text_order").arg("page", p.i + 1).warn());
+        }
+        text_order = Some(TextOrder { score, fallback_ocr: fallback });
+    }
+    let page = Page { i: p.i, dpi: p.dpi, width: image.width(), height: image.height(), text_order, ms: t0.elapsed().as_millis() as u64 };
+    PageOut { page, tables, flags, image }
+}
+
+fn col_keys(roles: &[Role]) -> Vec<String> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    roles
+        .iter()
+        .map(|r| {
+            let base = format!("{r:?}").to_lowercase();
+            let n = seen.entry(base.clone()).or_insert(0);
+            *n += 1;
+            if *n == 1 { base } else { format!("{base}_{n}") }
+        })
+        .collect()
+}
+
+/// Convert pages into a validated canonical document. Also returns the page
+/// images actually used (deskewed), for crops and exports.
+pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>) {
+    let outs: Vec<PageOut> = pages.par_iter().map(|p| process_page(p, opts.mode)).collect();
+    let mut doc = Document::new(opts.source.clone(), opts.mode);
+    let mut images = Vec::new();
+    let mut segments: Vec<PTable> = Vec::new();
+    let mut flags = Vec::new();
+    for o in outs {
+        doc.pages.push(o.page);
+        images.push(o.image);
+        flags.extend(o.flags);
+        segments.extend(o.tables);
+    }
+    // Merge consecutive segments with the same column roles (a statement over several pages).
+    let mut merged: Vec<Vec<PTable>> = Vec::new();
+    for s in segments {
+        match merged.last_mut() {
+            Some(g) if g.last().is_some_and(|l| l.roles == s.roles && l.page < s.page) => g.push(s),
+            _ => merged.push(vec![s]),
+        }
+    }
+    let mut readers: Vec<String> = Vec::new();
+    for (ti, group) in merged.into_iter().enumerate() {
+        let roles = group[0].roles.clone();
+        let keys = col_keys(&roles);
+        let headers = group[0].headers.clone();
+        let rtl = group[0].rtl;
+        let last = group.len() - 1;
+        let mut rows = Vec::new();
+        let mut printed_total = None;
+        let mut opening = None;
+        for (si, seg) in group.into_iter().enumerate() {
+            if si == 0 {
+                opening = seg.opening.clone();
+            }
+            if si == last {
+                printed_total = seg.total.clone().map(|t| (t, seg.page));
+            }
+            for (kind, cells) in seg.rows {
+                let id = format!("r{}", rows.len());
+                let cells = cells
+                    .into_iter()
+                    .zip(&keys)
+                    .map(|(c, k)| {
+                        for r in &c.reads {
+                            if !readers.contains(&r.reader) {
+                                readers.push(r.reader.clone());
+                            }
+                        }
+                        Cell {
+                            col: k.clone(),
+                            raw: c.raw,
+                            value: None,
+                            crop_ref: Some(CropRef { page: seg.page, bbox: c.bbox, sha256: None }),
+                            reads: c.reads,
+                            fix: None,
+                        }
+                    })
+                    .collect();
+                rows.push(Row { id, page: seg.page, kind, cells });
+            }
+        }
+        let columns: Vec<Column> = roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
+        let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
+        let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
+            let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
+            PrintedTotal {
+                minor: a.as_ref().map(|a| a.money.minor_string()),
+                scale: a.as_ref().map_or(0, |a| a.money.scale),
+                raw,
+                col,
+                crop_ref: Some(CropRef { page, bbox, sha256: None }),
+            }
+        };
+        let first_page = rows.first().map_or(0, |r| r.page);
+        let shape = if roles.contains(&Role::Balance) {
+            Shape::Balance
+        } else if printed_total.is_some() {
+            Shape::TotalsOnly
+        } else {
+            Shape::NoTotal
+        };
+        let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone()));
+        if let Some(p) = &printed_total
+            && parse_amount(&p.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| !a.issues.is_empty())
+        {
+            flags.push(Flag::new("pipeline", "pipe_total_issue").on_table(&format!("t{ti}")).arg("raw", &p.raw).crop(p.crop_ref.as_ref()));
+        }
+        let opening_balance = opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned()));
+        let mut table =
+            Table { id: format!("t{ti}"), shape, dir: if rtl { Dir::Rtl } else { Dir::Ltr }, mirrored: false, columns, rows, printed_total, opening_balance };
+        // Typed values.
+        for (ci, col) in table.columns.clone().iter().enumerate() {
+            let dmy = column_dmy(table.rows.iter().filter_map(|r| r.cells.get(ci)).map(|c| c.raw.as_str()));
+            for r in &mut table.rows {
+                if let Some(c) = r.cells.get_mut(ci) {
+                    c.value = parse_value(col.role, &c.raw, col.cur.as_deref(), dmy);
+                }
+            }
+        }
+        doc.tables.push(table);
+    }
+    doc.readers = readers.into_iter().map(|id| model::ReaderInfo { id, sha256: None }).collect();
+    if matches!(opts.source.kind, SourceKind::Text) && doc.pages.iter().any(|p| p.text_order.as_ref().is_some_and(|t| t.fallback_ocr)) {
+        doc.source.kind = SourceKind::Scan;
+    }
+    for (i, f) in flags.iter_mut().enumerate() {
+        f.id = format!("p{i}");
+    }
+    doc.flags = flags;
+    revalidate(&mut doc);
+    (doc, images)
+}

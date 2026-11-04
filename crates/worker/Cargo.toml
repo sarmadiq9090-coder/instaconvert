@@ -1,0 +1,19 @@
+[package]
+name = "worker"
+description = "The sandboxed conversion process: untrusted bytes on stdin, canonical JSON and page PNGs on stdout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+pipeline.workspace = true
+pdf.workspace = true
+platform.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

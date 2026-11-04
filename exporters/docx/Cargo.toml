@@ -1,0 +1,17 @@
+[package]
+name = "exporter-docx"
+description = "Exports the canonical document to .docx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+linkme.workspace = true
+ooxml.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
+
+[lints]
+workspace = true

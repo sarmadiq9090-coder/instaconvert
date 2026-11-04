@@ -1,0 +1,30 @@
+[package]
+name = "server"
+description = "Local HTTP server on 127.0.0.1: embedded UI, JSON API (token + Host/Origin guard)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+model.workspace = true
+pipeline.workspace = true
+platform.workspace = true
+worker.workspace = true
+numparse.workspace = true
+image.workspace = true
+axum.workspace = true
+tokio.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+linkme.workspace = true
+getrandom.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

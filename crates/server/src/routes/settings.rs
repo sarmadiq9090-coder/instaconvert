@@ -1,0 +1,30 @@
+//! GET/PUT the user's settings (settings.json in the data folder).
+
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use linkme::distributed_slice;
+
+use crate::{AppState, ROUTES, Settings};
+
+#[distributed_slice(ROUTES)]
+static R: fn() -> Router<AppState> = router;
+
+fn router() -> Router<AppState> {
+    Router::new().route("/settings", get(read).put(write))
+}
+
+async fn read(State(st): State<AppState>) -> Json<Settings> {
+    Json(st.settings.read().await.clone())
+}
+
+async fn write(State(st): State<AppState>, Json(mut s): Json<Settings>) -> Result<Json<Settings>, StatusCode> {
+    let pick = |v: &str, ok: &[&str], d: &str| if ok.contains(&v) { v.to_string() } else { d.to_string() };
+    s.lang = pick(&s.lang, &["auto", "ar", "en"], "auto");
+    s.theme = pick(&s.theme, &["auto", "light", "dark"], "auto");
+    s.mode = pick(&s.mode, &["fast", "accurate"], "fast");
+    if model::exporter(&s.format).is_none() {
+        s.format = "xlsx".into();
+    }
+    s.save(&st.paths.settings).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    *st.settings.write().await = s.clone();
+    Ok(Json(s))
+}

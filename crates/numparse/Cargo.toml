@@ -1,0 +1,15 @@
+[package]
+name = "numparse"
+description = "Strict Arabic/English number, amount and date parsing (port of InstaWords normalize.ts)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+[package]
+name = "pipeline"
+description = "Page pixels/text -> canonical document: grid, readers, table assembly, values, checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+layout.workspace = true
+image.workspace = true
+rayon.workspace = true
+unicode-normalization = "0.1.24"
+
+linkme.workspace = true
+
+[dev-dependencies]
+check-numbers = { path = "../../checks/numbers" }
+check-totals = { path = "../../checks/totals" }
+check-serials = { path = "../../checks/serials" }
+check-agreement = { path = "../../checks/agreement" }
+check-completeness = { path = "../../checks/completeness" }
+check-dates = { path = "../../checks/dates" }
+check-balance = { path = "../../checks/balance" }
+
+[lints]
+workspace = true

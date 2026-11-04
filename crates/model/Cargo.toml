@@ -1,0 +1,14 @@
+[package]
+name = "model"
+description = "Canonical document JSON (instaconvert/doc@1), module traits and registries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+linkme.workspace = true
+
+[lints]
+workspace = true

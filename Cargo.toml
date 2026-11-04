@@ -1,0 +1,64 @@
+# Workspace members are globs: adding a crate never edits this file.
+[workspace]
+resolver = "3"
+members = ["crates/*", "checks/*", "exporters/*", "xtask"]  # engines/* joins when the first engine lands
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Sarmad <https://github.com/sarmadiq9090-coder>"]
+repository = "https://github.com/sarmadiq9090-coder/instaconvert"
+rust-version = "1.90"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+linkme = "0.3.37"
+sha2 = "0.10"
+rayon = "1.12"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rust_xlsxwriter = "0.102.0"
+zip = { version = "9.3", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+axum = "0.8.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "io-util"] }
+rust-embed = "8.13"
+mime_guess = "2.0"
+tao = "0.37.2"
+wry = "0.57.1"
+pdfium-render = { version = "0.9.5", default-features = false, features = ["pdfium_8125", "thread_safe", "image_025"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
+ndarray = "0.16"
+getrandom = "0.3"
+# internal crates (path deps; listed here so members can say `model.workspace = true`)
+model = { path = "crates/model" }
+numparse = { path = "crates/numparse" }
+ooxml = { path = "crates/ooxml" }
+layout = { path = "crates/layout" }
+pdf = { path = "crates/pdf" }
+pipeline = { path = "crates/pipeline" }
+platform = { path = "crates/platform" }
+server = { path = "crates/server" }
+worker = { path = "crates/worker" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+needless_range_loop = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2

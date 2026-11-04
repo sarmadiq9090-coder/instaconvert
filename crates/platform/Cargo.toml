@@ -1,0 +1,15 @@
+[package]
+name = "platform"
+description = "Windows integration: data folder, single instance, Job object for the worker, crash log, UI language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_WindowsAndMessaging", "Win32_Globalization", "Win32_UI_Shell", "Win32_System_Com"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "pdf"
+description = "PDF and image input: pdfium-render (pinned DLL) for text layers and page renders; image decoding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+pipeline.workspace = true
+image.workspace = true
+pdfium-render.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,86 @@
+name: Release
+
+# A GitHub (pre-)release is created when the workspace version in Cargo.toml
+# changes on main. No tag push is needed; the job creates the tag itself.
+# Versions below 1.0.0 or with a "-" suffix are published as pre-releases.
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          old=$(git show HEAD~1:Cargo.toml 2>/dev/null | grep -m1 '^version = ' | sed 's/version = "\(.*\)"/\1/' || true)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$v" != "$old" ] && ! gh release view "v$v" >/dev/null 2>&1; then echo "release=yes" >> "$GITHUB_OUTPUT"; else echo "release=no" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.release == 'yes' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
+      - run: cargo test --workspace
+        env:
+          PDFIUM_DIR: ${{ runner.temp }}/pdfium
+      - run: cargo build --release -p app
+      - shell: pwsh
+        run: |
+          Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
+          ./target/release/instaconvert.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist -Version "${{ needs.check.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+  publish:
+    needs: [check, build]
+    if: needs.check.outputs.release == 'yes'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.zip
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          pre=""
+          case "$V" in 0.*|*-*) pre="--prerelease" ;; esac
+          notes="docs/release-notes/v$V.md"
+          [ -f "$notes" ] || notes=/dev/null
+          gh release create "v$V" dist/*.zip dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "InstaConvert $V" --notes-file "$notes" $pre

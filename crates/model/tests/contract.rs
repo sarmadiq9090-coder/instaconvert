@@ -1,0 +1,129 @@
+use model::build::{doc, table, total};
+use model::*;
+
+fn owner_shape() -> Document {
+    let mut t = table(
+        "t0",
+        Shape::TotalsOnly,
+        &[("serial", Role::Serial), ("details", Role::Details), ("amount", Role::Amount)],
+        &[&["1", "إيداع", "1,000"], &["2", "سحب", "250.50"], &["3", "رسوم", "49.50"]],
+    );
+    t.printed_total = Some(total("1,300.00", "amount"));
+    doc(vec![t])
+}
+
+#[test]
+fn schema_round_trip() {
+    let d = owner_shape();
+    let s = serde_json::to_string_pretty(&d).unwrap();
+    assert!(s.contains("\"schema\": \"instaconvert/doc@1\""));
+    assert!(s.contains("\"t\": \"money\""));
+    let back = Document::from_json(&s).unwrap();
+    assert_eq!(back, d);
+    assert!(Document::from_json(&s.replace("instaconvert/doc@1", "other@9")).is_err());
+}
+
+/// The frozen JSON shape: fields may be added (with defaults) but never renamed or removed.
+#[test]
+fn schema_snapshot() {
+    let v = serde_json::to_value(owner_shape()).unwrap();
+    let mut keys: Vec<String> = Vec::new();
+    fn walk(prefix: &str, v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m {
+                    let p = format!("{prefix}.{k}");
+                    out.push(p.clone());
+                    walk(&p, x, out);
+                }
+            }
+            serde_json::Value::Array(a) => {
+                for x in a {
+                    walk(&format!("{prefix}[]"), x, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk("", &v, &mut keys);
+    keys.sort();
+    keys.dedup();
+    let got = keys.join("\n");
+    let snap = include_str!("schema-v1.keys");
+    for want in snap.lines().filter(|l| !l.is_empty()) {
+        assert!(keys.iter().any(|k| k == want), "contract key removed or renamed: {want}\n--- current keys:\n{got}");
+    }
+}
+
+#[test]
+fn consistent_needs_total_zero_diff_and_no_open_flags() {
+    let mut d = owner_shape();
+    assert_eq!(d.summary.state, State::Consistent);
+    assert_eq!(d.summary.diff.as_deref(), Some("0.00"));
+    d.flags.push(Flag::new("x", "y"));
+    d.flags[0].id = "f0".into();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Open);
+    apply_decision(&mut d, "f0", Decision::Keep).unwrap();
+    assert_eq!(d.summary.state, State::Consistent);
+}
+
+#[test]
+fn unparsed_amount_is_never_zero_diff() {
+    let mut d = owner_shape();
+    let c = d.cell_mut(&CellRef::new("t0", "r1", "amount")).unwrap();
+    c.value = None;
+    c.raw = "25O.50".into();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::NoTotal);
+    assert_eq!(d.summary.diff, None);
+}
+
+#[test]
+fn mismatch_and_fix_keeps_original() {
+    let mut d = owner_shape();
+    let r = CellRef::new("t0", "r1", "amount");
+    d.cell_mut(&r).unwrap().value = Some(Value::Money { minor: "28050".into(), scale: 2 });
+    d.cell_mut(&r).unwrap().raw = "280.50".into();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Mismatch);
+    assert_eq!(d.summary.diff.as_deref(), Some("30.00"));
+    let mut f = Flag::new("totals", "x").at(&r).suggest("250.50").arg("suggestion_minor", "25050").arg("suggestion_scale", "2");
+    f.id = "f1".into();
+    d.flags.push(f);
+    apply_decision(&mut d, "f1", Decision::Accept).unwrap();
+    let c = d.cell(&r).unwrap();
+    assert_eq!(c.raw, "280.50", "raw is never overwritten");
+    assert_eq!(c.fix.as_ref().unwrap().original, "280.50");
+    assert_eq!(d.summary.state, State::Consistent);
+    apply_decision(&mut d, "f1", Decision::Reopen).unwrap();
+    assert!(d.cell(&r).unwrap().fix.is_none());
+    assert_eq!(d.summary.state, State::Mismatch);
+}
+
+#[test]
+fn balance_shape() {
+    let mut t = table(
+        "t0",
+        Shape::Balance,
+        &[("debit", Role::Debit), ("credit", Role::Credit), ("balance", Role::Balance)],
+        &[&["", "1000", "1000"], &["200", "", "800"], &["", "50", "850"]],
+    );
+    t.opening_balance = Some(total("0", "balance"));
+    let d = doc(vec![t]);
+    assert_eq!(d.summary.state, State::Consistent);
+    assert_eq!(d.summary.match_bar, "mb_consistent_balance");
+}
+
+#[test]
+fn empty_is_hard_fail() {
+    let d = doc(vec![table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &[])]);
+    assert_eq!(d.summary.state, State::Empty);
+}
+
+#[test]
+fn ids_are_frozen() {
+    assert_eq!(ids::EXE, "instaconvert.exe");
+    assert_eq!(ids::DATA_DIR, "InstaConvert");
+    assert_eq!(SCHEMA, "instaconvert/doc@1");
+}

@@ -1,0 +1,7 @@
+# Third-party binaries fetched by CI. Every download is checked against its sha256.
+[pdfium]
+release = "chromium/8125"
+url_windows = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/pdfium-win-x64.tgz"
+sha256_windows = "9a964261760cff52570aabf038ab346d3a5034dd8b30d0d5fe8861235d356b8b"
+url_linux = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/pdfium-linux-x64.tgz"
+sha256_linux = "e1c3ce6e270cb5e0c20816b379ad9f2c1309972697c505f508de92bf5e7d6659"

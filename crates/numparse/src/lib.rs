@@ -1,0 +1,13 @@
+//! Strict parsers. They never guess: anything unusual is reported as an
+//! [`Issue`] (the value is still returned so the user sees it) or as an error
+//! (the cell stays raw text and is red-flagged).
+
+mod amount;
+mod date;
+mod normalize;
+mod script;
+
+pub use amount::{Amount, AmountError, CurrencyRules, Issue, parse_amount, parse_int};
+pub use date::{DateError, DateIssue, ParsedDate, parse_date};
+pub use normalize::{MAX_INTEGER_DIGITS, NormError, Normalized, normalize_number};
+pub use script::{DigitScript, digit_value, has_bidi_marks, is_bidi_mark, script_of};
