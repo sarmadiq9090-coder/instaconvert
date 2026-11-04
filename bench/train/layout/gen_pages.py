@@ -51,7 +51,31 @@ def render_page(doc, pool, rng):
     body = rng.choice([22, 24, 25, 27, 29]); ink = (rng.randint(0, 40),) * 3
     y = M + rng.randint(0, 40); order = 0
     out = {"blocks": [], "tables": [], "noise": [], "truncated": False}
-    for bi, b in enumerate(doc["blocks"]):
+    blocks = list(doc["blocks"])
+    twin = None
+    if doc["doc_type"] in ("letter", "invoice", "statement") and blocks and blocks[0]["type"] == "header" and rng.random() < 0.5:
+        # bilingual letterhead: the other language's block on the opposite side, same rows
+        from synth import content as C
+        other = [rng.choice(C.EN_ORGS) for _ in range(len(blocks[0]["lines"]))] if rtl else \
+                [rng.choice(C.AR_ORGS_1 + C.AR_ORGS_2) for _ in range(len(blocks[0]["lines"]))]
+        twin = {"type": "header", "align": "end", "lines": [{"text": t, "kind": "text"} for t in other], "twin": True}
+        blocks[0] = dict(blocks[0], align="start")
+    for bi, b in enumerate(blocks):
+        if bi == 1 and twin is not None:  # the twin block shares the rows of block 0
+            y_after = y; y = out["blocks"][0]["bbox"][1] if out["blocks"] else y
+            size = body + 2; lh = int(size * 1.6); lines = []; bx0, bx1 = W, 0; y0 = y
+            for ln in twin["lines"]:
+                fo = pick_font(pool, ln["text"], "ar" if not rtl else "en", rng)
+                if not fo:
+                    continue
+                f = font(fo["path"], size); dr = "rtl" if has_arabic(ln["text"]) else "ltr"
+                bb = f.getbbox(ln["text"], direction=dr); tw = bb[2] - bb[0]
+                x = M if rtl else W - M - tw
+                tb = text_box(d, (x - bb[0], y), ln["text"], f, dr, ink)
+                lines.append({"text": ln["text"], "kind": "text", "bbox": tb, "order": order}); order += 1
+                bx0, bx1 = min(bx0, tb[0]), max(bx1, tb[2]); y += lh
+            out["blocks"].append({"id": "twin", "type": "header", "align": "end", "bbox": [bx0, y0, bx1, y], "order": 0.5, "lines": lines})
+            y = max(y, y_after) + 10
         if b["type"] == "table":
             fs = max(18, body - 4)
             hdr, rows = b["header"], b["rows"]; nc = len(hdr)
