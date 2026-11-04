@@ -1,0 +1,23 @@
+{
+ "schema": "instaconvert/manifest@1",
+ "app": "instaconvert",
+ "version": "9.9.9",
+ "files": [
+  {
+   "path": "instaconvert.exe",
+   "sha256": "d90a5d9849657d6906c39e2edf640e52b3a75638230f14ff1b6aa77cebb77286",
+   "size": 27,
+   "url": "https://github.com/sarmadiq9090-coder/instaconvert/releases/download/v9.9.9/instaconvert.exe"
+  }
+ ],
+ "models": [
+  {
+   "id": "test-model",
+   "path": "test/model.onnx",
+   "sha256": "553588b37a7125d6ad9bfbbbb9f46b56f771f92f44320b0e7ff3f6a34d76138d",
+   "size": 22,
+   "url": "https://example.invalid/model.onnx",
+   "licence": "Apache-2.0"
+  }
+ ]
+}
