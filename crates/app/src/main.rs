@@ -1,10 +1,17 @@
 //! instaconvert.exe
 //!
-//! - (no args)          the app window (single instance)
+//! - (no args) / `<files…>` / `--open <files…>`  the app window (single instance;
+//!   a later launch hands its files to the running one over the instance pipe)
 //! - `--serve [port]`   server only, for tests and browser development (no window, no mutex)
 //! - `--worker`         the sandboxed conversion process (stdin → stdout), started by the app
 //! - `--cli <file> [--out <path>] [--format xlsx|docx|txt] [--json]`  convert from a terminal
-//! - `--selftest`       check the package is complete (DLLs, models, registrations)
+//! - `--selftest`       check the install: DLLs, registrations, sandbox, Store mode, updater
+//! - `--version`
+//! - `--update-check` / `--update-apply`  portable build only: the updater from a terminal (CI)
+//! - `--after-update`   added by the updater when it starts the new version
+//!
+//! Builds: the portable build has the `updater` feature (default); the Store
+//! (MSIX) build is `--no-default-features --features store` (no updater code).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -14,28 +21,58 @@ mod window;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
+use std::time::Duration;
 
 fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(worker::ARG) {
+        // The worker: nothing else runs in it (no crash hook: it cannot write files).
+        std::process::exit(worker::serve_stdio(&exe_dir()));
+    }
+    let after_update = args.iter().any(|a| a == "--after-update");
+    args.retain(|a| a != "--after-update");
+    #[cfg(feature = "updater")]
+    let updated = platform::update::recover(&exe_dir());
+    #[cfg(not(feature = "updater"))]
+    let updated: Option<String> = None;
     match args.get(1).map(String::as_str) {
-        Some(worker::ARG) => std::process::exit(worker::serve_stdio(&exe_dir())),
         Some("--serve") => {
             let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(8791);
             serve_only(port)
         }
-        Some("--cli") => std::process::exit(cli(&args[2..])),
-        Some("--selftest") => std::process::exit(selftest()),
-        _ => run_window(),
+        Some("--cli") => {
+            platform::single_instance::attach_parent_console();
+            std::process::exit(cli(&args[2..]))
+        }
+        Some("--selftest") => {
+            platform::single_instance::attach_parent_console();
+            std::process::exit(selftest())
+        }
+        Some("--version") => {
+            platform::single_instance::attach_parent_console();
+            println!("{} {} ({})", model::APP_NAME, env!("CARGO_PKG_VERSION"), if platform::store::STORE_BUILD { "store" } else { "portable" });
+            Ok(())
+        }
+        #[cfg(feature = "updater")]
+        Some(a @ ("--update-check" | "--update-apply")) => {
+            platform::single_instance::attach_parent_console();
+            std::process::exit(update_cli(a == "--update-apply"))
+        }
+        Some("--open") => run_window(args[2..].to_vec(), after_update, updated),
+        Some(a) if !a.starts_with("--") => run_window(args[1..].to_vec(), after_update, updated),
+        _ => run_window(Vec::new(), after_update, updated),
     }
 }
 
 fn state() -> anyhow::Result<server::AppState> {
     let paths = platform::data::Paths::resolve()?;
     platform::crash::install(&paths.crash);
+    let _ = std::fs::create_dir_all(&paths.models);
+    worker::set_read_dirs(vec![paths.models.clone()]);
     let in_process = std::env::var_os("INSTACONVERT_IN_PROCESS").is_some() && cfg!(debug_assertions);
     let exe = if in_process { None } else { std::env::current_exe().ok() };
     Ok(server::AppState::new(paths, exe, exe_dir()))
@@ -54,25 +91,73 @@ fn serve_only(port: u16) -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(server::run(st, port, tx))
 }
 
-fn run_window() -> anyhow::Result<()> {
-    let Some(_instance) = platform::single_instance::acquire() else {
-        return Ok(()); // the running window was focused
+/// Paths as absolute strings (the receiver re-checks everything).
+fn absolute(files: &[String]) -> Vec<String> {
+    let cwd = std::env::current_dir().ok();
+    files
+        .iter()
+        .map(|f| match (&cwd, std::path::Path::new(f).is_absolute()) {
+            (Some(c), false) => c.join(f).display().to_string(),
+            _ => f.clone(),
+        })
+        .collect()
+}
+
+fn run_window(files: Vec<String>, after_update: bool, updated: Option<String>) -> anyhow::Result<()> {
+    let files = absolute(&files);
+    // After an update the old process may still be closing.
+    let guard = if after_update { platform::single_instance::acquire_wait(Duration::from_secs(15)) } else { platform::single_instance::acquire() };
+    let Some(_instance) = guard else {
+        // Hand our files to the running instance, let it take the foreground.
+        let msg = platform::pipe::Message { v: platform::pipe::VERSION, files, cwd: std::env::current_dir().ok().map(|d| d.display().to_string()) };
+        if let Ok(r) = platform::pipe::send(&msg, Duration::from_secs(2)) {
+            platform::single_instance::allow_foreground(r.pid);
+        }
+        platform::single_instance::focus_existing_window();
+        return Ok(());
     };
     let st = state()?;
+    if let Some(v) = updated {
+        st.emit(serde_json::json!({ "type": "updated", "version": v }));
+        if let Ok(mut u) = st.jobs.update.lock() {
+            *u = serde_json::json!({ "phase": "updated", "version": v });
+        }
+    }
+    if !files.is_empty() {
+        st.enqueue(&files, None);
+    }
     let webview_dir = st.paths.webview.clone();
     let (tx, rx) = mpsc::channel();
+    let server_state = st.clone();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        if let Err(e) = rt.block_on(server::run(st, 0, tx)) {
+        if let Err(e) = rt.block_on(server::run(server_state, 0, tx)) {
             eprintln!("server error: {e:#}");
         }
     });
     let port = rx.recv()?;
     #[cfg(windows)]
-    return window::run(&format!("http://127.0.0.1:{port}/"), &webview_dir);
+    return window::run(&format!("http://127.0.0.1:{port}/"), &webview_dir, move |proxy| {
+        let p = std::sync::Mutex::new(proxy.clone());
+        server::set_exit_handler(move || {
+            let _ = p.lock().map(|p| p.send_event(window::UserEvent::Exit));
+        });
+        let p = std::sync::Mutex::new(proxy);
+        let st2 = st.clone();
+        // A squatted pipe name only costs us the hand-over; the app still runs.
+        if let Err(e) = platform::pipe::serve(move |m| {
+            let cwd = m.cwd.as_deref().map(std::path::Path::new);
+            let (accepted, rejected) = st2.enqueue(&m.files, cwd);
+            st2.emit(serde_json::json!({ "type": "focus" }));
+            let _ = p.lock().map(|p| p.send_event(window::UserEvent::Focus));
+            platform::pipe::Reply { ok: true, accepted, rejected, pid: 0 }
+        }) {
+            eprintln!("instance pipe: {e}");
+        }
+    });
     #[cfg(not(windows))]
     {
-        let _ = webview_dir;
+        let _ = (webview_dir, st);
         println!("{} runs as a window on Windows only; UI at http://127.0.0.1:{port}/ (see --serve)", model::APP_NAME);
         loop {
             std::thread::park();
@@ -94,8 +179,13 @@ fn cli(args: &[String]) -> i32 {
         }
     };
     let name = std::path::Path::new(input).file_name().map(|n| n.to_string_lossy().into_owned());
-    let req = worker::Request { name, mode: model::Mode::Fast, password: opt("--password") };
-    let out = match worker::convert_bytes(&bytes, &req, &exe_dir()) {
+    let req = worker::Request { name, mode: model::Mode::Fast, password: opt("--password"), probe: None };
+    // Untrusted bytes are parsed only in the sandboxed worker.
+    let res = match std::env::current_exe() {
+        Ok(exe) => worker::convert_in_child(&exe, &bytes, &req),
+        Err(e) => Err(("internal".into(), e.to_string())),
+    };
+    let out = match res {
         Ok(o) => o,
         Err((code, detail)) => {
             eprintln!("error: {code} {detail}");
@@ -112,8 +202,10 @@ fn cli(args: &[String]) -> i32 {
             return 2;
         };
         let lang = model::Lang::parse(&opt("--lang").unwrap_or_else(|| "ar".into()));
+        // Page images for the formats that need them (pdf, png, jpg) and review crops.
+        let pages = server::state::Entry::new(out.doc.clone(), out.pages.clone());
         let mut buf = Vec::new();
-        if let Err(e) = ex.export(&out.doc, &model::ExportOpts { lang, review: true, images: None }, &mut buf) {
+        if let Err(e) = ex.export(&out.doc, &model::ExportOpts { lang, review: true, images: Some(&pages) }, &mut buf) {
             eprintln!("export: {e}");
             return 1;
         }
@@ -127,6 +219,40 @@ fn cli(args: &[String]) -> i32 {
     0
 }
 
+/// `--update-check` (exit 0 up to date, 10 available) / `--update-apply`
+/// (stage + swap, no restart; exit 0 updated or up to date).
+#[cfg(feature = "updater")]
+fn update_cli(apply: bool) -> i32 {
+    let dir = exe_dir();
+    let t = platform::fetch::Default;
+    let a = match platform::update::check(&t, &dir) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            println!("up to date ({})", env!("CARGO_PKG_VERSION"));
+            return 0;
+        }
+        Err(e) => {
+            println!("error {}: {e}", e.code());
+            return 1;
+        }
+    };
+    println!("available {} ({} files, {} bytes)", a.version, a.changes.len(), a.download_bytes);
+    if !apply {
+        return 10;
+    }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    match platform::update::stage(&t, &dir, &a, &cancel, &mut |_, _| {}).and_then(|s| platform::update::apply(&dir, &a, &s)) {
+        Ok(()) => {
+            println!("updated to {}", a.version);
+            0
+        }
+        Err(e) => {
+            println!("error {}: {e}", e.code());
+            1
+        }
+    }
+}
+
 fn selftest() -> i32 {
     let dir = exe_dir();
     let mut ok = true;
@@ -134,6 +260,7 @@ fn selftest() -> i32 {
         println!("{} {what}", if good { "ok  " } else { "FAIL" });
         ok &= good;
     };
+    let info = |what: &str| println!("info {what}");
     let pdfium = if cfg!(windows) { "pdfium.dll" } else { "libpdfium.so" };
     say(dir.join(pdfium).is_file(), pdfium);
     say(model::CHECKS.len() >= 7, &format!("{} checks registered", model::CHECKS.len()));
@@ -141,5 +268,75 @@ fn selftest() -> i32 {
     for e in model::ENGINES.iter() {
         say(e.available(), &format!("engine {}", e.id()));
     }
+
+    // Build and Store mode.
+    let packaged = platform::store::is_packaged();
+    info(&format!("build {} {}", if platform::store::STORE_BUILD { "store" } else { "portable" }, env!("CARGO_PKG_VERSION")));
+    info(&format!("packaged {}", platform::store::package_full_name().unwrap_or("no")));
+    #[cfg(feature = "updater")]
+    {
+        say(!packaged, "updater compiled in: portable build, not packaged");
+        match platform::update::enabled() {
+            Ok(()) => info("updater enabled (signed manifests)"),
+            Err(e) => info(&format!("updater refuses: {e}")),
+        }
+    }
+    #[cfg(not(feature = "updater"))]
+    say(true, "updater compiled out (Store build)");
+    info(&format!("{} trusted release key(s)", platform::signed::trusted_keys().len()));
+    match platform::data::Paths::resolve() {
+        Ok(p) => {
+            info(&format!("data {}", p.root.display()));
+            if packaged && std::env::var_os(model::ids::DATA_ENV).is_none() {
+                let s = p.root.display().to_string();
+                say(s.contains("\\Packages\\") && s.contains("\\LocalCache\\"), "data in the package LocalCache");
+            }
+            if packaged {
+                say(dir.join(model::ids::SHELL_DLL).is_file(), model::ids::SHELL_DLL);
+                let st = platform::store::startup_state();
+                say(
+                    st.is_some_and(|s| !s.is_on()) || st.is_some_and(|s| s == platform::store::StartupState::EnabledByPolicy),
+                    &format!("startup task present and off by default ({st:?})"),
+                );
+            }
+            sandbox_test(&p.root, &mut say);
+        }
+        Err(e) => say(false, &format!("data folder: {e}")),
+    }
+    match platform::pipe::name() {
+        Ok(n) => info(&format!("pipe {n}")),
+        Err(e) => say(false, &format!("pipe name: {e}")),
+    }
     if ok { 0 } else { 1 }
+}
+
+/// The worker must not connect a socket, read or write a user file, or start a process.
+fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
+    let Ok(exe) = std::env::current_exe() else { return say(false, "current exe") };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0");
+    let secret = data.join("selftest-secret.txt");
+    let _ = std::fs::write(&secret, b"user data the worker must not read");
+    let probe = worker::Probe {
+        connect: listener.as_ref().ok().and_then(|l| l.local_addr().ok()).map(|a| a.to_string()),
+        read_file: Some(secret.display().to_string()),
+        write_file: Some(data.join("selftest-written.txt").display().to_string()),
+        spawn: true,
+    };
+    let control = worker::probe_here(&worker::Probe { write_file: None, ..probe.clone() });
+    let meaningful = control.connect.as_deref() == Some("ok") && control.read_file.as_deref() == Some("ok");
+    say(meaningful, &format!("sandbox probe control (unsandboxed): {control:?}"));
+    match worker::probe_in_child(&exe, probe) {
+        Ok((level, r)) => {
+            let need = worker::required_level();
+            say(level >= need, &format!("worker sandbox level {level:?} (needs {need:?})"));
+            if cfg!(windows) {
+                say(r.all_denied(), &format!("worker cannot connect/read/write/spawn: {r:?}"));
+            } else {
+                println!("info no sandbox on this OS (development only): {r:?}");
+            }
+        }
+        Err((code, d)) => say(false, &format!("worker probe failed: {code} {d}")),
+    }
+    let _ = std::fs::remove_file(&secret);
+    let _ = std::fs::remove_file(data.join("selftest-written.txt"));
 }

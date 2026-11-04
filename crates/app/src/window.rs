@@ -3,13 +3,23 @@
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::WindowBuilder,
 };
 use wry::{WebContext, WebViewBuilder};
 
-pub fn run(url: &str, webview_dir: &std::path::Path) -> anyhow::Result<()> {
-    let event_loop = EventLoop::new();
+/// Sent from other threads (the instance pipe, the updater).
+#[derive(Debug, Clone, Copy)]
+pub enum UserEvent {
+    /// A later launch handed us files: come to the front.
+    Focus,
+    /// Quit (the updater restarts the new version).
+    Exit,
+}
+
+pub fn run(url: &str, webview_dir: &std::path::Path, setup: impl FnOnce(EventLoopProxy<UserEvent>)) -> anyhow::Result<()> {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    setup(event_loop.create_proxy());
     let builder = WindowBuilder::new();
     // Big (taskbar / Alt+Tab) icon too: tao only sets the small one by default.
     #[cfg(windows)]
@@ -45,10 +55,18 @@ pub fn run(url: &str, webview_dir: &std::path::Path) -> anyhow::Result<()> {
         })
         .build(&window)?;
 
-    event_loop.run(move |event: Event<'_, ()>, _, control_flow| {
+    event_loop.run(move |event: Event<'_, UserEvent>, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(UserEvent::Exit) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::Focus) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+            }
+            _ => {}
         }
     });
 }
