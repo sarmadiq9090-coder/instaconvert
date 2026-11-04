@@ -1,0 +1,189 @@
+// Export dialog: exactly six formats (no CSV, owner decision), the Review-sheet option,
+// a preview of the Review sheet built from the real flags, and a clear warning when cells
+// are still open (they are exported as read, highlighted, and counted in the first row).
+// Cross-feature: listens to "export" (id) from review; emits "review-next" (review jumps
+// to the next open flag); reuses home's fmt_* strings; reads state.doc / state.settings.
+import { api } from "../../core/api.js";
+import { state, on, emit } from "../../core/state.js";
+import { registerStrings, t, reason, n } from "../../core/i18n.js";
+import { h, toast, modal } from "../../core/dom.js";
+import { icon } from "../../core/icons.js";
+import { orderFlags, why, ltr } from "../review/review.js";
+import strings from "./strings.js";
+
+registerStrings("export", strings);
+
+// The six formats, in the design's order. `ext` is what the user sees; availability comes
+// from /api/app/info `exporters` (a format whose exporter is not linked is shown disabled).
+export const FORMATS = [
+  { id: "xlsx", label: "fmt_xlsx", d: "ex_xlsx_d", ext: ".xlsx", color: "#1f7a46", icon: "table" },
+  { id: "docx", label: "fmt_docx", d: "ex_docx_d", ext: ".docx", color: "#2b5797", icon: "document_text" },
+  { id: "pptx", label: "fmt_pptx", d: "ex_pptx_d", ext: ".pptx", color: "#c4512b", icon: "slide_text" },
+  { id: "pdf", label: "ex_pdf", d: "ex_pdf_d", ext: ".pdf", color: "#b42318", icon: "document_pdf" },
+  { id: "images", label: "ex_images", d: "ex_images_d", ext: ".jpg · .png", color: "#6b4fa3", icon: "image" },
+  { id: "txt", label: "ex_txt", d: "ex_txt_d", ext: ".txt", color: "#5b6670", icon: "document" },
+];
+const REVIEW_FMTS = new Set(["xlsx", "docx"]);
+const PREVIEW_ROWS = 4;
+
+let open = false;
+
+function available() {
+  return new Set((state.info?.exporters || []).map((e) => e.id));
+}
+
+function stateChip(doc) {
+  const s = doc.summary;
+  // Worst state first; green only when nothing is open (never green with open flags).
+  const ok = s.state === "consistent" && s.open === 0;
+  const cls = ok ? "ok" : s.state === "mismatch" || s.state === "empty" ? "bad" : s.state === "no_total" && !s.open ? "" : "warn";
+  return h("span", { class: `chip state ${cls}`, html: icon(ok ? "checkmark_circle_f" : "warning_f") }, " ", reason(s.match_bar, { n: n(s.open), diff: ltr(s.diff ?? "") }));
+}
+
+function cellInfo(doc, ref) {
+  const [tid, rid, ck] = (ref || "").split("/");
+  const tb = doc.tables.find((x) => x.id === tid);
+  if (!tb || !rid || !ck) return null;
+  const rows = tb.rows.filter((r) => r.kind !== "subtotal");
+  const ri = rows.findIndex((r) => r.id === rid);
+  if (ri < 0) return null;
+  const row = rows[ri];
+  return { row, ri, cell: row.cells.find((c) => c.col === ck) };
+}
+
+function preview(doc) {
+  const openIds = orderFlags(doc).map((f) => f.id);
+  const items = [...orderFlags(doc), ...doc.flags.filter((f) => f.status !== "open")];
+  const body = h("tbody");
+  for (const f of items.slice(0, PREVIEW_ROWS)) {
+    const ci = cellInfo(doc, f.cell);
+    const pinNo = openIds.indexOf(f.id) + 1;
+    const orig = ci?.cell?.raw ?? "";
+    const fin = ci?.cell?.fix ? ci.cell.fix.raw : orig;
+    const dec = t(`ex_dec_${f.status}`);
+    body.append(h("tr", {},
+      h("td", { class: "c" }, pinNo ? h("span", { class: "pin" }, n(pinNo)) : h("span", { class: "pin ok", html: icon("checkmark", 12) })),
+      h("td", {}, ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : t("ex_pv_table")),
+      h("td", { class: "mono" }, orig || "—"),
+      h("td", { class: `mono${ci?.cell?.fix ? " fin" : ""}` }, fin || "—"),
+      h("td", { dir: "auto", title: why(f) }, `${dec} — ${why(f)}`)));
+  }
+  if (!items.length) body.append(h("tr", {}, h("td", { colspan: "5", class: "none" }, t("ex_pv_none"))));
+  const more = items.length - PREVIEW_ROWS;
+  return h("div", { class: "ex-xl" },
+    h("div", { class: "xbar", html: icon("table", 12) }, " ", h("bdi", {}, doc.source.name || "—")),
+    h("table", {},
+      h("thead", {}, h("tr", {}, h("th", { class: "c" }, "#"), h("th", {}, t("ex_pv_where")), h("th", {}, t("ex_pv_orig")), h("th", {}, t("ex_pv_final")), h("th", {}, t("ex_pv_why")))),
+      body),
+    more > 0 ? h("div", { class: "more" }, t("ex_pv_more", { n: n(more) })) : null);
+}
+
+/** Open the export dialog for document `id` (the one in state.doc). */
+export async function openExport(id) {
+  const doc = state.doc;
+  if (open || !doc || !id) return;
+  open = true;
+  const have = available();
+  let fmt = have.has(state.settings?.format) ? state.settings.format : FORMATS.find((f) => have.has(f.id))?.id;
+  let review = state.settings?.review !== false;
+  const openCount = doc.summary.open;
+  try {
+    await modal((box, close) => {
+      box.classList.add("ex-dlg");
+      box.setAttribute("aria-labelledby", "ex-title");
+      const tiles = h("div", { class: "ex-fmts", role: "radiogroup", "aria-label": t("ex_format") });
+      const reviewSw = h("button", { class: "ex-switch", role: "switch", "aria-checked": String(review), onclick: () => { review = !review; paint(); } });
+      const go = h("button", { class: "btn primary lg", onclick: () => run() });
+      const status = h("div", { class: "ex-status", role: "status" });
+      const paint = () => {
+        tiles.textContent = "";
+        for (const f of FORMATS) {
+          const av = have.has(f.id);
+          tiles.append(h("button", { class: `ex-fmt${fmt === f.id ? " on" : ""}`, role: "radio", "aria-checked": String(fmt === f.id), disabled: !av, onclick: () => { fmt = f.id; paint(); } },
+            h("span", { class: "tile", style: `background:${f.color}`, html: icon(f.icon, 20) }),
+            h("span", { class: "tx" }, h("b", {}, t(f.label), " ", h("small", { dir: "ltr" }, f.ext)), h("small", {}, av ? t(f.d) : t("ex_soon"))),
+            fmt === f.id ? h("span", { class: "tick", html: icon("checkmark", 12) }) : null));
+        }
+        reviewSw.setAttribute("aria-checked", String(review));
+        reviewSw.classList.toggle("on", review);
+        const name = t(FORMATS.find((f) => f.id === fmt)?.label ?? "fmt_xlsx");
+        go.textContent = "";
+        go.disabled = !fmt;
+        go.append(h("span", { html: icon(document.documentElement.dir === "rtl" ? "arrow_export_rtl" : "arrow_export_ltr", 20) }),
+          " ", t(review && REVIEW_FMTS.has(fmt) ? "ex_go_review" : "ex_go", { fmt: name }), " ", h("kbd", {}, "Enter"));
+      };
+      const run = async () => {
+        if (!fmt || go.disabled) return;
+        go.disabled = true;
+        status.className = "ex-status busy";
+        status.textContent = t("ex_busy");
+        try {
+          if (state.settings && (state.settings.format !== fmt || state.settings.review !== review)) {
+            state.settings = await api.put("/settings", { ...state.settings, format: fmt, review });
+            emit("settings", state.settings);
+          }
+          const r = await api.post(`/docs/${id}/save/${fmt}?review=${review}`);
+          status.className = "ex-status ok";
+          status.textContent = "";
+          status.append(h("span", { html: icon("checkmark_circle_f") }), " ", h("bdi", { class: "path" }, t("ex_saved", { path: r.path })),
+            h("button", { class: "btn subtle", onclick: () => openFolder(status) }, h("span", { html: icon("folder_open") }), " ", t("ex_open_folder")));
+          toast(t("ex_saved", { path: r.path }));
+        } catch (e) {
+          status.className = "ex-status bad";
+          status.textContent = t("ex_failed", { e: e.message });
+        } finally {
+          go.disabled = false;
+        }
+      };
+      paint();
+      const warn = openCount > 0;
+      box.append(
+        h("div", { class: "ex-top" },
+          h("div", {}, h("h2", { id: "ex-title" }, t("ex_title")), h("div", { class: "sub" }, h("bdi", {}, doc.source.name || "—"), " — ", t("rv_pages", { n: n(doc.source.pages) }), "، ", t("rv_rows", { n: n(doc.summary.rows) }))),
+          h("span", { class: "grow" }), stateChip(doc)),
+        h("div", { class: "ex-sect" }, h("b", {}, t("ex_format")), h("span", { class: "faint" }, t("ex_format_note"))),
+        tiles,
+        h("div", { class: "ex-cols" },
+          h("div", {},
+            h("div", { class: "ex-sect" }, h("b", {}, t("ex_options"))),
+            h("div", { class: "ex-opts" },
+              h("label", { class: "ex-opt" }, h("span", { class: "tx" }, t("ex_opt_review"), h("small", {}, t("ex_opt_review_d"))), reviewSw),
+              h("div", { class: "ex-opt" }, h("span", { class: "lk", html: icon("lock_closed") }), h("span", { class: "tx" }, t("ex_opt_guard"), h("small", {}, t("ex_opt_guard_d"))), h("span", { class: "chip ok", html: icon("checkmark", 12) }, " ", t("ex_locked"))))),
+          h("div", {},
+            h("div", { class: "ex-sect" }, h("b", {}, t("ex_preview")), h("span", { class: "faint" }, t("ex_preview_note"))),
+            preview(doc))),
+        h("div", { class: `infobar${warn ? "" : " ok"}`, html: icon(warn ? "warning_f" : "checkmark_circle_f", 20) },
+          h("div", {}, h("b", {}, warn ? t("ex_open_t", { n: n(openCount) }) : t("ex_clean_t")), " ", warn ? t("ex_open_d") : t("ex_clean_d"))),
+        h("div", { class: "ex-save" }, h("span", { class: "k" }, t("ex_save_in")), h("span", { html: icon("folder") }), " ", t("ex_save_folder")),
+        status,
+        h("div", { class: "acts" },
+          warn ? h("button", { class: "btn lg", onclick: () => { close(null); emit("review-next"); } }, t("ex_review_first"), " ", h("kbd", {}, "F8")) : null,
+          h("span", { class: "grow" }),
+          h("button", { class: "btn lg", onclick: () => close(null) }, t("common_cancel"), " ", h("kbd", {}, "Esc")),
+          go));
+      go.setAttribute("autofocus", "");
+      box.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); run(); }
+        if (e.key === "F8") { e.preventDefault(); close(null); emit("review-next"); }
+      });
+    });
+  } finally {
+    open = false;
+  }
+}
+
+async function openFolder(status) {
+  try {
+    const r = await api.post("/open-exports");
+    if (!r.ok) status.append(h("div", { class: "manual" }, h("bdi", {}, t("ex_folder_manual", { folder: r.folder }))));
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+export default {
+  name: "export",
+  init() {
+    on("export", (id) => openExport(id ?? state.docId));
+  },
+};

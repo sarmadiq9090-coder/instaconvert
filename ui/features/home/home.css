@@ -44,3 +44,23 @@ table.list { width: 100%; border-collapse: separate; border-spacing: 0; backgrou
 .list td { padding: 0 14px; height: 40px; border-bottom: 1px solid var(--stroke); font-size: 13.5px; white-space: nowrap; }
 .list tr:last-child td { border-bottom: 0; }
 .list .empty { color: var(--text-3); }
+/* ---- live additions ---- */
+h3.sec .grow { flex: 1; }
+h3.sec svg { color: var(--text-2); }
+.btn.sm { height: 28px; font-size: 12.5px; padding: 0 10px; color: var(--accent); }
+.drop .art { flex: none; display: flex; align-items: center; gap: 10px; }
+.drop .art i { display: block; height: 4px; border-radius: 2px; margin: 7px 0; background: #cfcabd; }
+.drop .a-paper { width: 74px; height: 92px; border-radius: 5px; background: var(--paper); box-shadow: 0 0 0 1px rgb(0 0 0 / .12); padding: 10px 9px; transform: rotate(-4deg); }
+.drop .a-arrow { color: var(--accent); }
+.drop .a-sheet { position: relative; width: 84px; height: 92px; border-radius: 6px; background: var(--layer-solid); border: 1px solid var(--stroke-2); padding: 12px 10px; }
+.drop .a-sheet::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 10px; border-radius: 6px 6px 0 0; background: var(--accent); }
+.drop .a-sheet i { background: var(--accent-soft); }
+.drop .a-sheet i.w { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); height: 7px; }
+.drop .a-sheet b { position: absolute; bottom: -8px; inset-inline-end: -8px; color: var(--ok); background: var(--layer-solid); border-radius: 50%; line-height: 0; }
+.drop .paste { cursor: default; }
+.mode dd.pbs { display: flex; flex-wrap: wrap; gap: 4px; }
+.mode:focus-visible, .fmt:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.list thead th { text-align: start; }
+.list .fname { display: inline-flex; align-items: center; gap: 6px; }
+.list .fname svg { color: var(--bad); }
+.list .chip { font-size: 12px; }
