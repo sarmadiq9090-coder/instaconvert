@@ -14,6 +14,9 @@ pub struct Document {
     /// Online provider id when `mode == online`, else `None`.
     #[serde(default)]
     pub provider: Option<String>,
+    /// Where page images went: local unless an online provider was used (added in doc@1, optional).
+    #[serde(default)]
+    pub privacy: Privacy,
     #[serde(default)]
     pub readers: Vec<ReaderInfo>,
     #[serde(default)]
@@ -33,6 +36,7 @@ impl Document {
             source,
             mode,
             provider: None,
+            privacy: Privacy::Local,
             readers: Vec::new(),
             pages: Vec::new(),
             tables: Vec::new(),
@@ -82,6 +86,21 @@ pub enum SourceKind {
     Text,
     Scan,
     Image,
+}
+
+/// Privacy class of the active mode (ENGINEERING §6): the UI pill and privacy text follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Privacy {
+    /// Nothing left the PC.
+    #[default]
+    Local,
+    /// Sent to a provider that keeps it private under its terms (paid Gemini, Azure).
+    Private,
+    /// Sent to a provider that may train on it and let humans read it (free Gemini).
+    Public,
+    /// Chat hand-off: depends on the user's own account settings.
+    Depends,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -137,7 +156,8 @@ pub enum Dir {
     Ltr,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// `Default` lets producers write `Table { …, ..Default::default() }` so additive fields never break them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Table {
     pub id: String,
     #[serde(default)]
@@ -154,6 +174,9 @@ pub struct Table {
     /// Opening balance for `shape == balance` (row before the first data row).
     #[serde(default)]
     pub opening_balance: Option<PrintedTotal>,
+    /// The total written in words, as printed (for the words-vs-figures check). Added in doc@1, optional.
+    #[serde(default)]
+    pub words: Option<PrintedTotal>,
 }
 
 impl Table {

@@ -396,8 +396,17 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
             flags.push(Flag::new("pipeline", "pipe_total_issue").on_table(&format!("t{ti}")).arg("raw", &p.raw).crop(p.crop_ref.as_ref()));
         }
         let opening_balance = opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned()));
-        let mut table =
-            Table { id: format!("t{ti}"), shape, dir: if rtl { Dir::Rtl } else { Dir::Ltr }, mirrored: false, columns, rows, printed_total, opening_balance };
+        let mut table = Table {
+            id: format!("t{ti}"),
+            shape,
+            dir: if rtl { Dir::Rtl } else { Dir::Ltr },
+            mirrored: false,
+            columns,
+            rows,
+            printed_total,
+            opening_balance,
+            ..Default::default()
+        };
         // Typed values.
         for (ci, col) in table.columns.clone().iter().enumerate() {
             let dmy = column_dmy(table.rows.iter().filter_map(|r| r.cells.get(ci)).map(|c| c.raw.as_str()));
