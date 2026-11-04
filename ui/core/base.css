@@ -238,3 +238,10 @@ html[dir="rtl"] .toast { transform: translateX(50%); }
 input.text, select.text { height: 32px; border-radius: var(--r-sm); border: 1px solid var(--stroke-2); background: var(--layer-solid); color: var(--text); padding: 0 10px; font: inherit; }
 [dir="auto"], .bidi { unicode-bidi: plaintext; text-align: start; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.body { flex: 1; display: flex; min-height: 0; }
+.view-host { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.privacy { display: flex; gap: 9px; align-items: flex-start; font-size: 12px; color: var(--text-2); padding: 10px 12px; border-radius: 6px; background: var(--ok-soft); line-height: 1.55; }
+.privacy svg { color: var(--ok); margin-top: 1px; }
+.privacy b { color: var(--ok); font-weight: 600; display: block; }
+.privacy.public { background: var(--bad-soft); }
+.privacy.public svg, .privacy.public b { color: var(--bad); }
