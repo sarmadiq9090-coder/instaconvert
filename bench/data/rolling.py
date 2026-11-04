@@ -41,6 +41,14 @@ def main():
     a = ap.parse_args()
     data = pathlib.Path(a.data)
     srcs = json.load(open(a.sources, encoding="utf-8"))
+    # spread each language evenly over the list so every chunk has Arabic and English documents
+    keyed = []
+    by_lang = {}
+    for x in srcs:
+        by_lang.setdefault(x["lang"], []).append(x)
+    for lang, xs in by_lang.items():
+        keyed += [((i + 0.5) / len(xs), lang, x["id"], x) for i, x in enumerate(xs)]
+    srcs = [k[3] for k in sorted(keyed, key=lambda k: k[:3])]
     n = a.start
     while n < a.start + a.max_batches:
         if (data / "STOP").exists():
@@ -57,7 +65,7 @@ def main():
         out = data / f"batch-{n:03d}"
         if out.exists():
             n += 1; continue
-        k = (n - 1) * a.real_docs % max(1, len(srcs))
+        k = (n - a.start) * a.real_docs % max(1, len(srcs))
         chunk = (srcs + srcs)[k:k + a.real_docs]
         sub = data / "raw" / f"sources-batch-{n:03d}.json"
         sub.write_text(json.dumps(chunk, ensure_ascii=False))

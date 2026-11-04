@@ -28,6 +28,7 @@ MAX_LINES_PER_PAGE = 25
 
 
 def page_lang(lines):
+    lines = [l for l in lines if l.get("text") and re.search(r"[A-Za-z\u0600-\u06FF]", l["text"])]  # ignore digits-only lines
     ar = sum(1 for l in lines if l.get("text") and l["lang"] == "ar")
     en = sum(1 for l in lines if l.get("text") and l["lang"] == "en")
     mx = sum(1 for l in lines if l.get("text") and l["lang"] == "mixed")

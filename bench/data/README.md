@@ -62,9 +62,15 @@ with `ar,en` columns (CC0). The queries are in `sources/wikidata.sparql`, and
    `ignore: true` boxes, which trainers should mask, and `complete: false` marks such pages.
 10. **Line splitting.** Latin-only lines are split at gaps wider than 3 em, where pdfium joins
     form columns.
-11. **Table cells.** Cells come from ruled tables found by pdfplumber (geometry only). A table is
+11. **Spaces must match the ink.** Between two visually adjacent glyphs, a stream space needs a
+    gap of at least 0.05 em, and no space allows at most 0.2 em. We measured this on WB Arabic and
+    IRS pages. It catches producers that put a space or bracket in the wrong place, as in
+    «بالموارد( انظر» when the image shows «بالموارد (انظر».
+12. **Control characters.** U+0002, used by producers as an end-of-line soft hyphen, becomes "-".
+    Private-use symbol glyphs (check boxes) become ignore regions.
+13. **Table cells.** Cells come from ruled tables found by pdfplumber (geometry only). A table is
     kept only if every checked text line inside it lies within a single cell.
-12. **Line crops.** A crop is skipped if another line's ink would fall inside it, because the
+14. **Line crops.** A crop is skipped if another line's ink would fall inside it, because the
     label could not then match the image.
 
 ## Output format (`/home/user/ic-data/batch-NNN/`)
@@ -109,3 +115,21 @@ with `ar,en` columns (CC0). The queries are in `sources/wikidata.sparql`, and
 - **Expect a small real gate.** Most real PDFs share Arial or Times, so the real-PDF gate is
   small or even empty. The synthetic gate (unseen fonts and texts) carries the gate score. Report
   Arabic metrics separately using `lang`.
+
+## Rolling batches (disk cap: `/home/user/ic-data` stays under 1 GB)
+
+```sh
+nohup python -I bench/data/rolling.py --data /home/user/ic-data \
+   --sources bench/data/sources/real-pdfs.json --start 2 --synthetic 150 --real-docs 45 \
+   > /home/user/ic-data/rolling.log 2>&1 &
+touch /home/user/ic-data/STOP        # stop after the current batch
+```
+
+1. `batch-NNN/READY` appears when a batch is complete.
+2. The trainer writes `batch-NNN/CONSUMED` once it has used or copied the batch.
+3. `rolling.py` then deletes the train images and crops of that batch. It keeps the manifest,
+   the labels and the gate images, which form the held-out eval sample.
+4. At most two batches are READY and unconsumed at a time.
+5. Each batch takes the next chunk of real PDFs, interleaved Arabic and English. The PDFs are
+   re-fetched and sha256-checked, then deleted after extraction. Each batch also gets a new
+   synthetic seed range.

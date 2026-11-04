@@ -23,12 +23,13 @@ import pypdfium2.raw as R
 import textlib as T
 
 ALEFS = set("اأإآ")
-BAD = re.compile(r"[�-\u0000-\u0008\u000B\u000C\u000E-\u001F]")
+BAD = re.compile(r"[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]")
+PUA = re.compile(r"[\uE000-\uF8FF]")
 PRES = re.compile(r"[ﭐ-﷿ﹰ-﻿]")
 AR_TOKEN = re.compile(r"[ء-ي]+")
 SUSPECT = re.compile(r"[\u06CC\u06BE\u06A9\u06C1\u06D2]")
 ORPHAN = re.compile(r"(^|[^\u0621-\u064A\u0671-\u06D3\u064B-\u0652\u0670])[\u064B-\u0652\u0670]")
-BENIGN = {"rotated", "isolated_letter", "empty"}
+BENIGN = {"rotated", "isolated_letter", "empty", "pua"}
 SWAP_SIG = re.compile(r"ا[أإآ]|^[أإآ]ل|[^ل][أإآ]ل")
 TASHKEEL = re.compile(r"[ً-ْٰـ]")
 
@@ -78,6 +79,8 @@ def chars_of(page, tp):
         u = R.FPDFText_GetUnicode(tp, i)
         gen = R.FPDFText_IsGenerated(tp, i) == 1
         ch = chr(u) if u else ""
+        if ch == "\x02":                     # producers' end-of-line soft hyphen; the glyph drawn is "-"
+            ch = "-"
         if gen:
             out.append({"ch": ch, "gen": True}); continue
         obj = R.FPDFText_GetTextObject(tp, i)
@@ -167,6 +170,8 @@ def check_line(ln, strip_marks=False, page_dir="L", swap_brackets=None):
         return text, "invisible"
     if any(c["maperr"] for c in real) or BAD.search(text):
         return text, "unicode"
+    if PUA.search(text):
+        return text, "pua"                     # symbol fonts (check boxes, bullets): no text label
     if PRES.search(text):
         return text, "presentation_forms"
     if SUSPECT.search(text):
@@ -195,10 +200,31 @@ def check_line(ln, strip_marks=False, page_dir="L", swap_brackets=None):
             ok += x2 >= x1 - tol
         if ok / (len(xs) - 1) < 0.98:
             return text, "bidi_order"
+    if spacing_errors(ln, lv):
+        return text, "spacing"
     text = fix_mirrored(text, lv, swap_brackets)
     if text is None:
         return "".join(c["ch"] for c in ln), "brackets"
     return T.nfc(text), None
+
+
+def spacing_errors(ln, lv, min_space=0.05, max_nospace=0.2):
+    """Spaces in the stream must match the ink: between two visually adjacent glyphs (same bidi
+    level) a stream space needs a gap >= min_space em, and no space allows <= max_nospace em.
+    Measured on WB Arabic and IRS English pages: real word gaps >= 0.11 em (p1), in-word gaps
+    <= 0.12 em (p99.5). Catches producers that emit a bracket/space in the wrong place."""
+    idx = [i for i, c in enumerate(ln) if not c["gen"] and c["ch"].strip() and unicodedata.category(c["ch"]) not in ("Mn", "Me")]
+    bad = 0
+    for a, b in zip(idx, idx[1:]):
+        if lv[a] != lv[b]:
+            continue
+        A, B = ln[a], ln[b]
+        em = max(1e-3, A["box"][3] - A["box"][1])
+        g = ((A["tight"][0] - B["tight"][2]) if lv[a] % 2 else (B["tight"][0] - A["tight"][2])) / em
+        has = any(ln[k]["ch"].isspace() for k in range(a + 1, b))
+        if (has and g < min_space) or (not has and g > max_nospace):
+            bad += 1
+    return bad
 
 
 PAIRS = {"(": ")", "[": "]", "{": "}"}
@@ -258,8 +284,8 @@ def _fix_mirrored_line(text, lv):
     """Some producers store the GLYPH (mirrored bracket) instead of the logical char inside RTL
     runs: ")المتوسط = 66.32(". If swapping brackets at odd levels makes the line balanced while it
     was not, take that; if neither is balanced, return None (drop the line)."""
-    if not any(ch in "()[]{}" for ch in text):
-        return text
+    if not any(ch in "()[]{}" and lv[i] % 2 for i, ch in enumerate(text)):
+        return text                            # LTR-only brackets cannot be mirrored glyphs; may span lines
     if balanced(text):
         return text
     sw = "".join(ch.translate(T.MIRROR) if lv[i] % 2 and ch in "()[]{}" else ch for i, ch in enumerate(text))
