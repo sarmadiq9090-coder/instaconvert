@@ -116,6 +116,14 @@ fn table_xml(doc: &Document, tb: &Table, l: model::Lang, ti: usize, body: &mut S
         body.push_str(&p(&reason_text("exp_table", &[("n".to_string(), (ti + 1).to_string())].into(), l), true, rtl));
     }
     body.push_str(&tbl_start(rtl));
+    // Column widths: details three times the others (A4 text width 9638 twips).
+    let weights: Vec<u32> = tb.columns.iter().map(|c| if c.role == model::Role::Details { 3 } else { 1 }).collect();
+    let sum: u32 = weights.iter().sum::<u32>().max(1);
+    body.push_str("<w:tblGrid>");
+    for w in &weights {
+        let _ = write!(body, r#"<w:gridCol w:w="{}"/>"#, 9638 * w / sum);
+    }
+    body.push_str("</w:tblGrid>");
     body.push_str("<w:tr><w:trPr><w:tblHeader/></w:trPr>");
     for c in &tb.columns {
         body.push_str(&tc(&p(&header(c, l), true, rtl), Some("DDEFEC")));
