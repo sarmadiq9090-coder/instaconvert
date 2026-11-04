@@ -10,7 +10,10 @@ confidence-threshold = 0.9
 exceptions = [
   { allow = ["ISC"], crate = "libloading" },   # loads pdfium.dll (pdfium-render)
   { allow = ["Zlib"], crate = "zlib-rs" },     # PNG/zip compression via flate2's default backend
-  { allow = ["Zlib"], crate = "foldhash" },
+  # PENDING OWNER RULING (asked 2026-11-04): MPL-2.0 is file-level copyleft. option-ext is a
+  # 40-line helper of `dirs`, which wry (the WebView2 wrapper) needs on Windows. Unmodified use
+  # only obliges us to point to its source (crates.io). Must be ruled on before any release.
+  { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
 
 [bans]

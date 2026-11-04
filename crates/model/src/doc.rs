@@ -27,6 +27,13 @@ pub struct Document {
     pub flags: Vec<Flag>,
     #[serde(default)]
     pub summary: Summary,
+    /// Non-table content (letters, memos, invoices) in reading order. Empty = tables only;
+    /// docx/pptx then fall back to the tables. Added in doc@1, optional.
+    #[serde(default)]
+    pub blocks: Vec<Block>,
+    /// Named values found on the page (reference number, invoice totals…). Added in doc@1, optional.
+    #[serde(default)]
+    pub fields: Vec<Field>,
 }
 
 impl Document {
@@ -42,6 +49,8 @@ impl Document {
             tables: Vec::new(),
             flags: Vec::new(),
             summary: Summary::default(),
+            blocks: Vec::new(),
+            fields: Vec::new(),
         }
     }
 
@@ -119,7 +128,7 @@ pub struct ReaderInfo {
     pub sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Page {
     pub i: u32,
     pub dpi: u32,
@@ -131,6 +140,72 @@ pub struct Page {
     pub text_order: Option<TextOrder>,
     #[serde(default)]
     pub ms: u64,
+    /// Every OCR token or text-layer word on the page (the searchable PDF draws them one by one).
+    /// Added in doc@1, optional.
+    #[serde(default)]
+    pub words: Vec<Word>,
+}
+
+/// One word in logical order, with its box in page pixels at the page's dpi.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Word {
+    pub text: String,
+    pub bbox: [u32; 4],
+}
+
+/// A piece of non-table content, in reading order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    pub page: u32,
+    pub kind: BlockKind,
+    /// Logical-order text (empty for images and stamps).
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub bbox: Option<[u32; 4]>,
+    #[serde(default)]
+    pub align: BlockAlign,
+    /// For `kind == table`: the id of the table in `Document::tables`.
+    #[serde(default)]
+    pub table: Option<String>,
+    #[serde(default)]
+    pub crop_ref: Option<CropRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    Letterhead,
+    Heading,
+    RefLine,
+    Paragraph,
+    Signature,
+    Stamp,
+    Image,
+    Table,
+    Footer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+    Justify,
+}
+
+/// A named value: `ref_no`, `doc_date`, `invoice_no`, `invoice_date`, `subtotal`, `vat`,
+/// `vat_rate`, `total`, `words`. `raw` is exactly what was read; `value` is parsed or `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Field {
+    pub key: String,
+    pub raw: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(default)]
+    pub crop_ref: Option<CropRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -207,11 +282,15 @@ pub enum Role {
     Amount,
     Balance,
     Other,
+    /// Invoice line items (added in doc@1).
+    Quantity,
+    UnitPrice,
+    Tax,
 }
 
 impl Role {
     pub fn is_money(self) -> bool {
-        matches!(self, Role::Debit | Role::Credit | Role::Amount | Role::Balance)
+        matches!(self, Role::Debit | Role::Credit | Role::Amount | Role::Balance | Role::UnitPrice | Role::Tax)
     }
 }
 

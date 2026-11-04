@@ -21,6 +21,9 @@ pub(crate) static REASONS: &[Reason] = &[
     Reason { key: "col_amount", ar: "المبلغ", en: "Amount" },
     Reason { key: "col_balance", ar: "الرصيد", en: "Balance" },
     Reason { key: "col_other", ar: "أخرى", en: "Other" },
+    Reason { key: "col_quantity", ar: "الكمية", en: "Quantity" },
+    Reason { key: "col_unit_price", ar: "سعر الوحدة", en: "Unit price" },
+    Reason { key: "col_tax", ar: "الضريبة", en: "Tax" },
     // Words used by every exporter.
     Reason { key: "exp_data", ar: "البيانات", en: "Data" },
     Reason { key: "exp_review", ar: "مراجعة", en: "Review" },
@@ -52,6 +55,9 @@ pub fn role_key(r: crate::Role) -> &'static str {
         Amount => "col_amount",
         Balance => "col_balance",
         Other => "col_other",
+        Quantity => "col_quantity",
+        UnitPrice => "col_unit_price",
+        Tax => "col_tax",
     }
 }
 

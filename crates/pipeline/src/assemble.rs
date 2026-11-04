@@ -289,7 +289,7 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
         }
         text_order = Some(TextOrder { score, fallback_ocr: fallback });
     }
-    let page = Page { i: p.i, dpi: p.dpi, width: image.width(), height: image.height(), text_order, ms: t0.elapsed().as_millis() as u64 };
+    let page = Page { i: p.i, dpi: p.dpi, width: image.width(), height: image.height(), text_order, ms: t0.elapsed().as_millis() as u64, ..Default::default() };
     PageOut { page, tables, flags, image }
 }
 

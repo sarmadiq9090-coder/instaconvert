@@ -9,7 +9,30 @@ fn owner_shape() -> Document {
         &[&["1", "إيداع", "1,000"], &["2", "سحب", "250.50"], &["3", "رسوم", "49.50"]],
     );
     t.printed_total = Some(total("1,300.00", "amount"));
-    doc(vec![t])
+    let mut d = doc(vec![t]);
+    d.pages.push(Page {
+        i: 0, dpi: 300, width: 2480, height: 3508, words: vec![Word { text: "إيداع".into(), bbox: [10, 20, 30, 40] }], ..Default::default()
+    });
+    d.blocks.push(Block {
+        page: 0,
+        kind: BlockKind::Heading,
+        text: "كشف".into(),
+        bbox: Some([0, 0, 10, 10]),
+        align: BlockAlign::Center,
+        table: None,
+        crop_ref: None,
+    });
+    d.blocks.push(Block {
+        page: 0,
+        kind: BlockKind::Table,
+        text: String::new(),
+        bbox: None,
+        align: BlockAlign::Start,
+        table: Some("t0".into()),
+        crop_ref: None,
+    });
+    d.fields.push(Field { key: "ref_no".into(), raw: "١٢/٣".into(), value: None, crop_ref: None });
+    d
 }
 
 #[test]
@@ -119,6 +142,26 @@ fn balance_shape() {
 fn empty_is_hard_fail() {
     let d = doc(vec![table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &[])]);
     assert_eq!(d.summary.state, State::Empty);
+}
+
+#[test]
+fn old_documents_still_parse() {
+    // A doc@1 document written before blocks/fields/words/privacy existed.
+    let mut v = serde_json::to_value(owner_shape()).unwrap();
+    for k in ["blocks", "fields", "privacy"] {
+        v.as_object_mut().unwrap().remove(k);
+    }
+    v["pages"][0].as_object_mut().unwrap().remove("words");
+    v["tables"][0].as_object_mut().unwrap().remove("words");
+    let d = Document::from_json(&v.to_string()).unwrap();
+    assert!(d.blocks.is_empty() && d.fields.is_empty() && d.pages[0].words.is_empty());
+    assert_eq!(d.privacy, Privacy::Local);
+}
+
+#[test]
+fn new_roles_are_snake_case() {
+    assert_eq!(serde_json::to_string(&Role::UnitPrice).unwrap(), "\"unit_price\"");
+    assert!(Role::Tax.is_money() && !Role::Quantity.is_money());
 }
 
 #[test]

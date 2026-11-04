@@ -309,10 +309,8 @@ fn lint() -> Result<(), String> {
         }
     }
     // 4. no CSV export, ever.
-    for d in ["exporters"] {
-        if r.join(d).join("csv").exists() {
-            errors.push("exporters/csv must not exist (owner decision: no CSV)".into());
-        }
+    if r.join("exporters").join("csv").exists() {
+        errors.push("exporters/csv must not exist (owner decision: no CSV)".into());
     }
     if errors.is_empty() {
         println!("lint: {} strings files, {} text files, {} rust files: ok", js.len(), texts.len(), rs.len());
