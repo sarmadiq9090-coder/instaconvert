@@ -7,4 +7,4 @@
 | Fluent UI System Icons | MIT | `ui/core/icons.js` |
 | Rust crates | MIT / Apache-2.0 / BSD (see `cargo deny list`) | compiled in |
 
-Pending owner ruling: ISC (`libloading`), Zlib (`zlib-rs`, `foldhash`) and pdfium's bundled third-party code (FreeType, IJG, zlib).
+Approved by the owner (2026-11-04): ISC (`libloading`), Zlib (`zlib-rs`, `foldhash`) and pdfium's bundled third-party code (FreeType, IJG, zlib).

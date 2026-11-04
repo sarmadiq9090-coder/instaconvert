@@ -106,17 +106,18 @@ impl Check for Dates {
                                 out.push(f("date_back").arg("prev", ps).warn());
                             }
                             prev = Some((n, p.iso()));
-                            parsed.push((v.cref(), n, v.cell.crop_ref.clone(), raw.to_string()));
+                            parsed.push((v.cref(), n, v.cell.crop_ref.clone(), raw.to_string(), p.y));
                         }
                     }
                 }
             }
             if parsed.len() >= 3 {
-                let mut ns: Vec<i64> = parsed.iter().map(|p| p.1).collect();
+                let mut ns: Vec<(i64, u32)> = parsed.iter().map(|p| (p.1, p.4)).collect();
                 ns.sort_unstable();
-                let median = ns[ns.len() / 2];
-                for (r, n, crop, raw) in &parsed {
-                    if (n - median).abs() > 200 {
+                let (median, median_year) = ns[ns.len() / 2];
+                // A different year far from the rest: a misread year digit, not a long statement.
+                for (r, n, crop, raw, y) in &parsed {
+                    if *y != median_year && (n - median).abs() > 200 {
                         out.push(Flag::new("dates", "date_outlier").at(r).crop(crop.as_ref()).arg("raw", raw));
                     }
                 }
