@@ -36,7 +36,7 @@ pub fn column_dmy<'a>(raws: impl Iterator<Item = &'a str>) -> bool {
 /// - a flag the checks still raise keeps its id and status (kept stays kept);
 /// - a decided flag (accepted/kept/edited) that is no longer raised stays, as history;
 /// - an open flag that is no longer raised is resolved and dropped;
-/// - `pipeline` flags (reader problems) always stay.
+/// - `pipeline` flags (reader problems) and `user` flags (hand edits) always stay.
 pub fn revalidate(doc: &mut Document) {
     let key = |f: &Flag| (f.check.clone(), f.cell.clone(), f.reason.clone());
     let old: HashMap<_, Flag> = doc.flags.iter().map(|f| (key(f), f.clone())).collect();
@@ -66,7 +66,7 @@ pub fn revalidate(doc: &mut Document) {
     }
     for o in &doc.flags {
         let still = fresh.iter().any(|f| key(f) == key(o));
-        if !still && (o.check == "pipeline" || o.status != FlagStatus::Open) {
+        if !still && (o.check == "pipeline" || o.check == "user" || o.status != FlagStatus::Open) {
             fresh.push(o.clone());
         }
     }

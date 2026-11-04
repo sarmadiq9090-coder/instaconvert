@@ -12,6 +12,8 @@ pub(crate) static REASONS: &[Reason] = &[
         key: "mb_no_total", ar: "لا يوجد مجموع مطبوع للمطابقة؛ كل مبلغ قُرئ مرتين", en: "No printed total to check against; every amount was read twice"
     },
     Reason { key: "mb_empty", ar: "لم يُعثر على أي صف", en: "No rows were found" },
+    Reason { key: "mb_document", ar: "مستند بلا جداول: لا مجاميع للمطابقة", en: "A document without tables: no totals to check" },
+    Reason { key: "user_edit", ar: "عدّلتَ هذه القيمة يدويًا", en: "You edited this value by hand" },
     // Column role labels (used by exporters when the printed header is unknown).
     Reason { key: "col_serial", ar: "ت", en: "No." },
     Reason { key: "col_date", ar: "التاريخ", en: "Date" },
@@ -164,7 +166,10 @@ pub fn recompute_summary(doc: &mut Document) {
         }
     }
 
-    let (state, bar) = if rows == 0 {
+    let has_text = !doc.blocks.is_empty() || !doc.fields.is_empty();
+    let (state, bar) = if rows == 0 && has_text {
+        if open_err > 0 || open > 0 { (State::Open, "mb_open") } else { (State::Document, "mb_document") }
+    } else if rows == 0 {
         (State::Empty, "mb_empty")
     } else if mismatch.is_some() {
         (State::Mismatch, "mb_mismatch")

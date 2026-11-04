@@ -147,10 +147,13 @@ pub struct Page {
 }
 
 /// One word in logical order, with its box in page pixels at the page's dpi.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Word {
     pub text: String,
     pub bbox: [u32; 4],
+    /// Written ONLY by `apply_decision` (ref `word/<page>/<index>`). Added in doc@1, optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
 }
 
 /// A piece of non-table content, in reading order.
@@ -198,7 +201,7 @@ pub enum BlockAlign {
 
 /// A named value: `ref_no`, `doc_date`, `invoice_no`, `invoice_date`, `subtotal`, `vat`,
 /// `vat_rate`, `total`, `words`. `raw` is exactly what was read; `value` is parsed or `None`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Field {
     pub key: String,
     pub raw: String,
@@ -206,6 +209,9 @@ pub struct Field {
     pub value: Option<Value>,
     #[serde(default)]
     pub crop_ref: Option<CropRef>,
+    /// Written ONLY by `apply_decision` (ref `field/<key>`). Added in doc@1, optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -403,7 +409,7 @@ pub struct Read {
     pub alts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fix {
     pub original: String,
     pub value: Value,
@@ -529,8 +535,15 @@ impl Flag {
     pub fn is_open(&self) -> bool {
         self.status == FlagStatus::Open
     }
+    /// The table cell this flag is on (`None` for fields, words and table-level flags).
     pub fn cell_ref(&self) -> Option<CellRef> {
-        self.cell.as_deref().and_then(CellRef::parse)
+        match self.target()? {
+            Target::Cell(c) => Some(c),
+            _ => None,
+        }
+    }
+    pub fn target(&self) -> Option<Target> {
+        self.cell.as_deref().and_then(Target::parse)
     }
 }
 
@@ -548,6 +561,8 @@ pub enum State {
     NoTotal,
     /// No rows found: hard failure.
     Empty,
+    /// A document without tables (letter, memo): nothing to reconcile, not a failure.
+    Document,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -561,6 +576,29 @@ pub struct Summary {
     /// Reason key for the Match bar line; the UI translates it.
     #[serde(default)]
     pub match_bar: String,
+}
+
+/// What a flag points at: a table cell, a named field, or a page word.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Target {
+    Cell(CellRef),
+    /// `field/<key>`
+    Field(String),
+    /// `word/<page>/<index>`
+    Word(u32, usize),
+}
+
+impl Target {
+    pub fn parse(s: &str) -> Option<Self> {
+        if let Some(k) = s.strip_prefix("field/") {
+            return (!k.is_empty()).then(|| Target::Field(k.to_string()));
+        }
+        if let Some(rest) = s.strip_prefix("word/") {
+            let (p, i) = rest.split_once('/')?;
+            return Some(Target::Word(p.parse().ok()?, i.parse().ok()?));
+        }
+        CellRef::parse(s).map(Target::Cell)
+    }
 }
 
 /// `t0/r17/amount`.

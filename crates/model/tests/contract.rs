@@ -11,7 +11,12 @@ fn owner_shape() -> Document {
     t.printed_total = Some(total("1,300.00", "amount"));
     let mut d = doc(vec![t]);
     d.pages.push(Page {
-        i: 0, dpi: 300, width: 2480, height: 3508, words: vec![Word { text: "إيداع".into(), bbox: [10, 20, 30, 40] }], ..Default::default()
+        i: 0,
+        dpi: 300,
+        width: 2480,
+        height: 3508,
+        words: vec![Word { text: "إيداع".into(), bbox: [10, 20, 30, 40], ..Default::default() }],
+        ..Default::default()
     });
     d.blocks.push(Block {
         page: 0,
@@ -31,7 +36,7 @@ fn owner_shape() -> Document {
         table: Some("t0".into()),
         crop_ref: None,
     });
-    d.fields.push(Field { key: "ref_no".into(), raw: "١٢/٣".into(), value: None, crop_ref: None });
+    d.fields.push(Field { key: "ref_no".into(), raw: "١٢/٣".into(), ..Default::default() });
     d
 }
 
@@ -169,4 +174,53 @@ fn ids_are_frozen() {
     assert_eq!(ids::EXE, "instaconvert.exe");
     assert_eq!(ids::DATA_DIR, "InstaConvert");
     assert_eq!(SCHEMA, "instaconvert/doc@1");
+}
+
+#[test]
+fn field_and_word_fixes_keep_originals() {
+    let mut d = owner_shape();
+    let mut f = Flag::new("fields", "x").suggest("1,300").arg("suggestion_minor", "1300").arg("suggestion_scale", "0");
+    f.id = "f9".into();
+    f.cell = Some("field/ref_no".into());
+    d.flags.push(f);
+    apply_decision(&mut d, "f9", Decision::Accept).unwrap();
+    let fld = &d.fields[0];
+    assert_eq!(fld.raw, "١٢/٣");
+    assert_eq!(fld.fix.as_ref().unwrap().original, "١٢/٣");
+    let mut w = Flag::new("words", "y");
+    w.id = "f10".into();
+    w.cell = Some("word/0/0".into());
+    d.flags.push(w);
+    apply_decision(&mut d, "f10", Decision::Edit { raw: "ايداع".into(), value: Value::Text { s: "ايداع".into() } }).unwrap();
+    assert_eq!(d.pages[0].words[0].fix.as_ref().unwrap().original, "إيداع");
+    apply_decision(&mut d, "f10", Decision::Reopen).unwrap();
+    assert!(d.pages[0].words[0].fix.is_none());
+    assert_eq!(Target::parse("word/0/0"), Some(Target::Word(0, 0)));
+    assert_eq!(Target::parse("t0/r1/amount"), Some(Target::Cell(CellRef::new("t0", "r1", "amount"))));
+}
+
+#[test]
+fn user_edit_on_an_unflagged_cell() {
+    let mut d = owner_shape();
+    let id = user_edit(&mut d, "t0/r0/details", "إيداع نقدي".into(), Value::Text { s: "إيداع نقدي".into() }).unwrap();
+    let c = d.cell(&CellRef::new("t0", "r0", "details")).unwrap();
+    assert_eq!(c.raw, "إيداع");
+    assert_eq!(c.fix.as_ref().unwrap().by, FixBy::User);
+    assert_eq!(d.flags.iter().find(|f| f.id == id).unwrap().status, FlagStatus::Edited);
+    // Same target again reuses the flag.
+    assert_eq!(user_edit(&mut d, "t0/r0/details", "x".into(), Value::Text { s: "x".into() }).unwrap(), id);
+    assert!(user_edit(&mut d, "t0/r99/details", "x".into(), Value::Text { s: "x".into() }).is_err());
+}
+
+#[test]
+fn letters_are_documents_not_failures() {
+    let mut d = owner_shape();
+    d.tables.clear();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Document);
+    assert_eq!(d.summary.match_bar, "mb_document");
+    d.blocks.clear();
+    d.fields.clear();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Empty);
 }

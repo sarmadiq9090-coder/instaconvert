@@ -245,3 +245,6 @@ input.text, select.text { height: 32px; border-radius: var(--r-sm); border: 1px 
 .privacy b { color: var(--ok); font-weight: 600; display: block; }
 .privacy.public { background: var(--bad-soft); }
 .privacy.public svg, .privacy.public b { color: var(--bad); }
+.privacy.remote { background: var(--info-soft); }
+.privacy.remote svg, .privacy.remote b { color: var(--info); }
+body.nav-hidden .nav { display: none; }
