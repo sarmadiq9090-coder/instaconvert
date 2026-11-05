@@ -8,6 +8,8 @@ $name = "InstaConvert-$Version-portable-x64"
 $dir = Join-Path $Out $name
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 Copy-Item target/release/instaconvert.exe $dir
+# The GUI-free sandboxed worker (the app refuses to convert without it).
+Copy-Item target/release/instaconvert-worker.exe $dir
 Copy-Item (Join-Path $Pdfium "pdfium.dll") $dir
 New-Item -ItemType Directory -Force -Path "$dir/licenses" | Out-Null
 Copy-Item -Recurse (Join-Path $Pdfium "licenses/pdfium") "$dir/licenses/"

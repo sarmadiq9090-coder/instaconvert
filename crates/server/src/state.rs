@@ -45,15 +45,32 @@ impl Settings {
     }
 }
 
-/// Decoded pages kept per document: a long document must not stay in memory uncompressed.
-const DECODED_PAGES: usize = 4;
+/// Largest page image side accepted from the worker (pixels).
+pub const MAX_PAGE_PX: u32 = worker::MAX_PAGE_SIDE;
+/// Decoded pages kept in memory per document.
+pub const DECODED_PAGES: usize = 3;
+
+/// Every page image from the worker is an 8-bit grayscale PNG whose IHDR size equals its
+/// page's size and is at most [`MAX_PAGE_PX`] on each side, one per page.
+pub fn check_page_images(doc: &Document, pages: &[Vec<u8>]) -> Result<(), String> {
+    if pages.len() != doc.pages.len() {
+        return Err(format!("{} images for {} pages", pages.len(), doc.pages.len()));
+    }
+    for (i, (png, p)) in pages.iter().zip(&doc.pages).enumerate() {
+        match worker::gray_png_size(png) {
+            Some((w, h)) if w == p.width && h == p.height => {}
+            other => return Err(format!("page {i}: image {other:?} for a {}x{} page", p.width, p.height)),
+        }
+    }
+    Ok(())
+}
 
 /// An open document with its page images.
 pub struct Entry {
     pub doc: Document,
-    /// Grayscale PNGs from the worker.
+    /// Grayscale PNGs from the worker (checked by [`check_page_images`] on intake).
     pub pages: Vec<Vec<u8>>,
-    /// Most recently used last.
+    /// The last few decoded pages, most recent last.
     decoded: std::sync::Mutex<Vec<(u32, Arc<GrayImage>)>>,
 }
 
@@ -61,24 +78,31 @@ impl Entry {
     pub fn new(doc: Document, pages: Vec<Vec<u8>>) -> Self {
         Self { doc, pages, decoded: Default::default() }
     }
+    /// How many decoded pages are held (at most [`DECODED_PAGES`]).
+    pub fn cached_pages(&self) -> usize {
+        self.decoded.lock().map(|m| m.len()).unwrap_or(0)
+    }
     fn page(&self, n: u32) -> Option<Arc<GrayImage>> {
         let mut m = self.decoded.lock().ok()?;
-        if let Some(i) = m.iter().position(|(p, _)| *p == n) {
+        if let Some(i) = m.iter().position(|(k, _)| *k == n) {
             let hit = m.remove(i);
             let g = hit.1.clone();
             m.push(hit);
             return Some(g);
         }
         let png = self.pages.get(n as usize)?;
-        // The worker's bytes: its header must say this page's size before anything is decoded.
-        let page = self.doc.pages.get(n as usize)?;
-        let g = Arc::new(worker::decode_page_png(png, page.width, page.height)?);
-        if m.len() >= DECODED_PAGES {
+        let g = Arc::new(decode_page(png, self.doc.pages.get(n as usize)?)?);
+        m.push((n, g.clone()));
+        if m.len() > DECODED_PAGES {
             m.remove(0);
         }
-        m.push((n, g.clone()));
         Some(g)
     }
+}
+
+/// Decode a page PNG only if its header matches the page and within memory limits.
+pub fn decode_page(png: &[u8], page: &model::Page) -> Option<GrayImage> {
+    worker::decode_page_png(png, page.width, page.height)
 }
 
 fn encode(g: &GrayImage, fmt: image::ImageFormat) -> Option<Vec<u8>> {

@@ -4,6 +4,7 @@
     python3 packaging/msix/make_layout.py --exe EXE --shell DLL --pdfium DIR --out OUT [--version 0.1.0] [--arch x64]
 
 OUT/<arch>/ gets instaconvert.exe (the STORE build: no updater),
+instaconvert-worker.exe (the GUI-free sandboxed worker),
 instaconvert-shell.dll (Explorer menu), pdfium.dll + licences, Assets/ and an
 AppxManifest.xml filled from identity.json, Cargo.toml's version and the CPU.
 OUT/identity.txt says which identity was used. While identity.json still has
@@ -80,6 +81,7 @@ def is_pe(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--exe", required=True, help="the Store build of instaconvert.exe")
+    ap.add_argument("--worker", required=True, help="instaconvert-worker.exe (crates/worker-bin)")
     ap.add_argument("--shell", required=True, help="instaconvert_shell.dll (packaging/shell-ext)")
     ap.add_argument("--pdfium", required=True, help="folder with pdfium.dll and licenses/pdfium (packaging/fetch.py)")
     ap.add_argument("--out", required=True)
@@ -93,7 +95,7 @@ def main(argv=None):
     ident, is_test = pick_identity(args.identity)
     with open(os.path.join(HERE, "AppxManifest.xml"), encoding="utf-8") as f:
         template = f.read()
-    for p in (args.exe, args.shell, os.path.join(args.pdfium, "pdfium.dll")):
+    for p in (args.exe, args.worker, args.shell, os.path.join(args.pdfium, "pdfium.dll")):
         if not os.path.isfile(p) or not is_pe(p):
             sys.exit(f"{p} is missing or not a Windows binary")
 
@@ -101,6 +103,7 @@ def main(argv=None):
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(os.path.join(HERE, "Assets"), os.path.join(dest, "Assets"))
     shutil.copyfile(args.exe, os.path.join(dest, "instaconvert.exe"))
+    shutil.copyfile(args.worker, os.path.join(dest, "instaconvert-worker.exe"))
     shutil.copyfile(args.shell, os.path.join(dest, "instaconvert-shell.dll"))
     shutil.copyfile(os.path.join(args.pdfium, "pdfium.dll"), os.path.join(dest, "pdfium.dll"))
     lic = os.path.join(dest, "licenses")

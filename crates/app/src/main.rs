@@ -92,7 +92,9 @@ fn state() -> anyhow::Result<server::AppState> {
     let exe = if in_process {
         None
     } else {
-        Some(std::env::current_exe().map_err(|e| anyhow::anyhow!("cannot locate instaconvert.exe for the sandboxed worker: {e}"))?)
+        // The GUI-free worker next to us; a missing one fails each conversion closed (`sandbox`).
+        let dir = std::env::current_exe().map_err(|e| anyhow::anyhow!("cannot locate instaconvert.exe: {e}"))?;
+        Some(worker::worker_exe_in(dir.parent().unwrap_or(std::path::Path::new("."))))
     };
     Ok(server::AppState::new(paths, exe, exe_dir()))
 }
@@ -204,17 +206,16 @@ fn cli(args: &[String]) -> i32 {
     let name = std::path::Path::new(input).file_name().map(|n| n.to_string_lossy().into_owned());
     let req = worker::Request { name, mode: model::Mode::Fast, password: opt("--password"), probe: None };
     // Untrusted bytes are parsed only in the sandboxed worker.
-    let res = match std::env::current_exe() {
-        Ok(exe) => worker::convert_in_child(&exe, &bytes, &req),
-        Err(e) => Err(("internal".into(), e.to_string())),
-    };
-    let out = match res {
+    let res = worker::convert_in_child(&worker::worker_exe_in(&exe_dir()), &bytes, &req);
+    let mut out = match res {
         Ok(o) => o,
         Err((code, detail)) => {
             eprintln!("error: {code} {detail}");
             return 1;
         }
     };
+    // Same rule as the app: the worker's answer is recomputed here, never trusted.
+    server::distrust_worker_answer(&mut out.doc, &worker::sha256_hex(&bytes), req.name.clone(), out.pages.len());
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string_pretty(&out.doc).unwrap_or_default());
     }
@@ -335,7 +336,8 @@ fn selftest() -> i32 {
 
 /// The worker must not connect a socket, read or write a user file, or start a process.
 fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
-    let Ok(exe) = std::env::current_exe() else { return say(false, "current exe") };
+    let exe = worker::worker_exe_in(&exe_dir());
+    say(exe.is_file(), &format!("{} next to the app", model::ids::WORKER_EXE));
     let listener = std::net::TcpListener::bind("127.0.0.1:0");
     let secret = data.join("selftest-secret.txt");
     let _ = std::fs::write(&secret, b"user data the worker must not read");

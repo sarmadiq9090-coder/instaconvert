@@ -106,6 +106,9 @@ pub fn send(msg: &Message, wait: Duration) -> std::io::Result<Reply> {
 }
 
 #[cfg(windows)]
+pub(crate) use win::user_sid_string;
+
+#[cfg(windows)]
 mod win {
     use super::*;
     use std::os::windows::io::FromRawHandle;

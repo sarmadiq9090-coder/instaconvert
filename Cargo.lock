@@ -4342,6 +4342,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "worker-bin"
+version = "0.1.0"
+dependencies = [
+ "check-agreement",
+ "check-balance",
+ "check-columns",
+ "check-completeness",
+ "check-dates",
+ "check-duplicates",
+ "check-hijri",
+ "check-invoice",
+ "check-letter",
+ "check-numbers",
+ "check-outliers",
+ "check-serials",
+ "check-subtotals",
+ "check-templates",
+ "check-text-order",
+ "check-totals",
+ "check-words",
+ "engine-indic-digits",
+ "engine-ppocr",
+ "model",
+ "platform",
+ "serde_json",
+ "worker",
+]
+
+[[package]]
 name = "write-fonts"
 version = "0.48.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

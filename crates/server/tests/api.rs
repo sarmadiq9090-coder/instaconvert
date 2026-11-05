@@ -274,3 +274,65 @@ fn a_forged_worker_answer_cannot_show_green() {
     // No printed total: the recomputed state cannot be green.
     assert_ne!(d.summary.state, model::State::Consistent);
 }
+
+#[test]
+fn forged_flag_ids_are_renumbered() {
+    let t = model::build::table("t0", model::Shape::TotalsOnly, &[("amount", Role::Amount)], &[&["1.00"]]);
+    let mut d = model::build::doc(vec![t]);
+    let mut a = model::Flag::new("pipeline", "pipe_total_issue");
+    a.id = "f4294967295".into();
+    let mut b = model::Flag::new("numbers", "num_x");
+    b.id = "f4294967295".into();
+    let mut c = model::Flag::new("pipeline", "pipe_other");
+    c.id = "../x".into();
+    d.flags = vec![a, b, c];
+    server::distrust_worker_answer(&mut d, &"b".repeat(64), None, 0);
+    let ids: Vec<&str> = d.flags.iter().map(|f| f.id.as_str()).collect();
+    assert!(ids.iter().all(|i| i.len() <= 6 && (i.starts_with('p') || i.starts_with('f'))), "{ids:?}");
+    let mut uniq = ids.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), ids.len(), "{ids:?}");
+}
+
+#[test]
+fn page_images_must_match_their_pages() {
+    use server::state::{MAX_PAGE_PX, check_page_images, decode_page};
+    let png = |w: u32, h: u32| {
+        let mut v = Vec::new();
+        image::GrayImage::new(w, h).write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png).unwrap();
+        v
+    };
+    let page = |w: u32, h: u32| model::Page { width: w, height: h, ..Default::default() };
+    let mut d = model::build::doc(vec![]);
+    d.pages = vec![page(40, 30)];
+    assert!(check_page_images(&d, &[png(40, 30)]).is_ok());
+    assert!(check_page_images(&d, &[png(41, 30)]).is_err(), "size differs from the page");
+    assert!(check_page_images(&d, &[]).is_err(), "one image per page");
+    assert!(check_page_images(&d, &[b"not a png".to_vec()]).is_err());
+    // A header claiming a huge image: refused before decoding.
+    let mut huge = png(40, 30);
+    huge[16..20].copy_from_slice(&(MAX_PAGE_PX + 1).to_be_bytes());
+    d.pages = vec![page(MAX_PAGE_PX + 1, 30)];
+    assert!(check_page_images(&d, std::slice::from_ref(&huge)).is_err());
+    assert!(decode_page(&huge, &d.pages[0]).is_none());
+    assert!(decode_page(&png(40, 30), &page(40, 30)).is_some());
+}
+
+#[test]
+fn only_a_few_decoded_pages_are_kept() {
+    use model::Images;
+    let mut d = model::build::doc(vec![]);
+    let mut pages = Vec::new();
+    for i in 0..6 {
+        d.pages.push(model::Page { i, width: 20, height: 10, ..Default::default() });
+        let mut v = Vec::new();
+        image::GrayImage::new(20, 10).write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png).unwrap();
+        pages.push(v);
+    }
+    let e = server::state::Entry::new(d, pages);
+    for i in 0..6 {
+        assert!(e.page_jpeg(i).is_some());
+    }
+    assert_eq!(e.cached_pages(), server::state::DECODED_PAGES);
+}

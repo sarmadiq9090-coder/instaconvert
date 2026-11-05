@@ -166,9 +166,18 @@ pub fn distrust_worker_answer(doc: &mut Document, sha256: &str, name: Option<Str
     doc.source.name = name;
     doc.source.pages = images as u32;
     doc.flags.retain(|f| f.check != "user");
-    for (i, f) in doc.flags.iter_mut().enumerate() {
-        f.id = format!("f{i}");
+    // Our own ids, small and dense (p0.. for the pipeline's, f0.. for checks'):
+    // a forged id ("f4294967295", text, duplicates) never reaches the review.
+    let (mut p, mut c) = (0u32, 0u32);
+    for f in &mut doc.flags {
         f.status = model::FlagStatus::Open;
+        if f.check == "pipeline" {
+            f.id = format!("p{p}");
+            p += 1;
+        } else {
+            f.id = format!("f{c}");
+            c += 1;
+        }
     }
     for t in &mut doc.tables {
         for r in &mut t.rows {
@@ -227,19 +236,27 @@ pub async fn convert_and_store(
     })
     .await;
     guard.finish();
-    let mut out = match res {
+    let mut out: worker::Output = match res {
         Ok(Ok(o)) => o,
         Ok(Err((code, _detail))) => return Err((StatusCode::UNPROCESSABLE_ENTITY, code)),
         Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".into())),
     };
-    // Every check runs again here: not on the async runtime's threads.
-    let hash = sha256.clone();
-    let out = tokio::task::spawn_blocking(move || {
-        distrust_worker_answer(&mut out.doc, &hash, name, out.pages.len());
-        out
+    // Page images must match their pages before anything decodes them.
+    if let Err(e) = crate::state::check_page_images(&out.doc, &out.pages) {
+        eprintln!("worker answer refused: {e}");
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "internal".into()));
+    }
+    // The checks re-run on the parent's side: CPU work, off the async threads.
+    let images = out.pages.len();
+    let mut doc = out.doc;
+    let doc = tokio::task::spawn_blocking(move || {
+        distrust_worker_answer(&mut doc, &sha256, name, images);
+        (doc, sha256)
     })
     .await
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal".to_string()))?;
+    let (doc, sha256) = doc;
+    out.doc = doc;
     let mut rnd = [0u8; 4];
     getrandom::fill(&mut rnd).expect("OS random numbers");
     let id = format!("{}{}", &sha256[..16], rnd.iter().map(|x| format!("{x:02x}")).collect::<String>());

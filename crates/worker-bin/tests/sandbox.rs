@@ -1,5 +1,5 @@
 //! The worker sandbox, proven on Windows CI (security MUST-CHANGE 3):
-//! the real `instaconvert.exe --worker`, started exactly as conversions start
+//! the real `instaconvert-worker.exe`, started exactly as conversions start
 //! it, cannot connect a socket (not even to a listener on 127.0.0.1), read or
 //! write the user's files, or start a process. The same probe run without the
 //! sandbox succeeds, so the test is not passing by accident.
@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 fn exe() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_instaconvert"))
+    PathBuf::from(env!("CARGO_BIN_EXE_instaconvert-worker"))
 }
 
 fn probe() -> (worker::Probe, std::net::TcpListener, PathBuf) {
