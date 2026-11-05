@@ -223,7 +223,7 @@ mod tests {
 
         // A folder (batch) works the same way.
         let folder: IShellItem = unsafe { SHCreateItemFromParsingName(&HSTRING::from(dir.as_os_str()), None) }.unwrap();
-        let arr = unsafe { SHCreateShellItemArrayFromShellItem(&folder) }.unwrap();
+        let arr: IShellItemArray = unsafe { SHCreateShellItemArrayFromShellItem(&folder) }.unwrap();
         unsafe { cmd.Invoke(&arr, None) }.unwrap();
         assert_eq!(std::path::Path::new(&LAUNCHED.lock().unwrap()[1][0]), dir.as_path());
     }
