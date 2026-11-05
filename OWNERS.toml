@@ -5,7 +5,6 @@
 [branches]
 # branch prefix after "claude/" -> owner
 integrator = "integrator"
-train = "integrator"
 vision = "vision"
 checks = "checks"
 exporters = "exporters"
