@@ -420,6 +420,9 @@ fn dump(dir: &Path, id: &str) -> ExitCode {
         }
         println!("total {:?}", t.printed_total.as_ref().map(|p| &p.raw));
     }
+    for b in &doc.blocks {
+        println!("block {:?} {:?} {:?}", b.kind, b.bbox, b.text);
+    }
     for f in &doc.flags {
         println!("flag {} {} {:?} {:?}", f.check, f.reason, f.cell, f.args);
     }

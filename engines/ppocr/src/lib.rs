@@ -223,6 +223,13 @@ impl Engine for PpEngine {
         use rayon::prelude::*;
         let img = page.image.ok_or("ppocr needs page pixels")?;
         self.rec.dict()?;
+        if matches!(self.usage, Use::Text) && self.rec.tag == V5_AR.tag && V6_SMALL.available() && page.cells.len() > LATIN_PROBE {
+            let reads = read_text_batch(&img, page.cells);
+            for (i, r) in reads {
+                out.push(i, r);
+            }
+            return Ok(());
+        }
         let reads: Vec<(usize, Read)> = page
             .cells
             .par_iter()
@@ -239,6 +246,38 @@ impl Engine for PpEngine {
         }
         Ok(())
     }
+}
+
+/// Cells read the full way before a batch may switch to Latin-first.
+const LATIN_PROBE: usize = 3;
+/// A Latin-first read below this confidence takes the full path instead.
+const LATIN_MIN_P: f32 = 0.5;
+
+/// A batch of text cells (one column, or the header row). The first cells take the full
+/// path (v5-ar, then v6 when no Arabic script is seen). When they all turn out Latin, the
+/// rest are read with v6 first: an empty or unconfident v6 read, or one in a batch that
+/// is not Latin after all, still takes the full path. Saves one model run per English cell.
+fn read_text_batch(img: &model::Gray<'_>, cells: &[model::CellJob]) -> Vec<(usize, Read)> {
+    use rayon::prelude::*;
+    let full = |j: &model::CellJob| (j.idx, read_one(&V5_AR, Use::Text, crop(img, j.bbox)));
+    let head: Vec<(usize, Read)> = cells[..LATIN_PROBE].par_iter().map(full).collect();
+    let latin = head.iter().all(|(_, r)| r.reader == V6_SMALL.tag && !r.raw.is_empty());
+    let rest: Vec<(usize, Read)> = cells[LATIN_PROBE..]
+        .par_iter()
+        .map(|j| {
+            if !latin {
+                return full(j);
+            }
+            let c = crop(img, j.bbox);
+            match c.as_ref().map(|c| V6_SMALL.recognise(c, &|_| true)) {
+                Some(Ok(d)) if !d.text().trim().is_empty() && d.p_min >= LATIN_MIN_P => {
+                    (j.idx, Read { reader: V6_SMALL.tag.into(), raw: visual_to_logical(&d.text()), p_min: d.p_min, alts: vec![] })
+                }
+                _ => full(j),
+            }
+        })
+        .collect();
+    head.into_iter().chain(rest).collect()
 }
 
 #[distributed_slice(ENGINES)]
