@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use model::{CellRef, Document, Mode, Role, RowKind, Source, SourceKind};
-use pipeline::{Options, PageData, convert};
+use pipeline::{Options, PageData, convert, convert_with};
 use rayon::prelude::*;
 use serde_json::{Value as J, json};
 
@@ -42,6 +42,11 @@ struct Tally {
     wrong_silent: u64,
     /// Wrong cells caught only by a flag elsewhere on their row (e.g. a balance break).
     row_covered: u64,
+    /// Suggestions on this category's cells: total, equal to the truth, and offered on a
+    /// cell that was already right (a bad suggestion; never applied, but misleading).
+    sugg: u64,
+    sugg_right: u64,
+    sugg_on_right_cell: u64,
     /// Text only: sum of character edit distances and of truth lengths (normalised).
     edits: u64,
     chars: u64,
@@ -74,6 +79,9 @@ impl Tally {
         self.wrong_flagged += o.wrong_flagged;
         self.wrong_silent += o.wrong_silent;
         self.row_covered += o.row_covered;
+        self.sugg += o.sugg;
+        self.sugg_right += o.sugg_right;
+        self.sugg_on_right_cell += o.sugg_on_right_cell;
         self.edits += o.edits;
         self.chars += o.chars;
     }
@@ -89,6 +97,9 @@ impl Tally {
             "wrong_flagged": self.wrong_flagged,
             "silent_errors": self.wrong_silent,
             "wrong_caught_by_row": self.row_covered,
+            "suggestions": self.sugg,
+            "suggestions_right": self.sugg_right,
+            "suggestions_on_right_cells": self.sugg_on_right_cell,
             // Share of cells accepted (not flagged) that are right.
             "accepted_correct": round4((self.correct - self.correct_flagged) as f64 / (self.cells - flagged).max(1) as f64),
         });
@@ -193,8 +204,12 @@ fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
     let dpi = truth["dpi"].as_u64().unwrap_or(300) as u32;
     let t0 = std::time::Instant::now();
     let src = Source { sha256: id.to_string(), kind: SourceKind::Scan, pages: 1, locked: false, name: Some(format!("{id}.png")) };
-    let (doc, _) = convert(&[PageData { i: 0, dpi, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src });
+    let harvest = std::env::var_os("OCR_GATE_NO_HARVEST").is_none();
+    let (doc, _, hs) = convert_with(&[PageData { i: 0, dpi, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src }, harvest);
     let ms = t0.elapsed().as_millis() as u64;
+    if std::env::var_os("OCR_GATE_VERBOSE").is_some() {
+        eprintln!("{id}: {ms} ms total, harvest {hs:?}");
+    }
     let digits = truth["digits"].as_str().unwrap_or("western").to_string();
     let mut r = PageResult {
         id: id.into(),
@@ -296,6 +311,20 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
                     let ok = canon_num(got) == canon_num(want) || (role_of(k).is_money() && money(got).zip(money(want)).is_some_and(|(a, b)| a.same_value(b)));
                     r.cats.entry(num_cat.into()).or_default().add(ok, flagged, covered);
                     r.cats.entry(format!("{num_cat}/{k}")).or_default().add(ok, flagged, covered);
+                    if let (Some(p), Some(c)) = (prow, &pcol) {
+                        let cref = format!("{}/{}/{}", pt.id, p.id, c);
+                        if let Some(sg) =
+                            doc.flags.iter().filter(|f| f.is_open() && f.cell.as_deref() == Some(cref.as_str())).find_map(|f| f.suggestion.clone())
+                        {
+                            let right = canon_num(&sg) == canon_num(want) || money(&sg).zip(money(want)).is_some_and(|(a, b)| a.same_value(b));
+                            for key in [num_cat.to_string(), format!("{num_cat}/{k}")] {
+                                let t = r.cats.entry(key).or_default();
+                                t.sugg += 1;
+                                t.sugg_right += u64::from(right);
+                                t.sugg_on_right_cell += u64::from(ok);
+                            }
+                        }
+                    }
                     if !ok && !covered {
                         r.silent.push(format!("{} t{ti} r{ri} {k}: want {want:?} got {got:?}", r.id));
                     }

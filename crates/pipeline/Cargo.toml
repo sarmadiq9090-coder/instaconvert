@@ -12,6 +12,8 @@ layout.workspace = true
 image.workspace = true
 rayon.workspace = true
 unicode-normalization = "0.1.24"
+engine-indic-digits = { path = "../../engines/indic-digits" }
+ocr-common = { path = "../../engines/ocr-common" }
 
 linkme.workspace = true
 
@@ -24,7 +26,6 @@ check-completeness = { path = "../../checks/completeness" }
 check-dates = { path = "../../checks/dates" }
 check-balance = { path = "../../checks/balance" }
 engine-ppocr = { path = "../../engines/ppocr" }
-engine-indic-digits = { path = "../../engines/indic-digits" }
 serde_json.workspace = true
 
 [lints]

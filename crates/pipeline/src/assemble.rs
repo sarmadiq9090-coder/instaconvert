@@ -369,6 +369,11 @@ fn col_keys(roles: &[Role]) -> Vec<String> {
 /// Convert pages into a validated canonical document. Also returns the page
 /// images actually used (deskewed), for crops and exports.
 pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>) {
+    let (d, i, _) = convert_with(pages, opts, true);
+    (d, i)
+}
+
+fn convert_base(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>) {
     let outs: Vec<PageOut> = pages.par_iter().map(|p| process_page(p, opts.mode)).collect();
     let mut doc = Document::new(opts.source.clone(), opts.mode);
     let mut images = Vec::new();
@@ -546,4 +551,12 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
     doc.flags = flags;
     revalidate(&mut doc);
     (doc, images)
+}
+
+/// [`convert`], then method 3 (`harvest`): same-page templates give flagged numbers a
+/// third read and, when it sides with reader B, a suggestion (never applied).
+pub fn convert_with(pages: &[PageData], opts: &Options, harvest: bool) -> (Document, Vec<GrayImage>, crate::harvest::HarvestStats) {
+    let (mut doc, images) = convert_base(pages, opts);
+    let st = if harvest { crate::harvest::apply(&mut doc, &images) } else { Default::default() };
+    (doc, images, st)
 }
