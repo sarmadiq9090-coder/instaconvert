@@ -36,10 +36,15 @@ async function clearAll() {
 }
 
 async function render() {
-  const items = await api.get("/history").catch(() => []);
+  let items = [], failed = null;
+  try { items = await api.get("/history"); } catch (e) { failed = e; }
+  if (!Array.isArray(items)) items = [];
   root.textContent = "";
   const body = h("tbody");
-  if (!items.length) body.append(h("tr", {}, h("td", { class: "empty", colspan: "5" }, state.settings?.history === false ? t("hi_off") : t("hi_empty"))));
+  // A failed read is an error, never "no history" (the list may well have entries).
+  if (failed) body.append(h("tr", {}, h("td", { class: "empty err", colspan: "5" }, t("hi_load_failed", { e: failed.message }), " ",
+    h("button", { class: "btn subtle sm", onclick: render }, t("hi_retry")))));
+  else if (!items.length) body.append(h("tr", {}, h("td", { class: "empty", colspan: "5" }, state.settings?.history === false ? t("hi_off") : t("hi_empty"))));
   const fmt = new Intl.DateTimeFormat(getLang() === "ar" ? "ar-IQ" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
   for (const it of items) {
     body.append(h("tr", { class: it.state === "open" ? "warn" : "" },
