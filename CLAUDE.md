@@ -93,7 +93,7 @@ page PNGs → `server` keeps it in memory → UI Review → `model::apply_decisi
 cargo test --workspace
 cargo xtask sync --check && cargo xtask lint && cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run -p app -- --serve 8791          # prints the URL and the API token
+cargo run -p app -- --serve 8791          # prints http://127.0.0.1:8791/?k=<key> token=<token>; open that URL
 INSTACONVERT_DATA_DIR=<tmp> …             # keep tests away from real user data
 ```
 

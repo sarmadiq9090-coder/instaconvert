@@ -18,7 +18,7 @@ Rust workspace + vanilla-JS UI (no build step). Start with [CLAUDE.md](CLAUDE.md
 ```sh
 cargo test --workspace
 cargo xtask sync --check && cargo xtask lint
-cargo run -p app -- --serve 8791      # UI at http://127.0.0.1:8791/
+cargo run -p app -- --serve 8791      # prints http://127.0.0.1:8791/?k=<launch key> token=<API token>
 cargo run -p app -- --cli file.pdf --out file.xlsx
 ```
 
