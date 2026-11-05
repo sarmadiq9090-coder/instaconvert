@@ -25,6 +25,12 @@ pub mod ids {
     pub const MSIX_TEST_ID: &str = "FastKiwi.InstaConvert.Test";
     pub const URI_SCHEME: &str = "fastkiwi-instaconvert";
     pub const SUPPORT_URL: &str = "https://fastkiwi.app/support/";
+    /// AppContainer profile name of the sandboxed worker.
+    pub const APPCONTAINER: &str = "FastKiwi.InstaConvert.Worker";
+    /// COM CLSID of the Explorer "Convert with InstaConvert" command (instaconvert-shell.dll).
+    pub const SHELL_CLSID: &str = "{44161E1D-BD2A-4125-92BC-4C063ADC9DDB}";
+    /// MSIX StartupTask id (off by default).
+    pub const STARTUP_TASK: &str = "InstaConvertStartup";
 }
 
 /// A translatable message: `key` is global, so prefix it with the module id.

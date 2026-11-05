@@ -34,7 +34,8 @@ repo `sarmadiq9090-coder/instaconvert`; `instaconvert.exe` (`--worker`, `--cli`,
 `--selftest`); `instaconvert-shell.dll`; data `%LOCALAPPDATA%\InstaConvert\` (override
 `INSTACONVERT_DATA_DIR`); mutex `Local\FastKiwi.InstaConvert.SingleInstance`; pipe
 `\\.\pipe\FastKiwi.InstaConvert.<SID>`; schema `instaconvert/doc@1`; MSIX test identity
-`FastKiwi.InstaConvert.Test`. The marketing name lives ONLY in `model::APP_NAME` (the UI reads it
+`FastKiwi.InstaConvert.Test`; AppContainer `FastKiwi.InstaConvert.Worker`; Explorer menu CLSID
+`{44161E1D-BD2A-4125-92BC-4C063ADC9DDB}`; StartupTask `InstaConvertStartup`. The marketing name lives ONLY in `model::APP_NAME` (the UI reads it
 from `/api/app/info`).
 
 ## Layout

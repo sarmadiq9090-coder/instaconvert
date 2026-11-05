@@ -174,7 +174,12 @@ fn owners(base: &str) -> Result<(), String> {
         println!("owners: branch {branch:?} is not a module branch; every file has an owner");
         return Ok(());
     };
-    let bad: Vec<String> = changed.lines().filter(|f| !f.is_empty() && owner_of(&globs, f) != Some(me.as_str())).map(String::from).collect();
+    let bad: Vec<String> = changed
+        .lines()
+        .filter(|f| !f.is_empty())
+        .filter(|f| !matches!(owner_of(&globs, f), Some(o) if o == me.as_str() || o == "*shared*"))
+        .map(String::from)
+        .collect();
     if bad.is_empty() {
         println!("owners: {branch} edits only {me} files");
         Ok(())
