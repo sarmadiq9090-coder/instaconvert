@@ -1,0 +1,28 @@
+# English statement: date, description, withdrawals, deposits, balance.
+id = "en-balance"
+name_ar = "كشف حساب إنجليزي: تاريخ، وصف، سحب، إيداع، رصيد"
+name_en = "English statement: date, description, withdrawals, deposits, balance"
+dir = "ltr"
+shape = "balance"
+date_order = "dmy"
+anchors = ["account statement", "statement of account", "opening balance"]
+
+[[columns]]
+role = "date"
+headers = ["date", "transaction date", "value date", "posting date"]
+
+[[columns]]
+role = "details"
+headers = ["description", "details", "narration", "particulars", "transaction details"]
+
+[[columns]]
+role = "debit"
+headers = ["withdrawals", "withdrawal", "debit", "debits", "dr"]
+
+[[columns]]
+role = "credit"
+headers = ["deposits", "deposit", "credit", "credits", "cr"]
+
+[[columns]]
+role = "balance"
+headers = ["balance", "running balance"]

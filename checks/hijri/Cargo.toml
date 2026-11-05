@@ -1,0 +1,16 @@
+[package]
+name = "check-hijri"
+description = "Hijri dates: impossible days (Umm al-Qura month lengths), Hijri vs Gregorian columns, order"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+hijri_date = "0.5.1"
+
+[lints]
+workspace = true
