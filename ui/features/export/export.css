@@ -31,6 +31,17 @@
 .ex-switch.on { background: var(--accent); border-color: var(--accent); }
 .ex-switch.on::after { inset-inline-start: auto; inset-inline-end: 3px; background: var(--layer-solid); }
 .ex-switch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.ex-switch:disabled { opacity: .45; cursor: default; }
+.ex-opt.off { cursor: default; }
+.ex-opt.off .tx { color: var(--text-2); }
+.ex-opt[hidden] { display: none; }
+.ex-opt.ex-kind { cursor: default; }
+.ex-kinds { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: 6px; background: var(--subtle-2); }
+.ex-kinds button { height: 28px; min-width: 44px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; font: 600 12.5px var(--font-en); color: var(--text-2); cursor: pointer; }
+.ex-kinds button.on { background: var(--layer-solid); color: var(--text); box-shadow: var(--shadow-card), 0 0 0 1px var(--stroke); }
+.ex-kinds button:focus-visible, .ex-fmt:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.ex-cols.single { grid-template-columns: 1fr; }
+.ex-cols > [hidden] { display: none; }
 
 /* Review-sheet preview: what the reader sees in Excel, without our app (fixed sheet colours). */
 .ex-xl { background: var(--layer-solid); border: 1px solid var(--stroke-2); border-radius: var(--r); overflow: hidden; }
