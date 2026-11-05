@@ -23,12 +23,16 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// The app's folder, read once at start (a rollback may later move the running
+/// exe into `.update\trash`; the folder stays the one we started from).
 fn exe_dir() -> PathBuf {
-    std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."))
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."))).clone()
 }
 
 fn main() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().collect();
+    let _ = exe_dir();
     if args.get(1).map(String::as_str) == Some(worker::ARG) {
         // The worker: nothing else runs in it (no crash hook: it cannot write files).
         std::process::exit(worker::serve_stdio(&exe_dir()));
@@ -50,14 +54,18 @@ fn main() -> anyhow::Result<()> {
         }
         Some("--version") => {
             platform::single_instance::attach_parent_console();
-            recover_if_alone();
+            if after_update {
+                recover_if_alone();
+            }
             println!("{} {} ({})", model::APP_NAME, env!("CARGO_PKG_VERSION"), if platform::store::STORE_BUILD { "store" } else { "portable" });
             Ok(())
         }
         #[cfg(feature = "updater")]
         Some(a @ ("--update-check" | "--update-apply")) => {
             platform::single_instance::attach_parent_console();
-            recover_if_alone();
+            if after_update {
+                recover_if_alone();
+            }
             std::process::exit(update_cli(a == "--update-apply"))
         }
         Some("--open") => run_window(args[2..].to_vec(), after_update),
@@ -66,19 +74,22 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Finish or roll back an interrupted update (platform::update::recover takes the
-/// install lock, so it never touches a swap that is still running).
-fn recover_update() -> Option<String> {
-    #[cfg(feature = "updater")]
-    return platform::update::recover(&exe_dir());
-    #[cfg(not(feature = "updater"))]
-    None
+/// Finish or roll back an interrupted update. Only while holding the
+/// single-instance mutex (and platform::update::recover also takes the install
+/// lock, so it never touches a swap that is still running).
+#[cfg(feature = "updater")]
+fn recover_update(_mutex: &platform::single_instance::Guard) -> platform::update::Recovery {
+    platform::update::recover(&exe_dir())
 }
 
-/// For the command-line modes: recover without the single-instance mutex, so a
-/// normal launch at the same moment is never mistaken for a second instance.
+/// Command-line modes recover only when asked (`--after-update`, CI) and only
+/// if they get the mutex at once: a normal launch is never blocked or turned
+/// into a "second instance" by a CLI run.
 fn recover_if_alone() {
-    recover_update();
+    #[cfg(feature = "updater")]
+    if let Some(g) = platform::single_instance::acquire() {
+        recover_update(&g);
+    }
 }
 
 fn state() -> anyhow::Result<server::AppState> {
@@ -139,7 +150,22 @@ fn run_window(files: Vec<String>, after_update: bool) -> anyhow::Result<()> {
         return Ok(());
     };
     // We hold the mutex now: safe to finish/roll back an update.
-    let updated = recover_update();
+    #[cfg(feature = "updater")]
+    let updated = match recover_update(&_instance) {
+        platform::update::Recovery::Updated(v) => Some(v),
+        // The exe we run was put back to the previous version: start that one
+        // (it waits for our mutex with --after-update) and leave.
+        platform::update::Recovery::RolledBack { restart: true } => {
+            let exe = exe_dir().join(model::ids::EXE);
+            if platform::update::relaunch(&exe, &files).is_ok() {
+                return Ok(());
+            }
+            None
+        }
+        _ => None,
+    };
+    #[cfg(not(feature = "updater"))]
+    let updated: Option<String> = None;
     let st = state()?;
     if let Some(v) = updated {
         st.emit(serde_json::json!({ "type": "updated", "version": v }));
