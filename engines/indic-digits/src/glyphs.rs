@@ -2,6 +2,8 @@
 //! Script-agnostic: the same code reads Western digits when given Western templates
 //! (same-page harvesting, `harvest.rs`).
 
+use std::ops::Range;
+
 use model::Read;
 use ocr_common::Crop;
 
@@ -256,9 +258,18 @@ impl Templates {
 
     /// (best class, its vote share, runner-up class and share) for one glyph.
     pub fn classify(&self, f: &[f32; D]) -> (usize, f32, Option<(usize, f32)>) {
+        self.classify_without(f, 0..0)
+    }
+
+    /// [`Self::classify`] without the template rows in `skip`: a cell that taught the set must
+    /// not vote on its own glyphs.
+    pub fn classify_without(&self, f: &[f32; D], skip: Range<usize>) -> (usize, f32, Option<(usize, f32)>) {
         let fn2: f32 = f.iter().map(|v| v * v).sum();
         let mut best: Vec<(f32, u8)> = Vec::with_capacity(K + 1);
         for (i, t) in self.x.iter().enumerate() {
+            if skip.contains(&i) {
+                continue;
+            }
             let dot: f32 = t.iter().zip(f.iter()).map(|(a, b)| a * b).sum();
             let d = fn2 - 2.0 * dot + self.norms[i];
             if best.len() < K || d < best[best.len() - 1].0 {
@@ -287,12 +298,17 @@ pub fn read_knn(t: &Templates, c: &Crop) -> Read {
 
 /// Same, choosing the reader tag and the output script.
 pub fn read_with(t: &Templates, c: &Crop, tag: &str, indic: bool) -> Read {
+    read_without(t, c, tag, indic, 0..0)
+}
+
+/// Same, without the template rows in `skip` (see [`Templates::classify_without`]).
+pub fn read_without(t: &Templates, c: &Crop, tag: &str, indic: bool, skip: Range<usize>) -> Read {
     let comps = components(c);
     let script = |s: String| if indic { indic_string(&s) } else { s };
-    if comps.is_empty() || t.is_empty() {
+    if comps.is_empty() || t.len() <= skip.len() {
         return Read { reader: tag.into(), raw: String::new(), p_min: 0.0, alts: vec![] };
     }
-    let res: Vec<(usize, f32, Option<(usize, f32)>)> = feats(&comps).iter().map(|f| t.classify(f)).collect();
+    let res: Vec<(usize, f32, Option<(usize, f32)>)> = feats(&comps).iter().map(|f| t.classify_without(f, skip.clone())).collect();
     let text: String = res.iter().map(|r| VOC[r.0]).collect();
     let p_min = res.iter().map(|r| r.1).fold(1.0f32, f32::min);
     let mut alts: Vec<(f32, String)> = res
