@@ -95,7 +95,7 @@ pub static MANIFEST: &[Spec] = &[
         url: "https://github.com/sarmadiq9090-coder/instaconvert/releases/download/models-v1/indic_crnn_v1.onnx",
         sha256: "f5120093edca3baa3cd81a7cbed1a0acdd45282eae0c3185704aac0c4518e4a7",
         size: 1_449_753,
-        licence: "MIT",
+        licence: "Apache-2.0",
         kind: Kind::Onnx,
         member: None,
         member_sha256: None,
