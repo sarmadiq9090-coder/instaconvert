@@ -35,6 +35,9 @@ let docSel = null; // doc view: the selected field target (F2 edits it, flagged 
 const undo = [], redo = [];
 const pageUrls = new Map(), cropUrls = new Map();
 let els = {};
+// This document follows a layout saved on this PC: the characters confused there before
+// (null: it does not, or learning is off). Shown as a hint; nothing acts on it.
+let layoutHint = null;
 
 // ---------------------------------------------------------------- data helpers
 
@@ -286,6 +289,7 @@ function render() {
   const cur = tb0?.columns.find((c) => c.cur)?.cur;
   const meta = [count("rv_pages", doc.source.pages), docOnly() ? null : count("rv_rows", s.rows), tb0 ? t(`shape_${tb0.shape}`) : null, cur].filter(Boolean).join(" · ");
   els = {};
+  els.layoutNote = h("span");
   els.state = h("span", { class: "chip state", role: "status" });
   els.undoBtn = h("button", { class: "btn icon subtle", title: `${t("rv_undo")} (Ctrl+Z)`, "aria-label": t("rv_undo"), onclick: undoLast, html: icon("arrow_undo") });
   els.redoBtn = h("button", { class: "btn icon subtle", title: `${t("rv_redo")} (Ctrl+Y)`, "aria-label": t("rv_redo"), onclick: redoLast, html: icon("arrow_redo") });
@@ -294,7 +298,7 @@ function render() {
     h("button", { class: "btn subtle", onclick: () => ctx.show("home") }, h("span", { html: icon(rtl ? "arrow_right" : "arrow_left") }), " ", t("rv_back")),
     h("span", { class: "divider-v" }),
     h("div", { class: "file" }, h("span", { class: "fi", html: icon(doc.source.kind === "image" ? "image" : "document_pdf", 20) }),
-      h("span", {}, h("b", {}, h("bdi", {}, doc.source.name || "—")), h("small", {}, meta))),
+      h("span", {}, h("b", {}, h("bdi", {}, doc.source.name || "—")), h("small", {}, meta, els.layoutNote))),
     h("span", { class: "grow" }), modePill(doc.mode, doc.privacy || "local", doc.provider), els.state,
     h("span", { class: "divider-v" }), els.undoBtn, els.redoBtn,
     h("button", { class: "btn primary", onclick: () => emit("export", id) }, h("span", { html: icon(rtl ? "arrow_export_rtl" : "arrow_export_ltr") }), " ", t("rv_export"), " ", h("kbd", {}, "Ctrl+E")));
@@ -321,6 +325,7 @@ function render() {
   // Table pane.
   els.find = h("input", { class: "search text", type: "search", placeholder: t("rv_find"), "aria-label": t("rv_find"), onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); findNext(els.find.value); } } });
   els.filters = h("div", { class: "seg small rv-filter", role: "tablist" });
+  els.layout = h("span", { class: "rv-layout" });
   els.tbl = h("div", { class: "tbl", tabindex: "0", role: "region", "aria-label": t("rv_table") });
   els.tbl.addEventListener("scroll", () => positionFly());
   els.legend = h("div", { class: "legend" });
@@ -353,7 +358,7 @@ function renderPane() {
     tp.append(h("div", { class: "bar" }, views || h("span", { class: "lbl", html: icon("document_text") }, " ", t("rv_v_doc")), h("span", { class: "grow" }), h("span", { class: "hint" }, t("rv_doc_hint"))), els.docv, els.legend);
     renderDoc();
   } else {
-    tp.append(h("div", { class: "bar" }, views, els.filters, h("span", { class: "grow" }), els.find), els.tbl, els.legend);
+    tp.append(h("div", { class: "bar" }, views, els.filters, h("span", { class: "grow" }), els.layout, els.find), els.tbl, els.legend);
     renderGrid();
   }
   placeFly();
@@ -470,6 +475,7 @@ function paintHeader() {
   els.redoBtn.disabled = !redo.length;
   const counts = { all: 0, flag: 0, edited: 0 };
   for (const tb of doc.tables) for (const r of dataRows(tb)) { counts.all++; counts[rowState(tb, r)] = (counts[rowState(tb, r)] || 0) + 1; }
+  paintLayout();
   els.filters.textContent = "";
   for (const [k, lbl, cls] of [["all", "rv_f_all", ""], ["flag", "rv_f_flag", "warn"], ["edited", "rv_f_edited", "ok"]]) {
     els.filters.append(h("button", { class: filter === k ? "on" : "", role: "tab", "aria-selected": String(filter === k), onclick: () => setFilter(k) }, t(lbl), " ", h("b", { class: cls }, n(counts[k] || 0))));
@@ -753,6 +759,40 @@ function renderMatch() {
       s.open ? h("button", { class: "btn primary", onclick: () => { cardHidden = false; nextFlag(1); } }, t("rv_next"), " ", h("kbd", {}, "F8"))
         : h("button", { class: "btn primary", onclick: () => emit("export", id) }, t("rv_export"), " ", h("kbd", {}, "Ctrl+E")),
       h("small", {}, s.open ? (ci >= 0 ? t("rv_next_pos", { i: n(ci + 1), n: n(open.length), p: n((curPage ?? 0) + 1) }) : t("rv_st_left", { n: n(s.open) })) : t("rv_done_cta")))].filter(Boolean));
+}
+
+// ---------------------------------------------------------------- learned layouts
+
+function paintLayout() {
+  if (!els.layout) return;
+  els.layout.textContent = "";
+  els.layoutNote.textContent = "";
+  if (!state.settings?.learn_layouts) return;
+  if (layoutHint) els.layoutNote.append(" · ", t("rv_hint_layout"), ...(layoutHint.length ? [" · ", t("rv_hint_pairs"), " ", h("bdi", { dir: "ltr" }, layoutHint.join(" "))] : []));
+  if (!doc.summary.open && doc.tables.length) els.layout.append(h("button", { class: "btn subtle sm", onclick: learnLayout }, t("rv_learn")));
+}
+
+async function loadLayoutHint() {
+  layoutHint = null;
+  paintLayout();
+  if (!state.settings?.learn_layouts || !id) return;
+  const forId = id;
+  const r = await api.get(`/docs/${forId}/layout-hints`).catch(() => null);
+  if (forId !== id || !r) return;
+  const mine = r.tables.filter((x) => x.source === "learned");
+  layoutHint = mine.length ? [...new Set(mine.flatMap((x) => x.confusables.map((c) => c.pair)))].slice(0, 5) : null;
+  paintLayout();
+}
+
+async function learnLayout() {
+  try {
+    const r = await api.post(`/docs/${id}/learn-layout`);
+    toast(r.learned.length ? t("rv_learned") : t("rv_learn_none"), !r.learned.length);
+    await loadLayoutHint();
+  } catch (e) {
+    const known = { learn_off: "rv_learn_off", open_flags: "rv_learn_open" }[e.code];
+    toast(known ? t(known) : t("rv_learn_failed", { e: e.message }), true);
+  }
 }
 
 // ---------------------------------------------------------------- flag card
@@ -1282,12 +1322,15 @@ export default {
       undo.length = 0;
       redo.length = 0;
       ctx.show("review");
+      layoutHint = null;
       render();
       syncNavPrivacy(d.privacy || "local", d.provider);
       if (d.summary.open) nextFlag(1, true);
+      loadLayoutHint();
     });
     on("review-next", () => { if (doc) { ctx.show("review"); cardHidden = false; nextFlag(1, true); } });
     on("relabel", () => { if (doc) render(); });
+    on("settings", () => { if (doc) loadLayoutHint(); });
     on("view", (v) => { if (v === "review" && doc && !els.match?.isConnected) render(); else if (v === "review" && doc) setTimeout(() => { setZoom(zoom, true); positionFly(); }); });
     window.addEventListener("resize", () => { if (doc && state.view === "review") { setZoom(zoom, true); positionFly(); } });
     document.addEventListener("keyup", (e) => { if (e.key === " ") lens(false); });
