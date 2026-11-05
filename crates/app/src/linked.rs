@@ -2,11 +2,21 @@
 // Every module crate is linked so its linkme registrations are present.
 extern crate check_agreement;
 extern crate check_balance;
+extern crate check_columns;
 extern crate check_completeness;
 extern crate check_dates;
+extern crate check_duplicates;
+extern crate check_hijri;
+extern crate check_invoice;
+extern crate check_letter;
 extern crate check_numbers;
+extern crate check_outliers;
 extern crate check_serials;
+extern crate check_subtotals;
+extern crate check_templates;
+extern crate check_text_order;
 extern crate check_totals;
+extern crate check_words;
 extern crate engine_indic_digits;
 extern crate engine_ppocr;
 extern crate exporter_docx;
