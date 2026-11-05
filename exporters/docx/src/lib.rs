@@ -13,7 +13,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
-use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text, status_key};
+use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text};
 use ooxml::{Package, esc, first_strong_rtl, review_texts, runs};
 
 pub struct Docx;
@@ -312,7 +312,7 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             for fl in &doc.flags {
                 let (at, orig, used) = review_texts(doc, fl);
                 body.push_str("<w:tr>");
-                for txt in [at, orig, used, reason_text(&fl.reason, &fl.args, l), t(status_key(&fl.status), l)] {
+                for txt in [at, orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)] {
                     body.push_str(&tc(&p(&txt, false, rtl_doc), None));
                 }
                 let mut crop = p("", false, rtl_doc);

@@ -5,7 +5,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
-use model::{BlockKind, Document, EXPORTERS, ExportOpts, Exporter, RowKind, reason_text, status_key};
+use model::{BlockKind, Document, EXPORTERS, ExportOpts, Exporter, RowKind, reason_text};
 
 pub struct Txt;
 
@@ -79,7 +79,7 @@ pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
         o.push_str("\r\n");
         for f in &doc.flags {
             let (at, orig, val) = ooxml::review_texts(doc, f);
-            o.push_str(&[at, clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), t(status_key(&f.status), l)].join("\t"));
+            o.push_str(&[at, clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), ooxml::status_label(f, l)].join("\t"));
             o.push_str("\r\n");
         }
     }
