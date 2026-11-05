@@ -124,6 +124,11 @@ fn has_arabic_letter(s: &str) -> bool {
     s.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c) || ('\u{0671}'..='\u{06D3}').contains(&c))
 }
 
+/// Arabic letters or Arabic-Indic digits and separators: text v5-ar keeps (v6 has neither).
+fn has_arabic_script(s: &str) -> bool {
+    has_arabic_letter(s) || s.chars().any(|c| ('\u{0660}'..='\u{066C}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c))
+}
+
 struct PpEngine {
     id: &'static str,
     slot: Slot,
@@ -158,7 +163,7 @@ fn read_one(rec: &Rec, usage: Use, c: Option<Crop>) -> Read {
             }
             // Latin-only text reads better with the multilingual v6 model (v5-ar is weak on
             // Latin). Mixed Arabic + Latin stays with v5-ar, which has both scripts.
-            if matches!(usage, Use::Text) && !has_arabic_letter(&read.raw) && rec.tag == V5_AR.tag && V6_SMALL.available() {
+            if matches!(usage, Use::Text) && !has_arabic_script(&read.raw) && rec.tag == V5_AR.tag && V6_SMALL.available() {
                 let latin = read_one(&V6_SMALL, Use::Text, Some(c));
                 if !latin.raw.is_empty() {
                     return latin;

@@ -38,6 +38,11 @@ pub(crate) static REASONS: &[model::Reason] = &[
         ar: "نص تحت ختم في الصفحة {page}: «{raw}»؛ لم يُخمَّن، قارنه بالأصل",
         en: "Text under a stamp on page {page}: “{raw}”; not guessed, compare it with the original",
     },
+    model::Reason {
+        key: "pipe_digits_mixed",
+        ar: "أرقام الصفحة {page} قد تكون هندية أو عربية؛ قُرئت بالطريقتين",
+        en: "The digits on page {page} may be Arabic-Indic or Western; they were read both ways",
+    },
     model::Reason { key: "pipe_total_issue", ar: "المجموع المطبوع «{raw}» غير واضح", en: "The printed total “{raw}” is unclear" },
 ];
 
@@ -159,7 +164,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         let t = std::time::Instant::now();
         let text_of = |r: usize, c: usize| -> String { cell_text(&p.chars, g.cell(r, c)) };
         // Read a set of (row, col) cells with the given slots.
-        let read_cells = |cells: &[(usize, usize)], role: Role, digits: Digits| -> (Vec<Vec<Read>>, Vec<Slot>) {
+        let read_cells = |cells: &[(usize, usize)], role: Role, script: Script| -> (Vec<Vec<Read>>, Vec<Slot>) {
             if text_layer {
                 let v = cells
                     .iter()
@@ -171,14 +176,30 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                 return (v, vec![]);
             }
             let jobs: Vec<CellJob> = cells.iter().enumerate().filter_map(|(i, &(r, c))| boxes[r][c].map(|b| CellJob { idx: i, bbox: b, role })).collect();
-            let mut res = read::run(read::slots_for(role, digits), p.i, p.dpi, &img, &jobs, digits);
-            res.by_cell.resize(cells.len(), Vec::new());
-            (res.by_cell, res.missing)
+            let passes: &[Digits] = match script {
+                Script::Western => &[Digits::Western],
+                Script::Indic => &[Digits::Indic],
+                // Ambiguous script: numbers are read by both reader pairs (Indic first), so
+                // any disagreement in value flags the cell itself.
+                Script::Both if read::slots_for(role, Digits::Western) != read::slots_for(role, Digits::Indic) => &[Digits::Indic, Digits::Western],
+                Script::Both => &[Digits::Western],
+            };
+            let mut by_cell: Vec<Vec<Read>> = vec![Vec::new(); cells.len()];
+            let mut missing = Vec::new();
+            for &d in passes {
+                let mut res = read::run(read::slots_for(role, d), p.i, p.dpi, &img, &jobs, d);
+                res.by_cell.resize(cells.len(), Vec::new());
+                for (all, mut r) in by_cell.iter_mut().zip(res.by_cell) {
+                    all.append(&mut r);
+                }
+                missing.extend(res.missing);
+            }
+            (by_cell, missing)
         };
         let mut missing: Vec<Slot> = Vec::new();
         // Header row → roles and direction.
         let hdr: Vec<(usize, usize)> = (0..g.cols()).map(|c| (0, c)).collect();
-        let (hreads, m) = read_cells(&hdr, Role::Details, Digits::Western);
+        let (hreads, m) = read_cells(&hdr, Role::Details, Script::Western);
         missing.extend(m);
         let htext: Vec<String> = hreads.iter().map(|r| r.first().map(|x| x.raw.clone()).unwrap_or_default()).collect();
         let hroles: Vec<Option<Role>> = htext.iter().map(|h| role_from_header(h)).collect();
@@ -192,7 +213,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             let r = if has_header { hroles[c] } else { None };
             let r = r.unwrap_or_else(|| {
                 let cells: Vec<(usize, usize)> = (first..g.rows()).map(|r| (r, c)).collect();
-                let (reads, m) = read_cells(&cells, Role::Details, Digits::Western);
+                let (reads, m) = read_cells(&cells, Role::Details, Script::Western);
                 missing.extend(m);
                 profile_role(&reads.iter().map(|r| r.first().map(|x| x.raw.clone()).unwrap_or_default()).collect::<Vec<_>>())
             });
@@ -201,7 +222,10 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         // Digits: Western unless an Indic reader parses clearly more numeric cells.
         prof(p.i, "header+roles", t);
         let t = std::time::Instant::now();
-        let digits = if text_layer { Digits::Western } else { detect_digits(&img, p, g, &order, &roles, &boxes, first) };
+        let digits = if text_layer { Script::Western } else { detect_digits(&img, p, g, &order, &roles, &boxes, first) };
+        if digits == Script::Both {
+            flags.push(Flag::new("pipeline", "pipe_digits_mixed").arg("page", p.i + 1).warn());
+        }
         prof(p.i, "digits", t);
         let t = std::time::Instant::now();
         // Read every column with its readers.
@@ -297,46 +321,98 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
     (out, flags, img)
 }
 
-fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles: &[Role], boxes: &[Vec<Option<[u32; 4]>>], first: usize) -> Digits {
-    let (Some(_), Some(_)) = (model::engine(Slot::IndicA), model::engine(Slot::NumA)) else { return Digits::Western };
-    let mut jobs = Vec::new();
-    for (li, &c) in order.iter().enumerate() {
-        if !roles[li].is_money() {
-            continue;
-        }
-        for r in first..g.rows() {
-            if let Some(b) = boxes[r][c] {
-                jobs.push(CellJob { idx: jobs.len(), bbox: b, role: roles[li] });
-            }
-            if jobs.len() >= 12 {
-                break;
-            }
-        }
+/// Which digit readers a table's numbers go through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Script {
+    Western,
+    Indic,
+    /// Not clear: both reader pairs read every number (disagreements flag the cell).
+    Both,
+}
+
+fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles: &[Role], boxes: &[Vec<Option<[u32; 4]>>], first: usize) -> Script {
+    if model::engine(Slot::NumA).is_none() {
+        return Script::Western;
     }
-    // A script wins when its two readers agree on the digits of more cells. Two independent
-    // readers rarely agree on digits of the wrong script; parse success is not used because a
-    // misread separator must not hide the script (it is flagged later).
+    // Indic readers that cannot run give no evidence: read both ways, which flags the slot.
+    if model::engine(Slot::IndicA).is_none() || model::engine(Slot::IndicB).is_none() {
+        return Script::Both;
+    }
+    let jobs = script_sample(g, order, roles, boxes, first);
+    if jobs.is_empty() {
+        return Script::Western;
+    }
+    let n = jobs.len();
+    // Western agreement counts only confident reads: Western readers forced onto Indic
+    // glyphs (the digit mask) lose confidence even when they happen to agree.
     let digits_of = |s: &str| -> String { s.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect() };
-    let score = |a: Slot, b: Slot, d: Digits| -> usize {
+    // Cells on which a pair agrees, and whether both of its readers ran.
+    let score = |a: Slot, b: Slot, d: Digits, min_p: f32| -> (usize, bool) {
         let ra = read::run(&[a], p.i, p.dpi, img, &jobs, d);
         let rb = read::run(&[b], p.i, p.dpi, img, &jobs, d);
-        ra.by_cell
+        let agreed = ra
+            .by_cell
             .iter()
             .zip(&rb.by_cell)
             .filter(|(x, y)| match (x.first(), y.first()) {
                 (Some(x), Some(y)) => {
                     let dx = digits_of(&x.raw);
-                    !dx.is_empty() && dx == digits_of(&y.raw)
+                    !dx.is_empty() && dx == digits_of(&y.raw) && x.p_min.min(y.p_min) >= min_p
                 }
                 _ => false,
             })
-            .count()
+            .count();
+        (agreed, ra.missing.is_empty() && rb.missing.is_empty())
     };
-    // Both scripts are always scored. Skipping the Indic readers when the Western ones agree
-    // would be a silent-error path: on a page of Arabic-Indic digits two Western readers can
-    // agree on the same wrong value, and nothing would ever flag it.
-    let (si, sw) = (score(Slot::IndicA, Slot::IndicB, Digits::Indic), score(Slot::NumA, Slot::NumB, Digits::Western));
-    if si > sw { Digits::Indic } else { Digits::Western }
+    // Shape probe: the Arabic text reader (unmasked; it knows ٠-٩ ٫ ٬) on sampled number cells,
+    // spread over the sample. Any Arabic-Indic digit or Arabic letter means Indic shapes are
+    // present. It can only keep a page from counting as Western; a clean probe proves nothing
+    // (the reader can see Western digits in Indic glyphs), so it never replaces the Indic score.
+    let money_cols = roles.iter().filter(|r| r.is_money()).count();
+    let picks = PROBE_CELLS.max(money_cols).min(n);
+    let probe: Vec<CellJob> = (0..picks).map(|i| CellJob { idx: i, bbox: jobs[i * n / picks].bbox, role: Role::Details }).collect();
+    let pr = read::run(&[Slot::Text], p.i, p.dpi, img, &probe, Digits::Western);
+    let indic_shapes = !pr.missing.is_empty()
+        || pr.by_cell.iter().flatten().any(|r| {
+            r.raw.chars().any(|c| ('\u{0660}'..='\u{066C}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c) || ('\u{0621}'..='\u{064A}').contains(&c))
+        });
+    // Both pairs always read the sample. Stopping at Western agreement would be a silent-error
+    // path: two Western readers can agree on the same wrong value on Indic digits, and the
+    // probe can miss them. tests/indic_guard.rs holds the cases.
+    let (sw, _) = score(Slot::NumA, Slot::NumB, Digits::Western, 0.9);
+    // The Indic pair is not masked (its whole vocabulary is digits): agreement alone counts.
+    let (si, indic_ran) = score(Slot::IndicA, Slot::IndicB, Digits::Indic, 0.0);
+    if std::env::var_os("INSTACONVERT_PROFILE").is_some() {
+        eprintln!("profile page {} script: n={n} western={sw} indic={si} indic_shapes={indic_shapes} indic_ran={indic_ran}", p.i + 1);
+    }
+    if si > sw && sw * 2 < n {
+        Script::Indic
+    } else if sw > si && si * 2 < n && !indic_shapes && indic_ran {
+        Script::Western
+    } else {
+        Script::Both
+    }
+}
+
+/// Money cells read to choose a table's script.
+const SCRIPT_SAMPLE: usize = 12;
+/// Of those, how many the shape probe reads (at least one per money column).
+const PROBE_CELLS: usize = 6;
+
+/// The cells a table's script is chosen from: spread evenly over the filled rows of every
+/// money column, so digits of another script in a later column or lower rows are seen too.
+fn script_sample(g: &Grid, order: &[usize], roles: &[Role], boxes: &[Vec<Option<[u32; 4]>>], first: usize) -> Vec<CellJob> {
+    let money: Vec<(usize, Role)> = order.iter().zip(roles).filter(|(_, r)| r.is_money()).map(|(&c, &r)| (c, r)).collect();
+    let per_col = (SCRIPT_SAMPLE / money.len().max(1)).max(1);
+    let mut jobs = Vec::new();
+    for (c, role) in money {
+        let filled: Vec<[u32; 4]> = (first..g.rows()).filter_map(|r| boxes[r][c]).collect();
+        let take = per_col.min(filled.len());
+        for i in 0..take {
+            jobs.push(CellJob { idx: jobs.len(), bbox: filled[i * filled.len() / take], role });
+        }
+    }
+    jobs
 }
 
 /// Text-layer quality: share of non-empty numeric cells that parse strictly.
