@@ -2,6 +2,11 @@
 //! mismatch is always flagged and never "repaired": we cannot know which side is wrong.
 //! The flag carries the figures written out in words so the user can compare.
 //!
+//! Currency is compared explicitly: the words must name the figures' currency (all of
+//! their currency words together, never the first catalog match), an ambiguous name
+//! with no figures' currency is flagged, and subunits must fit the currency
+//! (125 fils < 1000; "150 هللة" is not 1.50 carried over, it is ill-formed).
+//!
 //! Pairs checked: `Table.words` vs the printed total (else the column sum), and the
 //! `words` field vs the `total` field (invoices, cheques).
 
@@ -26,38 +31,90 @@ static REASONS: &[Reason] = &[
         ar: "تعذّرت قراءة المبلغ كتابةً «{raw}»؛ قارنه بالرقم {figures}",
         en: "Could not read the amount in words “{raw}”; compare it with the figures {figures}",
     },
+    Reason {
+        key: "words_currency",
+        ar: "المبلغ كتابةً بعملة {named} لكن المبلغ رقمًا بعملة {currency}",
+        en: "The amount in words is in {named} but the figures are in {currency}",
+    },
+    Reason {
+        key: "words_currency_ambiguous",
+        ar: "عملة المبلغ كتابةً غير محددة (قد تكون {named})؛ تأكد منها",
+        en: "The currency of the amount in words is not clear (it could be {named}); check it",
+    },
+    Reason {
+        key: "words_subunit",
+        ar: "الكسور في المبلغ كتابةً ({minor}) أكبر من أن تكون أجزاءً من الوحدة (الحد {limit})",
+        en: "The fraction in the amount in words ({minor}) is too large to be part of one unit (limit {limit})",
+    },
 ];
 
-/// What the words say, in the figures' units: `None` when they cannot be compared.
-fn words_value(text: &str, figures: Money, cur: Option<&str>) -> Option<Money> {
-    let w = read_words(text)?;
-    let sign = if figures.minor < 0 { -1 } else { 1 };
-    if w.minor.is_none() {
-        // Whole units only: no decimals to show ("1,600,000", not "1,600,000.000").
-        return Some(Money::new(sign * i128::try_from(w.major).ok()?, 0));
-    }
-    let unit = w.unit.or_else(|| cur.and_then(Unit::find));
-    // Subunit digits: the currency's (fils = 3), else the figures' own scale.
-    let d = unit.and_then(Unit::sub_digits).map_or(figures.scale, |d| d as u8);
-    let k = 10i128.checked_pow(u32::from(d))?;
-    let minor = i128::try_from(w.major).ok()?.checked_mul(k)?.checked_add(i128::try_from(w.minor.unwrap_or(0)).ok()?)?;
-    Some(Money::new(sign * minor, d))
+fn codes(us: &[&'static Unit]) -> String {
+    us.iter().filter_map(|u| u.code).collect::<Vec<_>>().join("، ")
 }
 
-fn compare(text: &str, figures: Money, figures_raw: &str, cur: Option<&str>, at: Flag, crop: Option<&CropRef>) -> Option<Flag> {
-    let in_words = money_words(figures, cur, Lang::Ar).unwrap_or_default();
-    match words_value(text, figures, cur) {
-        None => Some(Flag { reason: "words_unreadable".into(), ..at }.crop(crop).arg("raw", text).arg("figures", figures_raw).warn()),
-        Some(v) if v.same_value(figures) => None,
-        Some(v) => Some(
-            Flag { reason: "words_mismatch".into(), ..at }
-                .crop(crop)
-                .arg("words_value", numparse::format_like(figures_raw, v))
+/// Compare words with figures. Every way the comparison could be a guess (currency
+/// unclear, words ill-formed, subunits that do not fit) is a flag, never a pass.
+fn compare(text: &str, figures: Money, figures_raw: &str, cur: Option<&str>, at: Flag, crop: Option<&CropRef>) -> Vec<Flag> {
+    let mut out = Vec::new();
+    let flag = |reason: &str| Flag { reason: reason.into(), ..at.clone() }.crop(crop);
+    let unreadable = || flag("words_unreadable").arg("raw", text).arg("figures", figures_raw).warn();
+    let Some(w) = read_words(text) else { return vec![unreadable()] };
+    let is_fig = |u: &&&Unit| cur.is_some_and(|c| Unit::find(c).is_some_and(|f| f.id == u.id) || u.code.is_some_and(|k| k.eq_ignore_ascii_case(c)));
+    let fig_unit = cur.and_then(Unit::find);
+    // The currency whose subunit digits apply; `None` with words that name one = unknown.
+    let unit: Option<&Unit> = match (w.units.as_slice(), cur) {
+        ([], _) => fig_unit,
+        (us, Some(c)) => match us.iter().find(is_fig) {
+            Some(u) => Some(*u),
+            None => {
+                out.push(flag("words_currency").arg("named", codes(us)).arg("currency", c));
+                fig_unit
+            }
+        },
+        ([u], None) => Some(*u),
+        (us, None) => {
+            out.push(flag("words_currency_ambiguous").arg("named", codes(us)).warn());
+            None
+        }
+    };
+    let sign = if figures.minor < 0 { -1 } else { 1 };
+    let Ok(major) = i128::try_from(w.major) else { return vec![unreadable()] };
+    let v = match w.minor {
+        // Whole units only: no decimals to show ("1,600,000", not "1,600,000.000").
+        None => Money::new(sign * major, 0),
+        Some(minor) => {
+            // Subunit digits: the currency's (fils = 3); with no currency anywhere, the
+            // figures' own scale. Words naming an unclear currency cannot be placed.
+            let d = match unit {
+                Some(u) => u.sub_digits().map(|d| d as u8),
+                None if w.units.is_empty() => Some(figures.scale),
+                None => return out,
+            };
+            let Some(d) = d else {
+                out.push(unreadable());
+                return out;
+            };
+            let k = 10i128.pow(u32::from(d));
+            let Ok(minor) = i128::try_from(minor) else { return vec![unreadable()] };
+            if minor >= k {
+                out.push(flag("words_subunit").arg("minor", minor).arg("limit", k - 1));
+                return out;
+            }
+            let Some(m) = major.checked_mul(k).and_then(|x| x.checked_add(minor)) else { return vec![unreadable()] };
+            Money::new(sign * m, d)
+        }
+    };
+    if !v.same_value(figures) {
+        let in_words = money_words(figures, cur, Lang::Ar).unwrap_or_default();
+        out.push(
+            flag("words_mismatch")
+                .arg("words_value", numparse::show_like(figures_raw, v))
                 .arg("figures", figures_raw)
                 .arg("in_words", in_words)
                 .impact(v.checked_sub(figures).map(|d| d.minor_string()).unwrap_or_default()),
-        ),
+        );
     }
+    out
 }
 
 impl Check for Words {
@@ -75,7 +132,9 @@ impl Check for Words {
             if w.raw.trim().is_empty() {
                 continue;
             }
-            let col_cur = t.columns.iter().find_map(|c| c.cur.as_deref()).or(cur);
+            // The currency of the column the total belongs to (statements can mix columns).
+            let total_col = t.printed_total.as_ref().and_then(|p| p.col.as_deref()).and_then(|k| t.columns.iter().find(|c| c.key == k));
+            let col_cur = total_col.or_else(|| t.column(Role::Amount)).and_then(|c| c.cur.as_deref()).or(cur);
             let (figures, raw) = match &t.printed_total {
                 Some(p) if p.minor.is_some() => match Money::from_parts(p.minor.as_deref().unwrap_or("0"), p.scale) {
                     Ok(m) => (m, p.raw.clone()),
@@ -151,5 +210,30 @@ mod tests {
         d.fields[1].raw = "ألف وخمسمائة دينار عراقي".into();
         let f = Words.run(&d);
         assert_eq!((f[0].reason.as_str(), f[0].cell.as_deref()), ("words_mismatch", Some("field/words")));
+    }
+
+    fn invoice(total: &str, words: &str, cur: Option<&str>) -> Vec<String> {
+        let mut t = model::build::table("t0", Shape::NoTotal, &[("amount", Role::Amount)], &[]);
+        t.columns[0].cur = cur.map(String::from);
+        let mut d = doc(vec![t]);
+        d.fields = vec![
+            Field { key: "total".into(), raw: total.into(), ..Default::default() },
+            Field { key: "words".into(), raw: words.into(), ..Default::default() },
+        ];
+        Words.run(&d).into_iter().map(|f| f.reason).collect()
+    }
+
+    /// Each of these used to pass as consistent.
+    #[test]
+    fn currency_is_compared_not_guessed() {
+        // OMR (baisa, 3 digits) was read as SAR (halala, 2 digits).
+        assert!(invoice("100.500", "مائة ريال عماني وخمسمائة بيسة", Some("OMR")).is_empty());
+        assert_eq!(invoice("100.50", "مائة ريال عماني وخمسمائة بيسة", Some("SAR")), vec!["words_currency", "words_subunit"]);
+        assert_eq!(invoice("100", "مائة دينار عراقي", Some("USD")), vec!["words_currency"]);
+        assert_eq!(invoice("100", "مائة ريال", None), vec!["words_currency_ambiguous"]);
+        assert!(invoice("100", "مائة ريال", Some("SAR")).is_empty(), "the figures settle it");
+        // Subunits that do not fit are not carried into the units.
+        assert_eq!(invoice("101.50", "مائة ريال سعودي ومائة وخمسون هللة", Some("SAR")), vec!["words_subunit"]);
+        assert_eq!(invoice("1,000", "Twelve Hundred Dinars", Some("IQD")), vec!["words_unreadable"]);
     }
 }

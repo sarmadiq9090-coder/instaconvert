@@ -64,7 +64,8 @@ impl Check for Totals {
                     if cur.checked_sub(a.money).is_ok_and(|d| d.same_value(diff)) {
                         seen.push(a.money);
                         // Shown like the printed cell ("845,000" → "865,000"), not as the reader wrote it.
-                        let shown = numparse::format_like(model::walk::display_text(v.cell), a.money);
+                        // If the cell's shape cannot carry it, the reader's own clean reading is used.
+                        let shown = numparse::format_like(model::walk::display_text(v.cell), a.money).unwrap_or_else(|| alt.to_string());
                         cands.push((v.cref(), v.cell.crop_ref.clone(), shown, a.money));
                     }
                 }

@@ -23,17 +23,40 @@ pub const MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_COLUMNS: usize = 40;
 const MAX_HEADERS: usize = 16;
 const MAX_TEXT: usize = 80;
+/// Confused-character pairs kept per column (the most frequent).
+pub const MAX_CONFUSABLES: usize = 32;
 
 /// The fingerprint of a layout: direction + (role, folded header) per column. Two
 /// statements of the same layout share it whatever their values.
 pub fn fingerprint(table: &Table) -> String {
+    fingerprint_of(table.dir, table.columns.iter().map(|c| (c.role, c.header.as_deref().map(norm).unwrap_or_default())))
+}
+
+/// The same fingerprint computed from a template's own content (its first header per
+/// column), so an id can never be chosen by a file.
+pub fn template_fingerprint(t: &Template) -> String {
+    fingerprint_of(t.dir, t.columns.iter().map(|c| (c.role, c.headers.first().cloned().unwrap_or_default())))
+}
+
+fn fingerprint_of(dir: Dir, cols: impl Iterator<Item = (model::Role, String)>) -> String {
     let mut h = Sha256::new();
-    h.update(if table.dir == Dir::Rtl { b"rtl" } else { b"ltr" });
-    for c in &table.columns {
-        h.update(format!("|{:?}:{}", c.role, c.header.as_deref().map(norm).unwrap_or_default()).as_bytes());
+    h.update(if dir == Dir::Rtl { b"rtl" } else { b"ltr" });
+    for (role, header) in cols {
+        h.update(format!("|{role:?}:{header}").as_bytes());
     }
     let d = h.finalize();
     format!("u-{}", d.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// Keep at most [`MAX_CONFUSABLES`] pairs per column: the most frequent (ties: by pair).
+fn cap_confusables(m: &mut BTreeMap<String, u32>) {
+    if m.len() <= MAX_CONFUSABLES {
+        return;
+    }
+    let mut v: Vec<(String, u32)> = std::mem::take(m).into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(MAX_CONFUSABLES);
+    m.extend(v);
 }
 
 /// Character pairs the reader confused, from a fix ("٢٥٠" fixed to "٣٥٠" → "٢>٣").
@@ -100,9 +123,13 @@ pub fn learn(doc: &Document) -> Vec<Template> {
                     continue;
                 }
                 for p in confused_pairs(&fix.original, &fix.raw) {
-                    *columns[ci].confusables.entry(p).or_insert(0) += 1;
+                    let n = columns[ci].confusables.entry(p).or_insert(0);
+                    *n = n.saturating_add(1);
                 }
             }
+        }
+        for c in &mut columns {
+            cap_confusables(&mut c.confusables);
         }
         out.push(Template {
             id: fingerprint(t),
@@ -130,8 +157,11 @@ fn merge(old: &mut Template, new: Template) {
             }
         }
         for (k, v) in n.confusables {
-            *o.confusables.entry(k).or_insert(0) += v;
+            let c = o.confusables.entry(k).or_insert(0);
+            *c = c.saturating_add(v);
         }
+        // Never grow past the cap (a full column used to make every later save fail).
+        cap_confusables(&mut o.confusables);
     }
     old.dir = new.dir;
     old.mirrored |= new.mirrored;
@@ -218,8 +248,12 @@ impl Store {
     }
 
     /// Import a file the user picked: validated, then saved like a learned one.
+    /// The id is recomputed from the content: a file cannot name (and so overwrite) one of
+    /// the user's own layouts; one with the same layout merges into it like a learning.
     pub fn import(&self, bytes: &[u8]) -> Result<Template, StoreError> {
-        self.save(decode(bytes)?)
+        let mut t = decode(bytes)?;
+        t.id = template_fingerprint(&t);
+        self.save(t)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), StoreError> {
@@ -282,7 +316,7 @@ fn validate(t: &Template) -> Result<(), StoreError> {
             return bad("headers");
         }
         // "x>y": one character each side.
-        if c.confusables.len() > 32 || !c.confusables.keys().all(|k| k.chars().count() == 3 && k.chars().nth(1) == Some('>')) {
+        if c.confusables.len() > MAX_CONFUSABLES || !c.confusables.keys().all(|k| k.chars().count() == 3 && k.chars().nth(1) == Some('>')) {
             return bad("confusables");
         }
     }
@@ -384,6 +418,47 @@ mod tests {
         t.columns[3].confusables.insert("250,000>350,000".into(), 1);
         assert!(encode(&t).is_err(), "a value cannot hide in the confusables");
         assert_eq!(s.delete("../x"), Err(StoreError::NotFound));
+        let _ = std::fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn many_confusables_and_huge_counts_never_freeze_the_layout() {
+        let s = Store::open(tmp("cap")).unwrap();
+        let mut t = learn(&reviewed()).remove(0);
+        let digits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+        for (i, a) in digits.iter().enumerate() {
+            for b in &digits[..5] {
+                t.columns[3].confusables.insert(format!("{a}>{b}"), i as u32 + 1);
+            }
+        }
+        t.columns[3].confusables.insert("2>3".into(), u32::MAX);
+        cap_confusables(&mut t.columns[3].confusables);
+        s.save(t.clone()).unwrap();
+        // Saved again and again: still saves, counts saturate, the most frequent stay.
+        for _ in 0..3 {
+            let saved = s.save(t.clone()).unwrap();
+            let c = &saved.columns[3].confusables;
+            assert_eq!(c.len(), MAX_CONFUSABLES);
+            assert_eq!(c.get("2>3"), Some(&u32::MAX));
+            assert!(c.contains_key("9>0"), "a frequent pair is kept");
+            assert!(!c.contains_key("0>4"), "the rarest pairs are dropped");
+        }
+        let _ = std::fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn import_cannot_choose_an_id() {
+        let s = Store::open(tmp("import-id")).unwrap();
+        let mine = s.learn_from(&reviewed()).unwrap().remove(0);
+        // A file claiming my layout's id but with other roles.
+        let mut evil = mine.clone();
+        evil.columns[3].role = model::Role::Balance;
+        evil.columns[3].confusables.clear();
+        let got = s.import(&encode(&evil).unwrap()).unwrap();
+        assert_ne!(got.id, mine.id);
+        let stored: Vec<_> = s.list();
+        assert_eq!(stored.iter().find(|t| t.id == mine.id), Some(&mine), "my layout is untouched");
+        assert_eq!(template_fingerprint(&mine), mine.id, "content id = learned id");
         let _ = std::fs::remove_dir_all(s.dir());
     }
 }

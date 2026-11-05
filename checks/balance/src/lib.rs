@@ -122,16 +122,13 @@ impl Check for Balance {
                     |b: Money| next.is_some_and(|n| matches!((n.delta, n.bal), (Some(d), Some(nb)) if add(b, d).is_some_and(|x| x.same_value(nb))));
                 if next_agrees_with(expected) && !next_agrees_with(got) {
                     // Written like the printed balance (grouping, digits, sign style).
-                    let shown = numparse::format_like(doc.cell(&r).map_or("", raw_of), expected);
-                    out.push(
-                        Flag::new("balance", "bal_fix_balance")
-                            .at(&r)
-                            .crop(crop.as_ref())
-                            .arg("alt", &shown)
-                            .suggest(shown)
-                            .arg("suggestion_minor", expected.minor)
-                            .arg("suggestion_scale", expected.scale),
-                    );
+                    // No suggestion when that shape cannot be read back as the value.
+                    let printed = doc.cell(&r).map_or("", raw_of);
+                    out.push(suggest(
+                        Flag::new("balance", "bal_fix_balance").at(&r).crop(crop.as_ref()).arg("alt", numparse::show_like(printed, expected)),
+                        numparse::format_like(printed, expected),
+                        expected,
+                    ));
                 } else if next.is_none() || next_agrees_with(got) {
                     // The balance is right; the amount on this row was misread.
                     let Ok(need) = got.checked_sub(prev) else { continue };
@@ -147,16 +144,12 @@ impl Check for Balance {
                     if let Some((k, alt)) = target {
                         let cr = CellRef::new(&t.id, &rows[i].id, &k);
                         let crop = doc.cell(&cr).and_then(|c| c.crop_ref.clone());
-                        let shown = numparse::format_like(doc.cell(&cr).map_or("", raw_of), alt);
-                        out.push(
-                            Flag::new("balance", "bal_fix_amount")
-                                .at(&cr)
-                                .crop(crop.as_ref())
-                                .arg("alt", &shown)
-                                .suggest(shown)
-                                .arg("suggestion_minor", alt.minor)
-                                .arg("suggestion_scale", alt.scale),
-                        );
+                        let printed = doc.cell(&cr).map_or("", raw_of);
+                        out.push(suggest(
+                            Flag::new("balance", "bal_fix_amount").at(&cr).crop(crop.as_ref()).arg("alt", numparse::show_like(printed, alt)),
+                            numparse::format_like(printed, alt),
+                            alt,
+                        ));
                     }
                 }
             }
@@ -168,6 +161,14 @@ impl Check for Balance {
 /// The text the user sees in the cell: a fix's raw if fixed, else the original.
 fn raw_of(c: &model::Cell) -> &str {
     model::walk::display_text(c)
+}
+
+/// Attach a suggestion only when it reads back as the value (`format_like` said so).
+fn suggest(f: Flag, shown: Option<String>, v: Money) -> Flag {
+    match shown {
+        Some(s) => f.suggest(s).arg("suggestion_minor", v.minor).arg("suggestion_scale", v.scale),
+        None => f,
+    }
 }
 
 #[cfg(test)]

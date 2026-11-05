@@ -10,6 +10,6 @@ mod script;
 
 pub use amount::{Amount, AmountError, CurrencyRules, Issue, parse_amount, parse_int};
 pub use date::{DateError, DateIssue, ParsedDate, parse_date};
-pub use format::format_like;
+pub use format::{format_like, show_like};
 pub use normalize::{MAX_INTEGER_DIGITS, NormError, Normalized, normalize_number};
 pub use script::{DigitScript, digit_value, has_bidi_marks, is_bidi_mark, script_of};

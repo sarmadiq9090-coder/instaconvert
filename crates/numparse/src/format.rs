@@ -56,6 +56,7 @@ fn shape(raw: &str) -> Option<Shape> {
         let p = prefix.trim_end();
         let s = suffix.trim_start();
         if p.ends_with('(') && s.starts_with(')') {
+            // '(' and ')' are one byte each, so these are char boundaries.
             prefix = p[..p.len() - 1].to_string();
             suffix = s[1..].to_string();
             Sign::Parens
@@ -65,8 +66,9 @@ fn shape(raw: &str) -> Option<Shape> {
         } else if let Some(c) = s.chars().next().filter(|c| matches!(c, '-' | '\u{2212}')) {
             suffix = s[c.len_utf8()..].to_string();
             Sign::Trailing(c)
-        } else if s.len() >= 2 && (s[..2].eq_ignore_ascii_case("dr") || s[..2].eq_ignore_ascii_case("cr")) {
-            let upper = s[..2].chars().all(|c| c.is_ascii_uppercase());
+        } else if let Some(tag) = s.get(..2).filter(|t| t.eq_ignore_ascii_case("dr") || t.eq_ignore_ascii_case("cr")) {
+            // `get` (not `[..2]`): a multibyte suffix ("€", "﷼") has no boundary at byte 2.
+            let upper = tag.chars().all(|c| c.is_ascii_uppercase());
             let space = s.len() != suffix.len();
             suffix = s[2..].to_string();
             Sign::DrCr { upper, space }
@@ -87,12 +89,42 @@ fn digit(d: u8, s: DigitScript) -> char {
 }
 
 /// `value` written in the shape of `original` (digit script, grouping, decimal mark,
-/// sign style, currency affixes). Falls back to plain ASCII (`Money`'s Display) when the
-/// original has no digits.
-pub fn format_like(original: &str, value: Money) -> String {
-    let Some(sh) = shape(original) else { return value.to_string() };
+/// sign style, currency affixes).
+///
+/// The result always parses back (`parse_amount`) to exactly `value`; when the shape
+/// cannot carry it (e.g. dot grouping and no decimal mark left for a fraction) the
+/// answer is `None`, which means: offer no suggestion. Use [`show_like`] for display text.
+pub fn format_like(original: &str, value: Money) -> Option<String> {
+    let s = match shape(original) {
+        Some(sh) => shaped(&sh, value),
+        None => value.to_string(),
+    };
+    round_trips(&s, value).then_some(s)
+}
+
+/// Text for a message: [`format_like`], else plain ASCII (which always parses back).
+pub fn show_like(original: &str, value: Money) -> String {
+    format_like(original, value).unwrap_or_else(|| value.to_string())
+}
+
+fn round_trips(s: &str, value: Money) -> bool {
+    parse_amount(s, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.money.same_value(value))
+}
+
+fn shaped(sh: &Shape, value: Money) -> String {
     // Show at least the original's decimals; never drop the value's own.
     let v = if value.scale < sh.scale { value.rescale(sh.scale).unwrap_or(value) } else { value };
+    // A decimal mark equal to the grouping mark ("1.234.567" + a fraction) cannot be read
+    // back: use the other mark of the same script.
+    let dec = match (sh.group, sh.dec) {
+        (Some(g), d) if g == d => match g {
+            '.' => ',',
+            ',' => '.',
+            '\u{066C}' => '\u{066B}',
+            _ => '.',
+        },
+        (_, d) => d,
+    };
     let neg = v.minor < 0;
     let plain = Money::new(v.minor.abs(), v.scale).to_string();
     let (int, frac) = plain.split_once('.').unwrap_or((&plain, ""));
@@ -108,7 +140,7 @@ pub fn format_like(original: &str, value: Money) -> String {
         core.push(digit(b - b'0', sh.script));
     }
     if !frac.is_empty() {
-        core.push(sh.dec);
+        core.push(dec);
         core.extend(frac.bytes().map(|b| digit(b - b'0', sh.script)));
     }
     let signed = match (sh.sign, neg) {
@@ -136,40 +168,68 @@ mod tests {
 
     #[test]
     fn western_grouping_and_decimals() {
-        assert_eq!(format_like("845,000", m(865_000, 0)), "865,000");
-        assert_eq!(format_like("845000", m(865_000, 0)), "865000", "no grouping stays none");
-        assert_eq!(format_like("1,234.50", m(123_456, 2)), "1,234.56");
-        assert_eq!(format_like("1,234.50", m(1_234, 0)), "1,234.00", "keeps the printed decimals");
-        assert_eq!(format_like("IQD 845,000", m(1_865_000, 0)), "IQD 1,865,000");
-        assert_eq!(format_like("1.234.567", m(1_234_568, 0)), "1.234.568", "dot grouping");
-        assert_eq!(format_like("", m(5, 0)), "5");
+        assert_eq!(format_like("845,000", m(865_000, 0)).unwrap(), "865,000");
+        assert_eq!(format_like("845000", m(865_000, 0)).unwrap(), "865000", "no grouping stays none");
+        assert_eq!(format_like("1,234.50", m(123_456, 2)).unwrap(), "1,234.56");
+        assert_eq!(format_like("1,234.50", m(1_234, 0)).unwrap(), "1,234.00", "keeps the printed decimals");
+        assert_eq!(format_like("IQD 845,000", m(1_865_000, 0)).unwrap(), "IQD 1,865,000");
+        assert_eq!(format_like("1.234.567", m(1_234_568, 0)).unwrap(), "1.234.568", "dot grouping");
+        assert_eq!(format_like("", m(5, 0)).unwrap(), "5");
     }
 
     #[test]
     fn arabic_indic_with_arabic_separators() {
-        assert_eq!(format_like("٨٤٥٬٠٠٠", m(865_000, 0)), "٨٦٥٬٠٠٠");
-        assert_eq!(format_like("١٢٬٥٠٠٫٧٥", m(1_250_025, 2)), "١٢٬٥٠٠٫٢٥");
-        assert_eq!(format_like("٣٥٠ د.ع", m(250, 0)), "٢٥٠ د.ع");
+        assert_eq!(format_like("٨٤٥٬٠٠٠", m(865_000, 0)).unwrap(), "٨٦٥٬٠٠٠");
+        assert_eq!(format_like("١٢٬٥٠٠٫٧٥", m(1_250_025, 2)).unwrap(), "١٢٬٥٠٠٫٢٥");
+        assert_eq!(format_like("٣٥٠ د.ع", m(250, 0)).unwrap(), "٢٥٠ د.ع");
     }
 
     #[test]
     fn negative_styles() {
-        assert_eq!(format_like("(845,000)", m(-865_000, 0)), "(865,000)");
-        assert_eq!(format_like("(١٢٬٥٠٠)", m(-13_500, 0)), "(١٣٬٥٠٠)");
-        assert_eq!(format_like("(845,000)", m(865_000, 0)), "865,000", "a positive repair drops the brackets");
-        assert_eq!(format_like("845,000-", m(-865_000, 0)), "865,000-");
-        assert_eq!(format_like("−845,000", m(-1_000, 0)), "−1,000");
-        assert_eq!(format_like("845,000 Dr", m(-865_000, 0)), "865,000 Dr");
-        assert_eq!(format_like("845,000CR", m(865_000, 0)), "865,000CR");
-        assert_eq!(format_like("845,000", m(-5, 0)), "-5");
+        assert_eq!(format_like("(845,000)", m(-865_000, 0)).unwrap(), "(865,000)");
+        assert_eq!(format_like("(١٢٬٥٠٠)", m(-13_500, 0)).unwrap(), "(١٣٬٥٠٠)");
+        assert_eq!(format_like("(845,000)", m(865_000, 0)).unwrap(), "865,000", "a positive repair drops the brackets");
+        assert_eq!(format_like("845,000-", m(-865_000, 0)).unwrap(), "865,000-");
+        assert_eq!(format_like("−845,000", m(-1_000, 0)).unwrap(), "−1,000");
+        assert_eq!(format_like("845,000 Dr", m(-865_000, 0)).unwrap(), "865,000 Dr");
+        assert_eq!(format_like("845,000CR", m(865_000, 0)).unwrap(), "865,000CR");
+        assert_eq!(format_like("845,000", m(-5, 0)).unwrap(), "-5");
     }
 
     #[test]
     fn round_trips_through_the_parser() {
         for (orig, v) in [("845,000", m(865_000, 0)), ("(١٢٬٥٠٠٫٠٠)", m(-1_350_000, 2)), ("1,234.50-", m(-99, 2))] {
-            let s = format_like(orig, v);
+            let s = format_like(orig, v).unwrap();
             let back = parse_amount(&s, CurrencyRules { decimals: 6 }).unwrap().money;
             assert!(back.same_value(v), "{orig} → {s}");
+        }
+    }
+
+    #[test]
+    fn multibyte_affixes_do_not_panic() {
+        // Each of these used to slice "€"/"﷼" at byte 2 and panic.
+        for orig in ["845,000€", "100 ﷼", "€", "1,000 ر.س", "٥٠٠ ﷼", "12 €Dr"] {
+            let _ = format_like(orig, m(865_000, 0));
+            let _ = show_like(orig, m(-1, 2));
+        }
+        assert_eq!(show_like("845,000€", m(865_000, 0)).replace('€', ""), "865,000");
+    }
+
+    #[test]
+    fn every_output_parses_back_to_the_value() {
+        // Dot grouping with a fraction: the decimal mark becomes ',' so it reads back.
+        assert_eq!(format_like("1.234.567", m(123_456_789, 2)).as_deref(), Some("1.234.567,89"));
+        let shapes = ["845,000", "1.234.567", "1,234.50", "(١٢٬٥٠٠٫٠٠)", "٨٤٥٬٠٠٠", "845,000-", "845,000 Dr", "IQD 845,000", "1 234 567", "845000"];
+        let values = [m(0, 0), m(5, 0), m(-5, 0), m(1_234_567, 0), m(123_456_789, 2), m(-100_001, 3), m(7, 6)];
+        for o in shapes {
+            for v in values {
+                if let Some(s) = format_like(o, v) {
+                    let back = parse_amount(&s, CurrencyRules { decimals: 6 }).unwrap().money;
+                    assert!(back.same_value(v), "{o} + {v} → {s} reads back as {back}");
+                }
+                let shown = show_like(o, v);
+                assert!(round_trips(&shown, v), "{o} + {v} → shown {shown}");
+            }
         }
     }
 }

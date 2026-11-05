@@ -194,13 +194,13 @@ static REASONS: &[Reason] = &[
     },
     Reason {
         key: "tpl_dir_differs",
-        ar: "قالب «{template}» من اليمين لليسار عكس اتجاه الجدول المقروء؛ قد تكون الأعمدة معكوسة",
-        en: "The “{template}” layout runs the other way from the table as read; the columns may be mirrored",
+        ar: "ترتيب الأعمدة في الجدول المقروء عكس ترتيبها في قالب «{template}»؛ قد تكون الأعمدة معكوسة",
+        en: "The columns as read are in the reverse order of the “{template}” layout; they may be mirrored",
     },
     Reason {
         key: "tpl_currency_differs",
-        ar: "عملة قالب «{template}» هي {expected} لكن العمود يذكر {currency}",
-        en: "The “{template}” layout uses {expected} but the column says {currency}",
+        ar: "عملة قالب «{template}» هي {expected} لكن عمود «{column}» يذكر {currency}",
+        en: "The “{template}” layout uses {expected} but column “{column}” says {currency}",
     },
 ];
 
@@ -243,6 +243,8 @@ impl Check for Templates {
                             .arg("template", &name)
                             .arg("expected", exp)
                             .arg("currency", cur)
+                            .arg("column", h)
+                            .arg("col", &c.key)
                             .warn(),
                     );
                 }

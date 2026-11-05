@@ -1,5 +1,7 @@
 //! Invoices. Flags only; no line, total or rate is ever recomputed into the document.
-//! - each line: quantity × unit price = line total (rounded to the line total's decimals);
+//! - each line: quantity × unit price = line total, compared exactly in minor units at
+//!   the finer of the two scales (10 × 1.04 = 10.40 is not "10"; a line printed rounded
+//!   is flagged for the user to confirm, never assumed);
 //! - the lines' tax column uses one rate;
 //! - subtotal = Σ line totals; subtotal + VAT = total; VAT = subtotal × rate;
 //! - the invoice has a number and a readable date.
@@ -20,6 +22,11 @@ static REASONS: &[Reason] = &[
         key: "inv_line",
         ar: "الكمية {qty} × السعر {price} = {expected}، لكن المجموع في السطر «{raw}»",
         en: "Quantity {qty} × price {price} = {expected}, but the line total is “{raw}”",
+    },
+    Reason {
+        key: "inv_line_unchecked",
+        ar: "تعذّر التحقق من مجموع السطر «{raw}» (الأرقام كبيرة جدًا)",
+        en: "Could not check the line total “{raw}” (the numbers are too large)",
     },
     Reason {
         key: "inv_vat_lines", ar: "نسب الضريبة في الأسطر غير متساوية ({rates})", en: "The lines use different tax rates ({rates})"
@@ -55,10 +62,15 @@ fn round_to(m: Money, scale: u8) -> Option<Money> {
     Some(Money::new(q, scale))
 }
 
+/// Exact product (no rounding): scale is the sum of the scales.
 fn mul(a: Money, b: Money) -> Option<Money> {
-    let s = a.scale.checked_add(b.scale)?;
-    let m = Money::new(a.minor.checked_mul(b.minor)?, s);
-    if s > 6 { round_to(m, 6) } else { Some(m) }
+    Some(Money::new(a.minor.checked_mul(b.minor)?, a.scale.checked_add(b.scale)?))
+}
+
+/// Exactly equal, both rescaled to the finer scale (nothing rounded away).
+fn exact_eq(a: Money, b: Money) -> bool {
+    let s = a.scale.max(b.scale);
+    matches!((a.rescale(s), b.rescale(s)), (Ok(x), Ok(y)) if x.minor == y.minor)
 }
 
 /// A percentage like "15%", "١٥٪", "15": the number, as Money.
@@ -93,16 +105,20 @@ impl Check for Invoice {
             for r in t.rows.iter().filter(|r| r.kind == RowKind::Data) {
                 let get = |k: &str| r.cell(k).and_then(|c| cell_money(c, Some("ANY")));
                 let (Some(qv), Some(pv), Some(av)) = (get(&q.key), get(&p.key), get(&a.key)) else { continue };
-                let Some(expected) = mul(qv, pv).and_then(|e| round_to(e, av.scale)) else { continue };
                 let araw = r.cell(&a.key).map(display_text).unwrap_or("");
-                if !expected.same_value(av) {
+                let line =
+                    |reason: &str| Flag::new("invoice", reason).at(&CellRef::new(&t.id, &r.id, &a.key)).crop(r.cell(&a.key).and_then(|c| c.crop_ref.as_ref()));
+                // Too big to multiply: say so, never pass it.
+                let Some(expected) = mul(qv, pv) else {
+                    out.push(line("inv_line_unchecked").arg("raw", araw).warn());
+                    continue;
+                };
+                if !exact_eq(expected, av) {
                     out.push(
-                        Flag::new("invoice", "inv_line")
-                            .at(&CellRef::new(&t.id, &r.id, &a.key))
-                            .crop(r.cell(&a.key).and_then(|c| c.crop_ref.as_ref()))
+                        line("inv_line")
                             .arg("qty", r.cell(&q.key).map(display_text).unwrap_or(""))
                             .arg("price", r.cell(&p.key).map(display_text).unwrap_or(""))
-                            .arg("expected", numparse::format_like(araw, expected))
+                            .arg("expected", numparse::show_like(araw, expected))
                             .arg("raw", araw)
                             .impact(av.checked_sub(expected).map(|d| d.minor_string()).unwrap_or_default()),
                     );
@@ -147,7 +163,7 @@ impl Check for Invoice {
         {
             out.push(
                 field_flag("invoice", "inv_subtotal", f)
-                    .arg("expected", numparse::format_like(field_raw(f), l))
+                    .arg("expected", numparse::show_like(field_raw(f), l))
                     .impact(s.checked_sub(l).map(|d| d.minor_string()).unwrap_or_default()),
             );
         }
@@ -163,7 +179,7 @@ impl Check for Invoice {
             {
                 out.push(
                     field_flag("invoice", "inv_total", f)
-                        .arg("expected", numparse::format_like(field_raw(f), e))
+                        .arg("expected", numparse::show_like(field_raw(f), e))
                         .impact(tv.checked_sub(e).map(|d| d.minor_string()).unwrap_or_default()),
                 );
             }
@@ -172,7 +188,7 @@ impl Check for Invoice {
             && let Some(e) = mul(s, rate).map(|m| Money::new(m.minor, m.scale + 2)).and_then(|m| round_to(m, v.scale))
             && (e.checked_sub(v).map_or(true, |d| d.minor.abs() > 1))
         {
-            out.push(field_flag("invoice", "inv_vat_rate", f).arg("rate", rate).arg("expected", numparse::format_like(field_raw(f), e)));
+            out.push(field_flag("invoice", "inv_vat_rate", f).arg("rate", rate).arg("expected", numparse::show_like(field_raw(f), e)));
         }
         match field(doc, "invoice_no") {
             Some(f) if field_raw(f).chars().any(|c| c.is_ascii_digit() || ('٠'..='٩').contains(&c)) => {}
@@ -235,11 +251,16 @@ mod tests {
     }
 
     #[test]
-    fn rounding_and_missing_fields() {
-        // 3 × 33.333 = 99.999 → 100.00 on a 2-decimal line total.
-        let lines: &[&[&str]] = &[&["خدمة", "3", "33.333", "100.00", ""]];
-        let r = invoice(lines, &[]);
-        assert_eq!(r, vec![("inv_no_number".to_string(), None), ("inv_no_date".to_string(), None)]);
+    fn line_totals_compare_exactly() {
+        // 10 × 1.04 = 10.40: a total read as "10" used to pass after rounding to 0 decimals.
+        let lines: &[&[&str]] = &[&["قلم", "10", "1.04", "10", ""]];
+        assert_eq!(invoice(lines, &[])[0], ("inv_line".to_string(), Some("t0/r0/amount".to_string())));
+        assert!(invoice(&[&["قلم", "10", "1.04", "10.40", ""]], &[]).iter().all(|x| x.0 != "inv_line"));
+        assert!(invoice(&[&["قلم", "10", "1.04", "10.400", ""]], &[]).iter().all(|x| x.0 != "inv_line"), "same value, more zeros");
+        // 3 × 33.333 = 99.999, printed 100.00: the user confirms it, we do not assume it.
+        let r = invoice(&[&["خدمة", "3", "33.333", "100.00", ""]], &[]);
+        assert_eq!(r[0].0, "inv_line");
+        assert_eq!(r[1..], [("inv_no_number".to_string(), None), ("inv_no_date".to_string(), None)]);
     }
 
     #[test]

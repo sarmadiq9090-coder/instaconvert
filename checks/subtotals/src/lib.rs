@@ -66,8 +66,8 @@ impl Check for Subtotals {
                                         .at(&CellRef::new(&t.id, &r.id, &c.key))
                                         .crop(cell.crop_ref.as_ref())
                                         .arg("raw", raw)
-                                        .arg("running", numparse::format_like(raw, run))
-                                        .arg("page_sum", numparse::format_like(raw, pg))
+                                        .arg("running", numparse::show_like(raw, run))
+                                        .arg("page_sum", numparse::show_like(raw, pg))
                                         .impact(s.checked_sub(run).map(|d| d.minor_string()).unwrap_or_default()),
                                 );
                             }
@@ -87,7 +87,7 @@ impl Check for Subtotals {
             let t = &doc.tables[0];
             let expected = match &t.printed_total {
                 Some(p) => p.minor.as_deref().and_then(|m| Money::from_parts(m, p.scale).ok()).map(|m| (m, p.raw.clone())),
-                None => column_sum(t, Role::Amount).map(|m| (m, numparse::format_like(&tf.raw, m))),
+                None => column_sum(t, Role::Amount).map(|m| (m, numparse::show_like(&tf.raw, m))),
             };
             if let Some((m, shown)) = expected
                 && !m.same_value(hv)
