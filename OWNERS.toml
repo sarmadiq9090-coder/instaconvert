@@ -32,6 +32,7 @@ qa = "qa"
 "crates/platform/**" = "platform"
 "crates/server/**" = "platform"
 "crates/worker/**" = "platform"
+"crates/worker-bin/**" = "platform"
 "packaging/**" = "platform"
 "assets/**" = "platform"
 
@@ -59,6 +60,7 @@ qa = "qa"
 # Shared: any branch may change these (dependency resolution, `cargo xtask sync` output).
 "Cargo.lock" = "*shared*"
 "crates/app/src/linked.rs" = "*shared*"
+"crates/worker-bin/src/linked.rs" = "*shared*"
 
 # The Explorer menu DLL is its own Cargo workspace (windows-rs COM), owned by platform.
 "packaging/shell-ext/**" = "platform"

@@ -38,6 +38,7 @@ engine-ppocr = { path = "../../engines/ppocr" }
 # END GENERATED
 
 [dev-dependencies]
+models = { path = "../models" }
 serde_json.workspace = true
 
 [lints]

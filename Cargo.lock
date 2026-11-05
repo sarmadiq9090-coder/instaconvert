@@ -4333,6 +4333,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "model",
+ "models",
  "pdf",
  "pipeline",
  "platform",
@@ -4365,6 +4366,7 @@ dependencies = [
  "engine-indic-digits",
  "engine-ppocr",
  "model",
+ "models",
  "platform",
  "serde_json",
  "worker",

@@ -457,6 +457,12 @@ mod win {
         for d in dirs {
             if d.is_dir() {
                 let _ = grant(d, psid, READ, true);
+                // A library in there (onnxruntime.dll) must be mapped as code, not only read.
+                if let Ok(rd) = std::fs::read_dir(d) {
+                    for p in rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dll"))) {
+                        let _ = grant(&p, psid, READ_EXEC, false);
+                    }
+                }
             }
         }
     }
@@ -468,8 +474,8 @@ mod win {
         match appcontainer_sid() {
             Ok(sid) => {
                 grant_program(sid, spec.exe, spec.read_dirs);
-                let desktop = worker_desktop(sid);
-                match create(spec, &job, Some(sid), None, desktop) {
+                // No private desktop: no AppContainer worker, never one on the user's desktop.
+                match worker_desktop(sid).map_err(|e| format!("no private desktop: {e}")).and_then(|d| create(spec, &job, Some(sid), None, Some(d))) {
                     Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::AppContainer, process: p, job }),
                     Err(e) => why.push(format!("AppContainer: {e}")),
                 }
@@ -490,45 +496,55 @@ mod win {
         Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::Job, process: p, job })
     }
 
-    /// `winsta\Default` (NUL-terminated) of the worker's private window station
-    /// and desktop, created once; `None` if Windows refuses (then the worker
-    /// inherits ours).
-    fn worker_desktop(sid: &[u8]) -> Option<&'static [u16]> {
+    /// `station\\desktop` (NUL-terminated): a private desktop for the worker, with a random name
+    /// and a DACL for the user, the profile and SYSTEM, on the window station we already run on.
+    /// Created once; on failure the caller refuses to start the worker, never on our desktop.
+    ///
+    /// Why not a private window station: Windows lets only administrators name one (access
+    /// denied otherwise), and the unnamed one is shared by the whole logon session, so it can be
+    /// neither random nor create-only. And a desktop on another station would need
+    /// `SetProcessWindowStation`, which is process-wide. A desktop keeps the worker away from the
+    /// user's windows and hooks without touching this process; what a station also shares
+    /// (clipboard, global atoms) the worker's job refuses (`JOB_OBJECT_UILIMIT_*`).
+    fn worker_desktop(sid: &[u8]) -> Result<&'static [u16], String> {
+        use std::hash::{BuildHasher, Hasher};
         use windows_sys::Win32::System::StationsAndDesktops::*;
-        static DESK: OnceLock<Option<Vec<u16>>> = OnceLock::new();
+        static DESK: OnceLock<Result<Vec<u16>, String>> = OnceLock::new();
         DESK.get_or_init(|| unsafe {
-            let ac = sid_string(sid.as_ptr() as PSID)?;
-            let me = crate::pipe::user_sid_string().ok()?;
+            let ac = sid_string(sid.as_ptr() as PSID).ok_or("the profile's SID")?;
+            let me = crate::pipe::user_sid_string().map_err(|e| format!("the user's SID: {e}"))?;
+            // The window station's name, for the child's lpDesktop.
+            let mut station = [0u16; 256];
+            let mut used = 0u32;
+            let ws = GetProcessWindowStation();
+            if ws.is_null() || GetUserObjectInformationW(ws as _, UOI_NAME, station.as_mut_ptr() as _, std::mem::size_of_val(&station) as u32, &mut used) == 0 {
+                return Err(err("the window station's name"));
+            }
+            let len = station.iter().position(|c| *c == 0).unwrap_or(station.len());
+            let station = String::from_utf16_lossy(&station[..len]);
             // User and profile: full access; low integrity label so the AppContainer may use it.
             let sddl = wide(format!("D:P(A;;GA;;;{me})(A;;GA;;;{ac})(A;;GA;;;SY)S:(ML;;NW;;;LW)").as_ref());
             let mut psd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
             if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut psd, std::ptr::null_mut()) == 0 {
-                return None;
+                return Err(err("security descriptor"));
             }
             let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: psd, bInheritHandle: 0 };
-            let name = format!("FastKiwi.InstaConvert.Worker.{}", std::process::id());
-            let wname = wide(name.as_ref());
-            let ws = CreateWindowStationW(wname.as_ptr(), 0, 0x37F /* WINSTA_ALL_ACCESS */, &sa);
-            let mut out = None;
-            if !ws.is_null() {
-                // A desktop is created on the process's window station: switch for
-                // the one call (under SPAWN_LOCK by the caller's spawn), then back.
-                let _g = super::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                let old = GetProcessWindowStation();
-                if SetProcessWindowStation(ws) != 0 {
-                    let dname = wide("Default".as_ref());
-                    let desk = CreateDesktopW(dname.as_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x10000000 /* GENERIC_ALL */, &sa);
-                    SetProcessWindowStation(old);
-                    if !desk.is_null() {
-                        // Both handles stay open for the life of the app (the objects must exist).
-                        out = Some(wide(format!("{name}\\Default").as_ref()));
-                    }
-                }
-            }
+            // RandomState's keys come from the OS generator.
+            let random = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+            let name = format!("FastKiwi.InstaConvert.Worker.{:016x}{:016x}", random(), random());
+            let desk = CreateDesktopW(wide(name.as_ref()).as_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x10000000 /* GENERIC_ALL */, &sa);
+            let out = if desk.is_null() {
+                Err(err("CreateDesktop"))
+            } else {
+                // The handle stays open for the life of the app (the desktop must exist).
+                Ok(wide(format!("{station}\\{name}").as_ref()))
+            };
             LocalFree(psd as HLOCAL);
             out
         })
-        .as_deref()
+        .as_ref()
+        .map(|d| d.as_slice())
+        .map_err(|e| e.clone())
     }
 
     fn sid_string(sid: PSID) -> Option<String> {

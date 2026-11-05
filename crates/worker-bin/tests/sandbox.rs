@@ -64,6 +64,24 @@ fn a_conversion_runs_in_the_sandbox_and_can_be_cancelled() {
     assert!(matches!(&r, Err((code, _)) if code == "cancelled"), "{:?}", r.err());
 }
 
+/// The readers work from inside the sandbox, or the answer is a typed error: never a
+/// successful document with nothing in it (rows=0 in a second, because the container could
+/// not open the models folder).
+#[test]
+fn a_scan_is_read_in_the_sandbox_or_refused() {
+    let req = worker::Request { name: Some("scan.png".into()), mode: model::Mode::Fast, password: None, probe: None };
+    match worker::convert_in_child(&exe(), &worker::synthetic_scan_png(), &req) {
+        Ok(o) => {
+            let cells = o.doc.tables.iter().flat_map(|t| &t.rows).flat_map(|r| &r.cells).filter(|c| !c.raw.trim().is_empty()).count();
+            assert!(cells > 0, "a successful document must hold what was read: {:?}", o.doc.summary);
+        }
+        Err((code, d)) => {
+            assert!(code == "no_engine" || code == "no_text_read", "{code}: {d}");
+            assert!(models::present("indic-crnn").is_none(), "models are installed but the sandbox could not use them: {code}: {d}");
+        }
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn elsewhere_the_worker_is_a_plain_child() {

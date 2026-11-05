@@ -388,6 +388,18 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
         }
         Err((code, d)) => say(false, &format!("worker probe failed: {code} {d}")),
     }
+    // The readers must work from inside the sandbox, not only be registered here.
+    let req = worker::Request { name: Some("selftest.png".into()), mode: model::Mode::Fast, password: None, probe: None };
+    match worker::convert_in_child(&exe, &worker::synthetic_scan_png(), &req) {
+        Ok(o) => {
+            let cells = o.doc.tables.iter().flat_map(|t| &t.rows).flat_map(|r| &r.cells).filter(|c| !c.raw.trim().is_empty()).count();
+            say(
+                cells > 0,
+                &format!("worker read a synthetic scan in the sandbox: {cells} cells, {} rows, {} open flags", o.doc.summary.rows, o.doc.summary.open),
+            );
+        }
+        Err((code, d)) => say(false, &format!("worker could not read a synthetic scan in the sandbox: {code} {d}")),
+    }
     let _ = std::fs::remove_file(&secret);
     let _ = std::fs::remove_file(data.join("selftest-written.txt"));
 }

@@ -18,7 +18,7 @@ const TOKEN = document.querySelector('meta[name="ic-token"]')?.content ?? "";
 let root, ctx, job = null, timer = null;
 
 export function errorText(e) {
-  const k = { password: "err_password", unsupported: "err_unsupported", corrupt: "err_corrupt", too_big: "err_too_big", no_pdfium: "err_no_pdfium", internal: "err_internal" }[e.code];
+  const k = { password: "err_password", unsupported: "err_unsupported", corrupt: "err_corrupt", too_big: "err_too_big", no_pdfium: "err_no_pdfium", no_engine: "err_no_engine", no_text_read: "err_no_text_read", timeout: "err_timeout", sandbox: "err_sandbox", internal: "err_internal" }[e.code];
   return k ? t(k) : t("err_generic", { e: e.message });
 }
 

@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 model.workspace = true
+models = { path = "../models" }
 pipeline.workspace = true
 pdf.workspace = true
 platform.workspace = true

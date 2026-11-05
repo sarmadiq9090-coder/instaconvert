@@ -50,7 +50,7 @@ pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 /// [`MAX_OUTPUT`].
 pub const MAX_OUTPUT: usize = 2 * 1024 * 1024 * 1024;
 pub const OUTPUT_BASE: usize = 64 * 1024 * 1024;
-pub const OUTPUT_PER_PAGE: usize = 4 * 1024 * 1024;
+pub const OUTPUT_PER_PAGE: usize = 12 * 1024 * 1024;
 /// Wall-clock limit: a base for start-up and decoding, plus this much per page
 /// once the worker has said how many pages there are, at most [`MAX_RUN_MS`].
 pub const BASE_RUN_MS: u64 = 120_000;
@@ -62,6 +62,15 @@ pub const MAX_PAGE_SIDE: u32 = pdf::MAX_SIDE_PX;
 /// The total output allowed once the worker reported `pages`.
 pub fn output_cap(pages: u32) -> usize {
     OUTPUT_BASE.saturating_add(OUTPUT_PER_PAGE.saturating_mul(pages as usize)).min(MAX_OUTPUT)
+}
+
+/// PDF bytes per page assumed when bounding a document's pages from its size.
+const MIN_PDF_BYTES_PER_PAGE: usize = 1024;
+
+/// The most pages this input can honestly have, from what the parent can tell without parsing
+/// it. The worker's own page count is untrusted: it may only raise its limits up to this.
+pub fn pages_bound(input: &[u8]) -> u32 {
+    if pdf::sniff(input) == Some("pdf") { (input.len() / MIN_PDF_BYTES_PER_PAGE).clamp(1, MAX_PAGES as usize) as u32 } else { 1 }
 }
 
 /// The wall-clock limit once the worker reported `pages`.
@@ -345,10 +354,97 @@ pub fn convert_bytes_with(bytes: &[u8], req: &Request, lib_dir: &Path, on_event:
     on_event(Progress::Start { pages: d.pages.len() as u32 });
     let source = Source { sha256: sha256_hex(bytes), kind: d.kind, pages: d.pages.len() as u32, locked: d.locked, name: req.name.clone() };
     let (doc, images) = pipeline::convert(&d.pages, &pipeline::Options { mode: req.mode, source });
+    refuse_unread(&doc, &images)?;
     for ev in page_events(&doc) {
         on_event(ev);
     }
     Ok(Output { doc, pages: images.iter().map(png).collect() })
+}
+
+/// A missing reader, or a page with ink that gave nothing, or a document with nothing in it, is
+/// a failed conversion: never an empty successful document.
+fn refuse_unread(doc: &Document, images: &[image::GrayImage]) -> Result<(), (String, String)> {
+    if let Some(f) = doc.flags.iter().find(|f| f.reason == "pipe_engine_missing") {
+        let arg = |k: &str| f.args.get(k).map_or("?", String::as_str);
+        return Err(("no_engine".into(), format!("reader {} is not available (page {})", arg("slot"), arg("page"))));
+    }
+    if let Some(i) = (0..images.len()).find(|&i| has_ink(&images[i]) && !page_has_content(doc, i as u32)) {
+        return Err(("no_text_read".into(), format!("page {} has ink but nothing was read", i + 1)));
+    }
+    if !(0..images.len()).any(|i| page_has_content(doc, i as u32)) {
+        return Err(("no_text_read".into(), "nothing was read from the document".into()));
+    }
+    Ok(())
+}
+
+fn page_has_content(doc: &Document, i: u32) -> bool {
+    use model::BlockKind as K;
+    doc.tables.iter().flat_map(|t| &t.rows).any(|r| r.page == i && r.cells.iter().any(|c| !c.raw.trim().is_empty()))
+        || doc.pages.iter().any(|p| p.i == i && !p.words.is_empty())
+        || doc.blocks.iter().any(|b| b.page == i && (!b.text.trim().is_empty() && b.kind != K::Table || matches!(b.kind, K::Image | K::Stamp | K::Signature)))
+}
+
+/// At least 0.1% dark pixels inside the page's margins (scan shadows at the edges are not ink).
+fn has_ink(g: &image::GrayImage) -> bool {
+    let (w, h) = g.dimensions();
+    let (mx, my) = (w / 20, h / 20);
+    let (mut dark, mut all) = (0u64, 0u64);
+    for y in my..h - my {
+        for x in mx..w - mx {
+            all += 1;
+            dark += u64::from(g.get_pixel(x, y).0[0] < 128);
+        }
+    }
+    all > 0 && dark * 1000 >= all
+}
+
+/// A small synthetic scanned table for `--selftest` and tests: blocky digits in a ruled grid.
+pub fn synthetic_scan_png() -> Vec<u8> {
+    const DIGITS: [[u8; 7]; 10] = [
+        [14, 17, 19, 21, 25, 17, 14],
+        [4, 12, 4, 4, 4, 4, 14],
+        [14, 17, 1, 2, 4, 8, 31],
+        [31, 2, 4, 2, 1, 17, 14],
+        [2, 6, 10, 18, 31, 2, 2],
+        [31, 16, 30, 1, 1, 17, 14],
+        [6, 8, 16, 30, 17, 17, 14],
+        [31, 1, 2, 4, 8, 8, 8],
+        [14, 17, 17, 14, 17, 17, 14],
+        [14, 17, 17, 15, 1, 2, 12],
+    ];
+    const ROWS: [[&str; 2]; 5] = [["1250", "2500"], ["730", "3230"], ["980", "4210"], ["415", "4625"], ["1100", "5725"]];
+    let (cw, ch, x0, y0) = (420u32, 120u32, 200u32, 200u32);
+    let mut g = image::GrayImage::from_pixel(1240, 1000, image::Luma([255]));
+    let mut fill = |x: u32, y: u32, w: u32, h: u32| {
+        for yy in y..y + h {
+            for xx in x..x + w {
+                g.put_pixel(xx, yy, image::Luma([0]));
+            }
+        }
+    };
+    for r in 0..=ROWS.len() as u32 {
+        fill(x0, y0 + r * ch, 2 * cw + 3, 3);
+    }
+    for c in 0..=2 {
+        fill(x0 + c * cw, y0, 3, ROWS.len() as u32 * ch + 3);
+    }
+    let scale = 7;
+    for (r, row) in ROWS.iter().enumerate() {
+        for (c, text) in row.iter().enumerate() {
+            let (mut x, y) = (x0 + c as u32 * cw + 60, y0 + r as u32 * ch + 35);
+            for d in text.bytes() {
+                for (line, bits) in DIGITS[(d - b'0') as usize].iter().enumerate() {
+                    for bit in 0..5u32 {
+                        if bits & (16 >> bit) != 0 {
+                            fill(x + bit * scale, y + line as u32 * scale, scale, scale);
+                        }
+                    }
+                }
+                x += 6 * scale;
+            }
+        }
+    }
+    png(&g)
 }
 
 fn frame(out: &mut impl Write, b: &[u8]) -> std::io::Result<()> {
@@ -468,7 +564,7 @@ fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>>
 
 /// Read the worker's stdout under the caps. Progress (before the answer) goes
 /// through the gate to `on_event`; returns the answer + image frames.
-fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<Vec<Vec<u8>>, (String, String)> {
+fn read_output(r: &mut impl Read, max_pages: u32, on_event: &mut dyn FnMut(Progress)) -> Result<Vec<Vec<u8>>, (String, String)> {
     let bad = |m: String| ("internal".to_string(), m);
     let mut gate = ProgressGate::default();
     let mut frames: Vec<Vec<u8>> = Vec::new();
@@ -496,7 +592,7 @@ fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<
                     }
                     gate.check(&ev).map_err(|m| bad(format!("worker progress refused: {m}")))?;
                     if let Progress::Start { pages } = &ev {
-                        cap = output_cap(*pages);
+                        cap = output_cap((*pages).min(max_pages));
                     }
                     on_event(ev);
                     continue;
@@ -530,9 +626,18 @@ fn run_child(
     if !exe.is_file() {
         return Err(("sandbox".to_string(), format!("{} is missing", exe.display())));
     }
-    let dirs = READ_DIRS.get().cloned().unwrap_or_default();
+    // Every folder the worker looks for models in (`models::dirs` includes <exe dir>/models).
+    // Its environment is empty, so it is also told where the downloads folder is.
+    let mut dirs = READ_DIRS.get().cloned().unwrap_or_default();
+    for d in models::dirs() {
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    let env = [("INSTACONVERT_MODELS_DIR", models::download_dir().into_os_string())];
     let spec =
-        platform::sandbox::Spec { exe, args: &[ARG], env: &[], memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
+        platform::sandbox::Spec { exe, args: &[ARG], env: &env, memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
+    let max_pages = pages_bound(bytes);
     let mut child = platform::sandbox::spawn(&spec).map_err(|e| ("sandbox".to_string(), e.to_string()))?;
     let level = child.level;
     let mut stdin = child.stdin.take().ok_or_else(|| internal("stdin".into()))?;
@@ -569,11 +674,11 @@ fn run_child(
     };
     let mut on_event = |ev: Progress| {
         if let Progress::Start { pages } = &ev {
-            deadline.store(run_limit_ms(base_run_ms(), *pages), std::sync::atomic::Ordering::Relaxed);
+            deadline.store(run_limit_ms(base_run_ms(), (*pages).min(max_pages)), std::sync::atomic::Ordering::Relaxed);
         }
         on_event(ev);
     };
-    let out = read_output(&mut stdout, &mut on_event);
+    let out = read_output(&mut stdout, max_pages, &mut on_event);
     // The exit code first: killing the worker overwrites a crash's code with ours. A stream
     // that ended without a full answer usually means it is exiting, so give that a moment.
     let unfinished = out.as_ref().map_or(true, |f| f.is_empty());
@@ -704,7 +809,7 @@ mod tests {
     }
     fn read(stream: Vec<u8>) -> (Result<Vec<Vec<u8>>, (String, String)>, Vec<Progress>) {
         let mut got = Vec::new();
-        let r = read_output(&mut stream.as_slice(), &mut |e| got.push(e));
+        let r = read_output(&mut stream.as_slice(), MAX_PAGES, &mut |e| got.push(e));
         (r, got)
     }
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
@@ -789,6 +894,70 @@ mod tests {
         p[24] = depth;
         p[25] = color;
         p
+    }
+
+    fn request() -> Request {
+        Request { name: Some("x.png".into()), mode: model::Mode::Fast, password: None, probe: None }
+    }
+
+    /// No engine is linked into this test: a scan cannot be read, and must not "succeed".
+    #[test]
+    fn a_scan_without_readers_is_a_typed_error_not_an_empty_document() {
+        let r = convert_bytes(&synthetic_scan_png(), &request(), Path::new("."));
+        assert!(matches!(&r, Err((code, _)) if code == "no_engine"), "{:?}", r.as_ref().map(|o| &o.doc.summary));
+    }
+
+    #[test]
+    fn an_empty_document_is_never_a_success() {
+        let blank = png(&image::GrayImage::from_pixel(800, 600, image::Luma([255])));
+        let r = convert_bytes(&blank, &request(), Path::new("."));
+        assert!(matches!(&r, Err((code, _)) if code == "no_text_read"), "{:?}", r.as_ref().map(|o| &o.doc.summary));
+    }
+
+    #[test]
+    fn a_page_with_ink_and_nothing_read_is_refused_even_beside_a_good_page() {
+        let t = model::build::table("t0", model::Shape::NoTotal, &[("a", model::Role::Amount)], &[&["1,000"]]);
+        let mut d = model::build::doc(vec![t]);
+        d.pages = vec![model::Page { i: 0, ..Default::default() }, model::Page { i: 1, ..Default::default() }];
+        let white = image::GrayImage::from_pixel(100, 100, image::Luma([255]));
+        let inked = image::GrayImage::from_pixel(100, 100, image::Luma([0]));
+        assert!(refuse_unread(&d, &[white.clone(), white.clone()]).is_ok(), "row 0 is on page 0; page 1 is blank");
+        let r = refuse_unread(&d, &[white, inked]);
+        assert!(matches!(&r, Err((code, m)) if code == "no_text_read" && m.contains("page 2")), "{r:?}");
+    }
+
+    #[test]
+    fn a_scan_shadow_at_the_edge_is_not_ink() {
+        let mut g = image::GrayImage::from_pixel(1000, 1000, image::Luma([255]));
+        for y in 0..1000 {
+            for x in 0..30 {
+                g.put_pixel(x, y, image::Luma([0]));
+            }
+        }
+        assert!(!has_ink(&g));
+        assert!(has_ink(&image::load_from_memory(&synthetic_scan_png()).unwrap().to_luma8()));
+    }
+
+    /// The worker's page count may only raise its limits up to what the input can hold.
+    #[test]
+    fn an_untrusted_page_count_cannot_raise_the_limits() {
+        assert_eq!(pages_bound(&synthetic_scan_png()), 1);
+        assert_eq!(pages_bound(b"not a document"), 1);
+        let mut small_pdf = b"%PDF-1.7\n".to_vec();
+        small_pdf.resize(10 * MIN_PDF_BYTES_PER_PAGE, b' ');
+        assert_eq!(pages_bound(&small_pdf), 10);
+        small_pdf.resize((MAX_PAGES as usize + 10) * MIN_PDF_BYTES_PER_PAGE, b' ');
+        assert_eq!(pages_bound(&small_pdf), MAX_PAGES);
+        // A one-page input claiming 500 pages keeps the one-page output cap.
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 500 }));
+        s.extend(json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" })));
+        let mut big = PNG.to_vec();
+        big.resize(output_cap(1) / 2, 0);
+        for _ in 0..3 {
+            s.extend(frame_bytes(&big));
+        }
+        let r = read_output(&mut s.as_slice(), 1, &mut |_| {});
+        assert!(matches!(&r, Err((code, _)) if code == "too_big"), "{:?}", r.as_ref().map(Vec::len));
     }
 
     #[test]

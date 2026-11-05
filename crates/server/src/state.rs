@@ -124,14 +124,16 @@ impl Images for Entry {
         // A little context around the cell.
         let pad = 6;
         let (x0, y0) = (x.saturating_sub(pad), y.saturating_sub(pad));
-        let (x1, y1) = ((x + w + pad).min(g.width()), (y + h + pad).min(g.height()));
+        let (x1, y1) = (x.saturating_add(w).saturating_add(pad).min(g.width()), y.saturating_add(h).saturating_add(pad).min(g.height()));
         if x1 <= x0 || y1 <= y0 {
             return None;
         }
         encode(&image::imageops::crop_imm(g.as_ref(), x0, y0, x1 - x0, y1 - y0).to_image(), image::ImageFormat::Png)
     }
     fn page_png(&self, page: u32) -> Option<Vec<u8>> {
-        self.pages.get(page as usize).cloned()
+        // Exporters decode this in the parent: only ever hand them what the checked decoder
+        // accepted, encoded here, never the worker's own bytes.
+        encode(self.page(page)?.as_ref(), image::ImageFormat::Png)
     }
     fn page_jpeg(&self, page: u32) -> Option<Vec<u8>> {
         encode(self.page(page)?.as_ref(), image::ImageFormat::Jpeg)
@@ -309,5 +311,24 @@ mod tests {
         assert!(e.page(0).is_none());
         assert!(e.crop_png(&CropRef { page: 0, bbox: [0, 0, 5, 5], sha256: None }).is_none());
         assert!(e.page_jpeg(0).is_none());
+        assert!(e.page_png(0).is_none(), "exporters never get unchecked worker bytes");
+    }
+
+    #[test]
+    fn exporters_get_a_png_made_here() {
+        let mut e = entry(1);
+        // Trailing bytes after IEND survive in the worker's file but not in ours.
+        let clean = e.pages[0].clone();
+        e.pages[0].extend_from_slice(b"worker's extra bytes");
+        let out = e.page_png(0).unwrap();
+        assert_eq!(out, clean);
+        assert_ne!(out, e.pages[0]);
+    }
+
+    #[test]
+    fn a_huge_crop_box_does_not_overflow() {
+        let e = entry(1);
+        assert!(e.crop_png(&CropRef { page: 0, bbox: [u32::MAX, u32::MAX, u32::MAX, u32::MAX], sha256: None }).is_none());
+        assert!(e.crop_png(&CropRef { page: 0, bbox: [0, 0, u32::MAX, u32::MAX], sha256: None }).is_some());
     }
 }
