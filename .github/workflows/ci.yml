@@ -110,7 +110,8 @@ jobs:
           Invoke-WebRequest $env:MINISIGN_WIN64_URL -OutFile "$t/minisign.zip"
           if ((Get-FileHash "$t/minisign.zip" -Algorithm SHA256).Hash.ToLower() -ne $env:MINISIGN_WIN64_SHA256) { throw "minisign checksum mismatch" }
           Expand-Archive "$t/minisign.zip" "$t/minisign" -Force
-          $minisign = (Get-ChildItem "$t/minisign" -Recurse -Filter minisign.exe | Select-Object -First 1).FullName
+          # The archive holds aarch64 and x86_64 builds; this runner is x64.
+          $minisign = (Get-ChildItem "$t/minisign" -Recurse -Filter minisign.exe | Where-Object { $_.Directory.Name -eq 'x86_64' } | Select-Object -First 1).FullName
           $app = "$t/upd/app"; $feed = "$t/upd/feed"
           New-Item -ItemType Directory -Force $app, "$feed/files/licenses", "$feed/assets" | Out-Null
           Copy-Item target/debug/instaconvert.exe, target/debug/instaconvert-worker.exe, "$t/pdfium/pdfium.dll" $app

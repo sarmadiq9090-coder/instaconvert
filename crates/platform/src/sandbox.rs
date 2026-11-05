@@ -194,6 +194,22 @@ pub fn own_token() -> String {
     "not an appcontainer".into()
 }
 
+/// Refuse the worker `dir` and everything below it. Inside an MSIX package the worker's container
+/// is a child of the package's, and so inherits the package's access to its own data folder. A
+/// later [`grant_read_dir`] on a folder below still applies: explicit entries come first.
+pub fn deny_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let sid = win::appcontainer_sid().map_err(std::io::Error::other)?;
+        win::deny(dir, sid.as_ptr() as _)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
 /// Let the worker read `dir` (and everything below it), e.g. the models folder.
 pub fn grant_read_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -329,6 +345,79 @@ mod win {
                     grfAccessPermissions: access,
                     grfAccessMode: GRANT_ACCESS,
                     grfInheritance: if inherit { SUB_CONTAINERS_AND_OBJECTS_INHERIT } else { NO_INHERITANCE },
+                    Trustee: TRUSTEE_W {
+                        pMultipleTrustee: std::ptr::null_mut(),
+                        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+                        TrusteeForm: TRUSTEE_IS_SID,
+                        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+                        ptstrName: sid as *mut u16,
+                    },
+                };
+                let mut new: *mut ACL = std::ptr::null_mut();
+                let r = SetEntriesInAclW(1, &ea, dacl, &mut new);
+                if r != ERROR_SUCCESS {
+                    res = Err(std::io::Error::from_raw_os_error(r as i32));
+                } else {
+                    let r = SetNamedSecurityInfoW(
+                        wpath.as_ptr(),
+                        SE_FILE_OBJECT,
+                        DACL_SECURITY_INFORMATION,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        new,
+                        std::ptr::null(),
+                    );
+                    if r != ERROR_SUCCESS {
+                        res = Err(std::io::Error::from_raw_os_error(r as i32));
+                    }
+                    LocalFree(new as HLOCAL);
+                }
+            }
+            LocalFree(sd as HLOCAL);
+            res
+        }
+    }
+
+    /// Add an inherited deny-everything ACE for `sid` to `path`'s DACL, unless it is there already.
+    pub fn deny(path: &Path, sid: PSID) -> std::io::Result<()> {
+        use windows_sys::Win32::System::SystemServices::ACCESS_DENIED_ACE_TYPE;
+        const ALL: u32 = 0x001F_01FF; // FILE_ALL_ACCESS
+        let wpath = wide(path.as_os_str());
+        unsafe {
+            let mut dacl: *mut ACL = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let r = GetNamedSecurityInfoW(
+                wpath.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            );
+            if r != ERROR_SUCCESS {
+                return Err(std::io::Error::from_raw_os_error(r as i32));
+            }
+            let mut present = false;
+            let mut info: ACL_SIZE_INFORMATION = std::mem::zeroed();
+            if !dacl.is_null()
+                && GetAclInformation(dacl, &mut info as *mut _ as *mut _, std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32, AclSizeInformation) != 0
+            {
+                for i in 0..info.AceCount {
+                    let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+                    if GetAce(dacl, i, &mut ace) != 0 {
+                        let a = &*(ace as *const ACCESS_DENIED_ACE);
+                        present |= a.Header.AceType as u32 == ACCESS_DENIED_ACE_TYPE && EqualSid(&a.SidStart as *const u32 as PSID, sid) != 0;
+                    }
+                }
+            }
+            let mut res = Ok(());
+            if !present {
+                let ea = EXPLICIT_ACCESS_W {
+                    grfAccessPermissions: ALL,
+                    grfAccessMode: DENY_ACCESS,
+                    grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
                     Trustee: TRUSTEE_W {
                         pMultipleTrustee: std::ptr::null_mut(),
                         MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,

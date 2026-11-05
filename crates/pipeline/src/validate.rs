@@ -81,7 +81,9 @@ fn carry_suggestion(doc: &Document, f: &mut Flag, old: &Flag) {
 /// - an open flag that is no longer raised is resolved and dropped;
 /// - `pipeline` flags (reader problems) and `user` flags (hand edits) always stay.
 pub fn revalidate(doc: &mut Document) {
-    let key = |f: &Flag| (f.check.clone(), f.cell.clone(), f.reason.clone());
+    // A flag's identity across re-runs. Table- and page-level flags are told apart by their stable
+    // column key or page: without them, a problem in one column would hide the same in another.
+    let key = |f: &Flag| (f.check.clone(), f.cell.clone(), f.reason.clone(), f.args.get("col").cloned(), f.args.get("page").cloned());
     // The next free id. Ids this large never come from counting: renumber instead of wrapping
     // onto an id that is already in use (a decision would then hit the wrong flag).
     let highest = doc.flags.iter().filter_map(|f| f.id.strip_prefix('f')?.parse::<u64>().ok()).max();
@@ -164,6 +166,21 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), n, "ids stay unique");
         assert!(d.flags.iter().all(|f| f.id != format!("f{}", u64::MAX)));
+    }
+
+    #[test]
+    fn the_same_problem_in_two_columns_stays_two_flags() {
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["1,000"]])]);
+        let flag = |col: &str, id: &str, status: FlagStatus| {
+            let mut f = Flag::new("user", "same_reason").on_table("t0").arg("col", col);
+            f.id = id.into();
+            f.status = status;
+            f
+        };
+        d.flags = vec![flag("a", "f0", FlagStatus::Kept), flag("b", "f1", FlagStatus::Open)];
+        revalidate(&mut d);
+        assert_eq!(d.flags.iter().filter(|f| f.reason == "same_reason").count(), 2);
+        assert!(d.flags.iter().any(|f| f.id == "f1" && f.is_open()), "deciding one never closes the other");
     }
 
     #[test]
