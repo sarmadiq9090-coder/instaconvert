@@ -8,7 +8,7 @@ mod format;
 mod normalize;
 mod script;
 
-pub use amount::{Amount, AmountError, CurrencyRules, Issue, parse_amount, parse_int};
+pub use amount::{Amount, AmountError, CurrencyRules, Issue, SepUse, parse_amount, parse_int, separator_use};
 pub use date::{DateError, DateIssue, ParsedDate, parse_date};
 pub use format::{format_like, show_like};
 pub use normalize::{MAX_INTEGER_DIGITS, NormError, Normalized, normalize_number};
