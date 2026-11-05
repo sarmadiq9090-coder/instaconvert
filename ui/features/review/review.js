@@ -44,6 +44,8 @@ let layoutHint = null;
 const dataRows = (tb) => tb.rows.filter((r) => r.kind !== "subtotal");
 const cellRef = (tb, row, col) => `${tb.id}/${row.id}/${col.key}`;
 const shown = (c) => (c?.fix ? c.fix.raw : c?.raw ?? "");
+/** The original beside a fix, as read: on screen, because a tooltip is out of reach for keyboard and touch. */
+const origBeside = (original, num) => h("small", { class: "orig" }, h("span", { class: "k" }, t("rv_orig_k")), " ", h("bdi", { dir: num ? "ltr" : "auto" }, original || "—"));
 /** A flag's target (doc@1 `cell`): cell ref | field/<key> | word/<page>/<index> | table id | none. */
 function targetOf(f) {
   const c = f?.cell;
@@ -387,7 +389,7 @@ function readingOrder(wi, words, rtl) {
 }
 
 /** Block text with its flagged words (pin + amber, anchoring the card) and fixed words (final
- *  value, original in the tooltip). A word is matched to a whole token of the text by its own
+ *  value, original beside it). A word is matched to a whole token of the text by its own
  *  text AND its occurrence: the k-th "150" on the scan (reading order) is the k-th "150" token.
  *  Never by position alone, never by substring. A flag whose word is not found gets its pin at
  *  the end of the block; a fix that is not found is shown there too. */
@@ -398,7 +400,7 @@ function marked(b, bi, flags, ids, cur) {
   const byWord = new Map();
   for (const f of flags) { const tg = targetOf(f); if (tg?.kind === "word" && tg.page === b.page && !byWord.has(tg.i)) byWord.set(tg.i, f); }
   const flagEl = (f, txt) => h("mark", { class: `flagw${cur?.id === f.id ? " cur" : ""}`, "data-anchor": f.id, "data-word": targetOf(f).i, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, h("span", { class: "pin" }, n(ids.get(f.id))), h("bdi", {}, txt));
-  const fixedEl = (w) => h("span", { class: "fixedw", title: `${t("rv_original")}: ${w.fix.original}` }, h("bdi", {}, w.fix.raw));
+  const fixedEl = (w) => h("span", { class: "fixedw", title: `${t("rv_original")}: ${w.fix.original}` }, h("bdi", {}, w.fix.raw), origBeside(w.fix.original, false));
   // The words worth marking, keyed by "text#occurrence" (occurrence in reading order).
   const seen = new Map(), want = new Map();
   for (const i of readingOrder(wi, words, rtlText(text))) {
@@ -442,7 +444,7 @@ function renderDoc() {
           h("dd", { class: `${fl.length ? "flag" : ""}${fd.fix ? " fixed" : ""}${notes.length ? " note" : ""}${sel ? " cur" : ""}`, "data-anchor": fl[0]?.id, "data-target": tg, tabindex: "-1",
             title: [fd.fix ? `${t("rv_original")}: ${fd.fix.original}` : "", ...notes.map((f) => `${t("rv_note")}: ${why(f)}`)].filter(Boolean).join("\n") || null,
             onclick: () => { docSel = tg; if (fl.length) selectFlag(fl[0]); else { cardHidden = true; placeFly(); renderDoc(); if (fd.crop_ref) showPage(fd.crop_ref.page); } } },
-            fl.length ? h("span", { class: "pin" }, n(ids.get(fl[0].id))) : notes.length ? h("span", { class: "ni", html: icon("info", 12) }) : null, h("span", { class: num ? "num" : "", dir: num ? "ltr" : "auto" }, val || "—"))];
+            fl.length ? h("span", { class: "pin" }, n(ids.get(fl[0].id))) : notes.length ? h("span", { class: "ni", html: icon("info", 12) }) : null, h("span", { class: num ? "num" : "", dir: num ? "ltr" : "auto" }, val || "—"), fd.fix ? origBeside(fd.fix.original, num) : null)];
       }))));
   }
   (doc.blocks || []).forEach((b, bi) => {
@@ -534,6 +536,7 @@ function renderGrid() {
         const txt = cell?.fix && MONEY.has(col.role) && /^-?\d{4,}(\.\d+)?$/.test(cell.fix.raw) ? money(cell.fix.raw) : shown(cell);
         if (open.length) td.append(h("span", { class: "fl", html: icon("warning_f", 12) }, " ", txt));
         else td.append(txt);
+        if (cell?.fix) td.append(origBeside(cell.fix.original, NUMERIC.has(col.role)));
         td.addEventListener("mousedown", (e) => { cardHidden = false; els.tbl.focus({ preventScroll: true }); setFocus({ ti, ri, ci }, e.shiftKey); });
         td.addEventListener("dblclick", () => startEdit());
         tr.append(td);
@@ -1236,7 +1239,9 @@ function copySelection() {
 function findNext(q) {
   if (!q) return;
   for (const td of els.tbl.querySelectorAll("td.hit")) td.classList.remove("hit");
-  const all = [...els.tbl.querySelectorAll("td[data-ri]")].filter((td) => td.textContent.includes(q));
+  // The value and the original beside it are searched; the word «Original» itself is not.
+  const text = (td) => { const k = td.querySelector(".orig .k")?.textContent; return k ? td.textContent.replace(k, " ") : td.textContent; };
+  const all = [...els.tbl.querySelectorAll("td[data-ri]")].filter((td) => text(td).includes(q));
   all.forEach((td) => td.classList.add("hit"));
   const after = all.find((td) => +td.dataset.ti > focus.ti || (+td.dataset.ti === focus.ti && (+td.dataset.ri > focus.ri || (+td.dataset.ri === focus.ri && +td.dataset.ci > focus.ci)))) || all[0];
   if (after) setFocus({ ti: +after.dataset.ti, ri: +after.dataset.ri, ci: +after.dataset.ci });
