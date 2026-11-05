@@ -92,7 +92,7 @@ def check_heldout_disjoint():
 
 
 def job(args):
-    split, start, n, phase, out = args
+    split, start, n, phase, out, boost = args
     pool = F.load("gate" if split == "gate_vocab" else split)
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
     rows, i = [], start
@@ -106,6 +106,8 @@ def job(args):
             its = items(doc)
         # numbers, dates and fields are what must never be silently wrong: oversample them
         wts = [3 if k in ("amount", "date", "field") else 2 if k in ("serial", "ref") else 1 for _, k, _ in its]
+        wts = [w * boost.get(k, 1) * (boost.get("indic", 1) if any("٠" <= c <= "٩" for c in t) else 1)
+               for w, (t, k, _) in zip(wts, its)]
         for text, kind, btype in rng.choices(its, wts, k=min(len(its), rng.randint(2, 5))):
             fonts = F.covering(pool, text, lang, rng)
             if not fonts:
@@ -135,14 +137,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
     ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
+    ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (kind or 'indic')")
     a = ap.parse_args()
+    boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
+    if a.split != "train" and (boost or a.start):
+        raise SystemExit("--start/--boost are for train data only")
     check_heldout_disjoint()
     out = pathlib.Path(a.out) / a.split
     (out / "img").mkdir(parents=True, exist_ok=True)
     chunk = 500
-    jobs = [(a.split, s, min(chunk, a.n - s), a.phase, str(out)) for s in range(0, a.n, chunk)]
+    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost) for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
-    with Pool(a.workers) as p, open(out / "labels.jsonl", "w") as fo:
+    with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
         for rows in p.imap(job, jobs):
             for r in rows:
                 fo.write(json.dumps(r, ensure_ascii=False) + "\n")
