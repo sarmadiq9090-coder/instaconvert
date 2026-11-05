@@ -208,7 +208,7 @@ jobs:
           cd packaging/screenshots
           npm install --no-save --no-audit --no-fund playwright@1.48.2
           npx playwright install --with-deps chromium
-          node shoot.mjs "$(grep -o 'token=[0-9a-f]*' ../../serve.log | cut -d= -f2)" ../../shots
+          node shoot.mjs "$(grep -o 'token=[0-9a-f]*' ../../serve.log | cut -d= -f2)" ../../shots "$(grep -o '?k=[0-9a-f]*' ../../serve.log | cut -d= -f2)"
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots

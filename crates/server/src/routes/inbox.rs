@@ -3,7 +3,7 @@
 //! stream the UI listens to.
 //!
 //! - `GET  /inbox`                 files waiting (the UI shows them on load)
-//! - `POST /inbox/{id}/convert?mode=fast|accurate[&job=]`  read the file and convert it (worker)
+//! - `POST /inbox/{id}/convert?mode=fast|accurate`  read the file and convert it (worker)
 //! - `DELETE /inbox/{id}`          drop it
 //! - `GET  /events`                `text/event-stream`, one JSON object per event:
 //!   `{"type":"inbox","items":[InboxItem…],"rejected":[{name,reason}]}`,
@@ -45,7 +45,6 @@ async fn list(State(st): State<AppState>) -> Json<serde_json::Value> {
 #[derive(Deserialize)]
 struct ConvertQ {
     mode: Option<String>,
-    job: Option<String>,
 }
 
 async fn convert(State(st): State<AppState>, Path(id): Path<String>, Query(q): Query<ConvertQ>) -> Response {
@@ -60,9 +59,8 @@ async fn convert(State(st): State<AppState>, Path(id): Path<String>, Query(q): Q
         Ok(Ok(b)) if !b.is_empty() => b,
         _ => return err(StatusCode::NOT_FOUND, "cannot read the file"),
     };
-    let job = super::docs::job_id(q.job.as_deref());
-    match convert_and_store(&st, bytes, Some(&item.name), q.mode.as_deref(), None, &job, None).await {
-        Ok((doc_id, doc)) => Json(json!({ "id": doc_id, "doc": doc, "inbox": item.id, "batch": item.batch, "job": job })).into_response(),
+    match convert_and_store(&st, bytes, Some(&item.name), q.mode.as_deref(), None, None).await {
+        Ok((doc_id, doc)) => Json(json!({ "id": doc_id, "doc": doc, "inbox": item.id, "batch": item.batch })).into_response(),
         Err((status, code)) => err(status, &code),
     }
 }

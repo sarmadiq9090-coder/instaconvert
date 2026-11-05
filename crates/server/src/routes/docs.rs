@@ -45,27 +45,54 @@ struct ConvertQ {
     mode: Option<String>,
     /// Stream `application/x-ndjson` events (also with `Accept: application/x-ndjson`).
     stream: Option<String>,
-    /// Client-chosen job id for `POST /jobs/{id}/cancel` (`[A-Za-z0-9_-]{1,40}`).
-    job: Option<String>,
 }
 
 fn file_name_only(n: &str) -> String {
     n.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
-/// A valid client job id, or a fresh one.
-pub fn job_id(q: Option<&str>) -> String {
-    match q {
-        Some(j) if !j.is_empty() && j.len() <= 40 && j.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => j.to_string(),
-        _ => {
+/// A running conversion in `Jobs::convert`. Dropping it (finished, failed, or
+/// the request went away) removes it; if the conversion did not finish, the
+/// worker is killed. Ids are server-generated (random 64-bit), never chosen by
+/// a client, so one job can never collide with or replace another.
+pub struct JobGuard {
+    jobs: Arc<crate::state::Jobs>,
+    pub id: String,
+    pub cancel: worker::Cancel,
+    finished: bool,
+}
+
+impl JobGuard {
+    pub fn new(st: &AppState) -> Self {
+        let cancel = worker::Cancel::default();
+        let mut map = st.jobs.convert.lock().unwrap_or_else(|e| e.into_inner());
+        let id = loop {
             let mut b = [0u8; 8];
-            let _ = getrandom::fill(&mut b);
-            b.iter().map(|x| format!("{x:02x}")).collect()
+            getrandom::fill(&mut b).expect("OS random numbers");
+            let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            if !map.contains_key(&id) {
+                break id;
+            }
+        };
+        map.insert(id.clone(), cancel.clone());
+        drop(map);
+        Self { jobs: st.jobs.clone(), id, cancel, finished: false }
+    }
+    pub fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.jobs.convert.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+        if !self.finished {
+            self.cancel.cancel();
         }
     }
 }
 
-/// `POST /convert?name=&mode=fast|accurate[&stream=1][&job=]` with the file as the body.
+/// `POST /convert?name=&mode=fast|accurate[&stream=1]` with the file as the body.
 ///
 /// Plain: `{id, doc}`. Streaming (`application/x-ndjson`, one JSON per line):
 /// `{ev:"start",pages,job}`, `{ev:"page",i,columns,rows,flags}`…, then
@@ -77,18 +104,24 @@ async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers:
     }
     // The password travels in a header, goes to the worker's stdin, and is dropped.
     let password = headers.get("x-ic-password").and_then(|v| v.to_str().ok()).map(String::from).filter(|s| !s.is_empty());
-    let job = job_id(q.job.as_deref());
     let stream = matches!(q.stream.as_deref(), Some("1" | "true")) || headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("application/x-ndjson"));
     if !stream {
-        return match convert_and_store(&st, body.to_vec(), q.name.as_deref(), q.mode.as_deref(), password, &job, None).await {
-            Ok((id, doc)) => Json(json!({ "id": id, "doc": doc, "job": job })).into_response(),
+        // If the client goes away, this future is dropped and the JobGuard kills the worker.
+        return match convert_and_store(&st, body.to_vec(), q.name.as_deref(), q.mode.as_deref(), password, None).await {
+            Ok((id, doc)) => Json(json!({ "id": id, "doc": doc })).into_response(),
             Err((status, code)) => err(status, &code),
         };
     }
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     let (name, mode) = (q.name.clone(), q.mode.clone());
     tokio::spawn(async move {
-        let r = convert_and_store(&st, body.to_vec(), name.as_deref(), mode.as_deref(), password, &job, Some(tx.clone())).await;
+        let fut = convert_and_store(&st, body.to_vec(), name.as_deref(), mode.as_deref(), password, Some(tx.clone()));
+        tokio::pin!(fut);
+        // The client disconnected: drop the conversion (its JobGuard kills the worker).
+        let r = tokio::select! {
+            r = &mut fut => r,
+            _ = tx.closed() => return,
+        };
         let _ = tx.send(match r {
             Ok((id, doc)) => json!({ "ev": "done", "id": id, "doc": doc }),
             Err((_, code)) => json!({ "ev": "error", "error": code }),
@@ -103,8 +136,28 @@ async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers:
     ([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], axum::body::Body::from_stream(lines)).into_response()
 }
 
+/// The sandboxed worker, or (debug builds, tests) this process. Without a worker
+/// exe and without `allow_in_process` the answer is `sandbox`: never parse
+/// untrusted bytes here by accident.
+pub fn run_conversion(
+    exe: Option<&std::path::Path>,
+    allow_in_process: bool,
+    lib: &std::path::Path,
+    bytes: &[u8],
+    req: &worker::Request,
+    on_event: &mut dyn FnMut(worker::Progress),
+    cancel: &worker::Cancel,
+) -> Result<worker::Output, (String, String)> {
+    match exe {
+        Some(exe) => worker::convert_in_child_with(exe, bytes, req, on_event, cancel),
+        None if allow_in_process => worker::convert_bytes_with(bytes, req, lib, on_event),
+        None => Err(("sandbox".to_string(), "no sandboxed worker".to_string())),
+    }
+}
+
 /// Convert `bytes` in the sandboxed worker and keep the result (also used by
-/// the inbox). Progress events go to `events` (`start` carries the job id).
+/// the inbox). Progress events go to `events`: only the worker's typed
+/// `start`/`page` events (`start` gets the server's job id for `POST /jobs/{id}/cancel`).
 /// Errors: (HTTP status, code).
 pub async fn convert_and_store(
     st: &AppState,
@@ -112,7 +165,6 @@ pub async fn convert_and_store(
     name: Option<&str>,
     mode: Option<&str>,
     password: Option<String>,
-    job: &str,
     events: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
 ) -> Result<(String, Document), (StatusCode, String)> {
     let mode = match mode {
@@ -121,25 +173,24 @@ pub async fn convert_and_store(
     };
     let req = worker::Request { name: name.map(file_name_only), mode, password, probe: None };
     let (exe, lib) = (st.worker_exe.clone(), st.lib_dir.clone());
-    let cancel = worker::Cancel::default();
-    st.jobs.convert.lock().unwrap_or_else(|e| e.into_inner()).insert(job.to_string(), cancel.clone());
-    let job2 = job.to_string();
+    let guard = JobGuard::new(st);
+    let (job, cancel) = (guard.id.clone(), guard.cancel.clone());
     let res = tokio::task::spawn_blocking(move || {
-        let mut on_event = |mut ev: serde_json::Value| {
-            if ev["ev"] == "start" {
-                ev["job"] = json!(job2);
+        let mut on_event = |ev: worker::Progress| {
+            let mut v = serde_json::to_value(&ev).unwrap_or_default();
+            if matches!(ev, worker::Progress::Start { .. }) {
+                v["job"] = json!(job);
             }
-            if let Some(tx) = &events {
-                let _ = tx.send(ev);
+            if let Some(tx) = &events
+                && tx.send(v).is_err()
+            {
+                cancel.cancel(); // nobody is listening any more
             }
         };
-        match exe {
-            Some(exe) => worker::convert_in_child_with(&exe, &bytes, &req, &mut on_event, &cancel),
-            None => worker::convert_bytes_with(&bytes, &req, &lib, &mut on_event),
-        }
+        run_conversion(exe.as_deref(), crate::IN_PROCESS_ALLOWED, &lib, &bytes, &req, &mut on_event, &cancel)
     })
     .await;
-    st.jobs.convert.lock().unwrap_or_else(|e| e.into_inner()).remove(job);
+    guard.finish();
     let out = match res {
         Ok(Ok(o)) => o,
         Ok(Err((code, _detail))) => return Err((StatusCode::UNPROCESSABLE_ENTITY, code)),

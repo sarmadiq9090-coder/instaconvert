@@ -1,5 +1,10 @@
 //! Embedded UI (`ui/`). `index.html` gets the per-launch token, language and
 //! direction injected, and a CSP header equal to its own meta policy.
+//!
+//! The token is handed out only with the launch key (`/?k=<key>`), which only
+//! the app's own window (and the `--serve` console) knows: any other local
+//! process can reach 127.0.0.1 and send a matching Host header, so serving the
+//! token to every `GET /` would make it worthless.
 
 use axum::{
     extract::State,
@@ -28,6 +33,10 @@ pub async fn serve(State(st): State<AppState>, uri: Uri) -> Response {
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let mut csp = None;
     let body: Vec<u8> = if path == "index.html" {
+        let key = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("k="))).unwrap_or("");
+        if !crate::guard::same_secret(key, &st.launch_key) {
+            return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "Open InstaConvert from its own window.").into_response();
+        }
         let s = String::from_utf8_lossy(&file.data).into_owned();
         let lang = st.ui_lang().await;
         let s = s

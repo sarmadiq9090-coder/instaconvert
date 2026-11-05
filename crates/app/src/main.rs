@@ -35,10 +35,6 @@ fn main() -> anyhow::Result<()> {
     }
     let after_update = args.iter().any(|a| a == "--after-update");
     args.retain(|a| a != "--after-update");
-    #[cfg(feature = "updater")]
-    let updated = platform::update::recover(&exe_dir());
-    #[cfg(not(feature = "updater"))]
-    let updated: Option<String> = None;
     match args.get(1).map(String::as_str) {
         Some("--serve") => {
             let port = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(8791);
@@ -54,17 +50,35 @@ fn main() -> anyhow::Result<()> {
         }
         Some("--version") => {
             platform::single_instance::attach_parent_console();
+            recover_if_alone();
             println!("{} {} ({})", model::APP_NAME, env!("CARGO_PKG_VERSION"), if platform::store::STORE_BUILD { "store" } else { "portable" });
             Ok(())
         }
         #[cfg(feature = "updater")]
         Some(a @ ("--update-check" | "--update-apply")) => {
             platform::single_instance::attach_parent_console();
+            recover_if_alone();
             std::process::exit(update_cli(a == "--update-apply"))
         }
-        Some("--open") => run_window(args[2..].to_vec(), after_update, updated),
-        Some(a) if !a.starts_with("--") => run_window(args[1..].to_vec(), after_update, updated),
-        _ => run_window(Vec::new(), after_update, updated),
+        Some("--open") => run_window(args[2..].to_vec(), after_update),
+        Some(a) if !a.starts_with("--") => run_window(args[1..].to_vec(), after_update),
+        _ => run_window(Vec::new(), after_update),
+    }
+}
+
+/// Finish or roll back an interrupted update. Only while holding the
+/// single-instance mutex: a later launch must never undo the running app's swap.
+fn recover_update() -> Option<String> {
+    #[cfg(feature = "updater")]
+    return platform::update::recover(&exe_dir());
+    #[cfg(not(feature = "updater"))]
+    None
+}
+
+/// For the command-line modes: recover only if no app instance is running.
+fn recover_if_alone() {
+    if let Some(_g) = platform::single_instance::acquire() {
+        recover_update();
     }
 }
 
@@ -73,19 +87,26 @@ fn state() -> anyhow::Result<server::AppState> {
     platform::crash::install(&paths.crash);
     let _ = std::fs::create_dir_all(&paths.models);
     worker::set_read_dirs(vec![paths.models.clone()]);
+    // In-process conversion (no sandbox) exists only in debug builds, on request.
+    // Otherwise the exe must be found: never fall back to parsing in this process.
     let in_process = std::env::var_os("INSTACONVERT_IN_PROCESS").is_some() && cfg!(debug_assertions);
-    let exe = if in_process { None } else { std::env::current_exe().ok() };
+    let exe = if in_process {
+        None
+    } else {
+        Some(std::env::current_exe().map_err(|e| anyhow::anyhow!("cannot locate instaconvert.exe for the sandboxed worker: {e}"))?)
+    };
     Ok(server::AppState::new(paths, exe, exe_dir()))
 }
 
 fn serve_only(port: u16) -> anyhow::Result<()> {
     let st = state()?;
-    let token = st.token.clone();
+    let (token, key) = (st.token.clone(), st.launch_key.clone());
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         if let Ok(port) = rx.recv() {
             // The token is printed so test harnesses can call the API.
-            println!("{} listening on http://127.0.0.1:{port}/ token={token}", model::APP_NAME);
+            // The URL (with the launch key) and the token, for test harnesses and browsers.
+            println!("{} listening on http://127.0.0.1:{port}/?k={key} token={token}", model::APP_NAME);
         }
     });
     tokio::runtime::Runtime::new()?.block_on(server::run(st, port, tx))
@@ -103,7 +124,7 @@ fn absolute(files: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn run_window(files: Vec<String>, after_update: bool, updated: Option<String>) -> anyhow::Result<()> {
+fn run_window(files: Vec<String>, after_update: bool) -> anyhow::Result<()> {
     let files = absolute(&files);
     // After an update the old process may still be closing.
     let guard = if after_update { platform::single_instance::acquire_wait(Duration::from_secs(15)) } else { platform::single_instance::acquire() };
@@ -116,6 +137,8 @@ fn run_window(files: Vec<String>, after_update: bool, updated: Option<String>) -
         platform::single_instance::focus_existing_window();
         return Ok(());
     };
+    // We hold the mutex now: safe to finish/roll back an update.
+    let updated = recover_update();
     let st = state()?;
     if let Some(v) = updated {
         st.emit(serde_json::json!({ "type": "updated", "version": v }));
@@ -127,6 +150,7 @@ fn run_window(files: Vec<String>, after_update: bool, updated: Option<String>) -
         st.enqueue(&files, None);
     }
     let webview_dir = st.paths.webview.clone();
+    let key = st.launch_key.clone();
     let (tx, rx) = mpsc::channel();
     let server_state = st.clone();
     std::thread::spawn(move || {
@@ -137,7 +161,7 @@ fn run_window(files: Vec<String>, after_update: bool, updated: Option<String>) -
     });
     let port = rx.recv()?;
     #[cfg(windows)]
-    return window::run(&format!("http://127.0.0.1:{port}/"), &webview_dir, move |proxy| {
+    return window::run(&format!("http://127.0.0.1:{port}/?k={key}"), &webview_dir, move |proxy| {
         let p = std::sync::Mutex::new(proxy.clone());
         server::set_exit_handler(move || {
             let _ = p.lock().map(|p| p.send_event(window::UserEvent::Exit));
@@ -158,7 +182,7 @@ fn run_window(files: Vec<String>, after_update: bool, updated: Option<String>) -
     #[cfg(not(windows))]
     {
         let _ = (webview_dir, st);
-        println!("{} runs as a window on Windows only; UI at http://127.0.0.1:{port}/ (see --serve)", model::APP_NAME);
+        println!("{} runs as a window on Windows only; UI at http://127.0.0.1:{port}/?k={key} (see --serve)", model::APP_NAME);
         loop {
             std::thread::park();
         }
@@ -241,7 +265,7 @@ fn update_cli(apply: bool) -> i32 {
         return 10;
     }
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    match platform::update::stage(&t, &dir, &a, &cancel, &mut |_, _| {}).and_then(|s| platform::update::apply(&dir, &a, &s)) {
+    match platform::update::install(&t, &dir, &a, &cancel, &mut |_, _| {}) {
         Ok(()) => {
             println!("updated to {}", a.version);
             0

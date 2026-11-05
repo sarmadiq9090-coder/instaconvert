@@ -104,13 +104,14 @@ fn field_parsing_by_key() {
 #[tokio::test]
 async fn streaming_convert_reports_errors_as_ndjson() {
     let st = state("stream");
-    let (s, body) = call_raw(&st, "POST", "/api/app/convert?name=x.pdf&stream=1&job=j1", b"not a pdf or image".to_vec(), "application/octet-stream").await;
+    let (s, body) = call_raw(&st, "POST", "/api/app/convert?name=x.pdf&stream=1", b"not a pdf or image".to_vec(), "application/octet-stream").await;
     assert_eq!(s, StatusCode::OK);
     let lines: Vec<Value> = String::from_utf8(body).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.last().unwrap()["ev"], "error", "{lines:?}");
     assert_eq!(lines.last().unwrap()["error"], "unsupported");
-    let (s, _) = call(&st, "POST", "/api/app/jobs/j1/cancel", None).await;
-    assert_eq!(s, StatusCode::NOT_FOUND, "finished jobs are gone");
+    assert!(st.jobs.convert.lock().unwrap().is_empty(), "finished jobs are gone");
+    let (s, _) = call(&st, "POST", "/api/app/jobs/anything/cancel", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -182,4 +183,43 @@ async fn accept_all_reports_what_was_really_accepted() {
     assert_eq!(v["accepted"], json!(["g1"]), "{v}");
     assert_eq!(v["skipped"][0]["id"], "b1");
     assert_eq!(v["skipped"][0]["reason"], "no suggestion");
+}
+
+#[test]
+fn no_worker_means_no_conversion_in_release() {
+    // Without a worker exe and without the debug-only in-process mode: `sandbox`, never parsing here.
+    let req = worker::Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+    let r = server::run_conversion(None, false, std::path::Path::new("."), b"%PDF-1.7", &req, &mut |_| {}, &worker::Cancel::default());
+    assert!(matches!(&r, Err((code, _)) if code == "sandbox"), "{:?}", r.err());
+    assert_eq!(server::IN_PROCESS_ALLOWED, cfg!(debug_assertions));
+}
+
+#[test]
+fn job_ids_are_server_made_unique_and_cleaned_up() {
+    let st = state("jobs");
+    let a = server::routes_job_guard(&st);
+    let b = server::routes_job_guard(&st);
+    assert_ne!(a.id, b.id);
+    assert_eq!(a.id.len(), 16);
+    let cancel = b.cancel.clone();
+    assert_eq!(st.jobs.convert.lock().unwrap().len(), 2);
+    a.finish();
+    // Dropped without finishing (the client went away): removed AND cancelled.
+    drop(b);
+    assert!(st.jobs.convert.lock().unwrap().is_empty());
+    assert!(cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn the_page_with_the_token_needs_the_launch_key() {
+    let st = state("key");
+    let (s, body) = call_raw(&st, "GET", "/", vec![], "text/html").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(!String::from_utf8_lossy(&body).contains(&st.token));
+    let (s, _) = call_raw(&st, "GET", "/?k=wrong", vec![], "text/html").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = call_raw(&st, "GET", &format!("/?k={}", st.launch_key), vec![], "text/html").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains(&st.token));
+    assert!(!server::guard::same_secret("", ""));
 }

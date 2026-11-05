@@ -155,7 +155,8 @@ fn validate(m: &Manifest) -> Result<(), Error> {
     if m.app != APP {
         return bad(format!("app {:?}", m.app));
     }
-    if crate::version::Version::parse(&m.version).is_none() {
+    // The version names the staging folder (`.update\<version>`): it must be one safe segment.
+    if crate::version::Version::parse(&m.version).is_none() || m.version.contains('/') || !safe_relative_path(&m.version) {
         return bad(format!("version {:?}", m.version));
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -211,8 +212,21 @@ pub fn safe_relative_path(p: &str) -> bool {
             && !seg.ends_with('.')
             && !seg.ends_with(' ')
             && seg.chars().all(|c| !c.is_control() && !"<>\"|?*".contains(c))
-            && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "COM4" | "LPT1" | "LPT2" | "LPT3")
+            && !is_device_name(&stem)
     })
+}
+
+/// Windows reserved device names (any extension): CON PRN AUX NUL COM0-9 LPT0-9
+/// (also the superscript digits Windows treats the same), CONIN$ CONOUT$.
+fn is_device_name(stem: &str) -> bool {
+    let s = stem.trim_end_matches(' ');
+    if matches!(s, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$") {
+        return true;
+    }
+    let mut c = s.chars();
+    let head: String = c.by_ref().take(3).collect();
+    let rest: String = c.collect();
+    (head == "COM" || head == "LPT") && rest.chars().count() == 1 && rest.chars().all(|d| d.is_ascii_digit() || "¹²³".contains(d))
 }
 
 /// The files a portable update may replace: the exe, DLLs next to it, and
@@ -287,10 +301,33 @@ mod tests {
 
     #[test]
     fn paths() {
-        for ok in ["instaconvert.exe", "pdfium.dll", "fonts/IBMPlexSansArabic-Regular.ttf", "ppocr/v5/ar_rec.onnx"] {
+        for ok in ["instaconvert.exe", "pdfium.dll", "fonts/IBMPlexSansArabic-Regular.ttf", "ppocr/v5/ar_rec.onnx", "COM10.txt", "console.txt", "lpt.txt"] {
             assert!(safe_relative_path(ok), "{ok}");
         }
-        for bad in ["", "/x", "..", "a/../b", "a\\b", "C:x", "a//b", "x.exe:ads", "con", "NUL.txt", "a/./b", "dir/", "x. ", "a\u{1}"] {
+        for bad in [
+            "",
+            "/x",
+            "..",
+            "a/../b",
+            "a\\b",
+            "C:x",
+            "a//b",
+            "x.exe:ads",
+            "con",
+            "NUL.txt",
+            "a/./b",
+            "dir/",
+            "x. ",
+            "a\u{1}",
+            "COM5",
+            "com9.dll",
+            "LPT4.txt",
+            "lpt9",
+            "CONIN$",
+            "conout$.x",
+            "COM¹",
+            "a/aux",
+        ] {
             assert!(!safe_relative_path(bad), "{bad:?}");
         }
         assert!(allowed_app_file("instaconvert.exe"));

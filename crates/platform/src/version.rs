@@ -16,7 +16,16 @@ impl Version {
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
         let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
-        let s = s.split('+').next()?;
+        // Build metadata (`+…`): dot-separated [0-9A-Za-z-] identifiers, ignored for ordering.
+        let s = match s.split_once('+') {
+            Some((core, build)) => {
+                if build.is_empty() || build.split('.').any(|id| id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+                    return None;
+                }
+                core
+            }
+            None => s,
+        };
         let (core, pre) = match s.split_once('-') {
             Some((c, p)) if !p.is_empty() => (c, p.split('.').map(str::to_string).collect()),
             Some(_) => return None,
@@ -79,7 +88,23 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.0.9", "0.1.0"));
         assert!(!is_newer("garbage", "0.1.0"));
-        for bad in ["", "1", "1.2", "1.2.3.4", "1.2.3-", "1.2.x", "1.2.3-a..b", "1.2.3-ä"] {
+        assert!(Version::parse("1.2.3+build.5").is_some());
+        for bad in [
+            "",
+            "1",
+            "1.2",
+            "1.2.3.4",
+            "1.2.3-",
+            "1.2.x",
+            "1.2.3-a..b",
+            "1.2.3-ä",
+            "1.2.3+",
+            "1.2.3+/../../x",
+            "1.2.3+a/b",
+            "1.2.3+a..b",
+            "1.2.3-x/y",
+            "1.2.3+\\x",
+        ] {
             assert!(Version::parse(bad).is_none(), "{bad}");
         }
     }

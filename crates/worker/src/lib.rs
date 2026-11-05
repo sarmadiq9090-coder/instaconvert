@@ -2,9 +2,17 @@
 //!
 //! stdin : one JSON line ([`Request`]), then the raw file bytes until EOF.
 //! stdout: frames `[u32 LE length][bytes]`: zero or more JSON
-//!         `Response::Progress` frames (`{ev:"start",pages}`, `{ev:"page",i,columns,rows,flags}`),
+//!         `Response::Progress` frames (typed [`Progress`]: `start`, then `page`s),
 //!         then one final JSON [`Response`] (ok / error / probe), then the page
 //!         images (8-bit grayscale PNG) actually used.
+//!
+//! The parent treats everything on stdout as hostile (the worker parses untrusted
+//! bytes): progress must parse as [`Progress`] (unknown fields refused) and pass
+//! [`ProgressGate`] (one `start` first, page indexes in range and unique, size
+//! caps); frames are capped in size ([`MAX_PROGRESS_FRAME`], [`MAX_FRAME`]),
+//! number ([`MAX_FRAMES`]) and total bytes ([`MAX_OUTPUT`]); page images must be
+//! PNGs and no more than the document's pages. A violation kills the worker
+//! and the conversion fails with `internal` (or `too_big` for the byte cap).
 //! The worker opens no files and no sockets: the parent starts it with
 //! `platform::sandbox::spawn` (AppContainer without capabilities + Job object:
 //! kill-on-close, memory cap, no children; see that module for the fallback).
@@ -25,6 +33,19 @@ use sha2::Digest;
 pub const ARG: &str = "--worker";
 /// Largest input accepted (bytes).
 pub const MAX_INPUT: usize = 512 * 1024 * 1024;
+/// One progress event.
+pub const MAX_PROGRESS_FRAME: usize = 4 * 1024 * 1024;
+/// The final answer or one page image.
+pub const MAX_FRAME: usize = 256 * 1024 * 1024;
+/// All of the worker's output together.
+pub const MAX_OUTPUT: usize = 1536 * 1024 * 1024;
+/// Pages the worker may report (pdf::MAX_PAGES).
+pub const MAX_PAGES: u32 = pdf::MAX_PAGES as u32;
+/// start + one page event and one image per page + the answer.
+pub const MAX_FRAMES: usize = 2 + 2 * pdf::MAX_PAGES;
+const MAX_EVENT_ROWS: usize = 20_000;
+const MAX_EVENT_COLUMNS: usize = 64;
+const MAX_EVENT_TEXT: usize = 2048;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -117,8 +138,79 @@ pub enum Response {
     },
     /// A streaming event before the final answer.
     Progress {
-        ev: serde_json::Value,
+        ev: Progress,
     },
+}
+
+/// The only events a worker may stream (anything else is a protocol violation;
+/// `done`/`error` are the server's own, never the worker's).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ev", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Progress {
+    Start { pages: u32 },
+    Page { i: u32, columns: Vec<EventColumn>, rows: Vec<EventRow>, flags: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventColumn {
+    pub key: String,
+    pub header: Option<String>,
+    pub role: model::Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventRow {
+    pub id: String,
+    pub cells: Vec<EventCell>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventCell {
+    pub col: String,
+    pub raw: String,
+}
+
+/// Parent-side checks on the worker's progress stream.
+#[derive(Default)]
+pub struct ProgressGate {
+    pages: Option<u32>,
+    seen: std::collections::BTreeSet<u32>,
+}
+
+impl ProgressGate {
+    /// `Ok` if `ev` may be forwarded to the UI.
+    pub fn check(&mut self, ev: &Progress) -> Result<(), &'static str> {
+        let short = |s: &str| s.len() <= MAX_EVENT_TEXT;
+        match ev {
+            Progress::Start { pages } => {
+                if self.pages.is_some() {
+                    return Err("second start");
+                }
+                if *pages == 0 || *pages > MAX_PAGES {
+                    return Err("page count");
+                }
+                self.pages = Some(*pages);
+            }
+            Progress::Page { i, columns, rows, .. } => {
+                let pages = self.pages.ok_or("page before start")?;
+                if *i >= pages || !self.seen.insert(*i) {
+                    return Err("page index");
+                }
+                if columns.len() > MAX_EVENT_COLUMNS || rows.len() > MAX_EVENT_ROWS {
+                    return Err("too many rows or columns");
+                }
+                if !columns.iter().all(|c| short(&c.key) && c.header.as_deref().is_none_or(short))
+                    || !rows.iter().all(|r| short(&r.id) && r.cells.len() <= MAX_EVENT_COLUMNS && r.cells.iter().all(|c| short(&c.col) && short(&c.raw)))
+                {
+                    return Err("text too long");
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Cancels a running [`convert_in_child_with`]: kills the worker (its Job
@@ -155,20 +247,21 @@ impl Cancel {
 /// Per-page events for a finished document, as the Processing screen reads them:
 /// `{ev:"page", i, columns:[{key, header, role}], rows:[{id, cells:[{col, raw}]}], flags:n}`
 /// (rows and columns of the tables that have rows on page `i`; raw text only).
-pub fn page_events(doc: &Document) -> Vec<serde_json::Value> {
-    use serde_json::json;
+pub fn page_events(doc: &Document) -> Vec<Progress> {
     (0..doc.source.pages)
         .map(|i| {
             let tables: Vec<&model::Table> = doc.tables.iter().filter(|t| t.rows.iter().any(|r| r.page == i)).collect();
-            let columns: Vec<serde_json::Value> =
-                tables.first().map(|t| t.columns.iter().map(|c| json!({ "key": c.key, "header": c.header, "role": c.role })).collect()).unwrap_or_default();
-            let rows: Vec<serde_json::Value> = tables
+            let columns = tables
+                .first()
+                .map(|t| t.columns.iter().map(|c| EventColumn { key: c.key.clone(), header: c.header.clone(), role: c.role }).collect())
+                .unwrap_or_default();
+            let rows = tables
                 .iter()
                 .flat_map(|t| t.rows.iter().filter(|r| r.page == i))
-                .map(|r| json!({ "id": r.id, "cells": r.cells.iter().map(|c| json!({ "col": c.col, "raw": c.raw })).collect::<Vec<_>>() }))
+                .map(|r| EventRow { id: r.id.clone(), cells: r.cells.iter().map(|c| EventCell { col: c.col.clone(), raw: c.raw.clone() }).collect() })
                 .collect();
-            let flags = doc.flags.iter().filter(|f| f.crop_ref.as_ref().is_some_and(|c| c.page == i)).count();
-            json!({ "ev": "page", "i": i, "columns": columns, "rows": rows, "flags": flags })
+            let flags = doc.flags.iter().filter(|f| f.crop_ref.as_ref().is_some_and(|c| c.page == i)).count() as u32;
+            Progress::Page { i, columns, rows, flags }
         })
         .collect()
 }
@@ -195,7 +288,7 @@ pub fn convert_bytes(bytes: &[u8], req: &Request, lib_dir: &Path) -> Result<Outp
 }
 
 /// [`convert_bytes`] with streaming events (`start`, then one `page` per page).
-pub fn convert_bytes_with(bytes: &[u8], req: &Request, lib_dir: &Path, on_event: &mut dyn FnMut(serde_json::Value)) -> Result<Output, (String, String)> {
+pub fn convert_bytes_with(bytes: &[u8], req: &Request, lib_dir: &Path, on_event: &mut dyn FnMut(Progress)) -> Result<Output, (String, String)> {
     let d = pdf::decode(bytes, req.password.as_deref(), lib_dir).map_err(|e| {
         let code = match &e {
             pdf::InputError::NoPdfium(_) => "no_pdfium",
@@ -206,7 +299,7 @@ pub fn convert_bytes_with(bytes: &[u8], req: &Request, lib_dir: &Path, on_event:
         };
         (code.to_string(), e.to_string())
     })?;
-    on_event(serde_json::json!({ "ev": "start", "pages": d.pages.len() }));
+    on_event(Progress::Start { pages: d.pages.len() as u32 });
     let source = Source { sha256: sha256_hex(bytes), kind: d.kind, pages: d.pages.len() as u32, locked: d.locked, name: req.name.clone() };
     let (doc, images) = pipeline::convert(&d.pages, &pipeline::Options { mode: req.mode, source });
     for ev in page_events(&doc) {
@@ -279,7 +372,8 @@ pub fn required_level() -> platform::sandbox::Level {
     if cfg!(windows) { platform::sandbox::Level::AppContainer } else { platform::sandbox::Level::None }
 }
 
-fn read_frame(r: &mut impl Read) -> std::io::Result<Option<Vec<u8>>> {
+/// One frame, refusing lengths over `max`.
+fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut n = [0u8; 4];
     match r.read_exact(&mut n) {
         Ok(()) => {}
@@ -287,21 +381,65 @@ fn read_frame(r: &mut impl Read) -> std::io::Result<Option<Vec<u8>>> {
         Err(e) => return Err(e),
     }
     let n = u32::from_le_bytes(n) as usize;
-    if n > MAX_INPUT {
-        return Err(std::io::Error::other("frame too large"));
+    if n > max {
+        return Err(std::io::Error::other(format!("worker frame of {n} bytes (limit {max})")));
     }
     let mut b = vec![0u8; n];
     r.read_exact(&mut b)?;
     Ok(Some(b))
 }
 
+/// Read the worker's stdout under the caps. Progress (before the answer) goes
+/// through the gate to `on_event`; returns the answer + image frames.
+fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<Vec<Vec<u8>>, (String, String)> {
+    let bad = |m: String| ("internal".to_string(), m);
+    let mut gate = ProgressGate::default();
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let (mut count, mut total) = (0usize, 0usize);
+    loop {
+        // Until the answer arrives, only small progress frames are expected.
+        let max = if frames.is_empty() { MAX_FRAME.max(MAX_PROGRESS_FRAME) } else { MAX_FRAME };
+        let Some(f) = read_frame(r, max).map_err(|e| bad(e.to_string()))? else { break };
+        count += 1;
+        total += f.len() + 4;
+        if count > MAX_FRAMES {
+            return Err(bad("too many worker frames".into()));
+        }
+        if total > MAX_OUTPUT {
+            return Err(("too_big".into(), "worker output over the limit".into()));
+        }
+        if frames.is_empty() {
+            match serde_json::from_slice::<Response>(&f) {
+                Ok(Response::Progress { ev }) => {
+                    if f.len() > MAX_PROGRESS_FRAME {
+                        return Err(bad("progress frame too large".into()));
+                    }
+                    gate.check(&ev).map_err(|m| bad(format!("worker progress refused: {m}")))?;
+                    on_event(ev);
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => return Err(bad(format!("worker answer: {e}"))),
+            }
+        } else if !f.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(bad("worker page image is not a PNG".into()));
+        }
+        frames.push(f);
+    }
+    Ok(frames)
+}
+
 /// Run `exe --worker` sandboxed: send the request (+ bytes); progress events go
 /// to `on_event`; returns the final answer's frames and the level used.
+///
+/// The child sits behind a mutex shared with [`Cancel`], which is only ever
+/// held for a non-blocking `try_wait` or a `kill`: cancelling never waits for
+/// the worker to finish.
 fn run_child(
     exe: &Path,
     req: &Request,
     bytes: &[u8],
-    on_event: &mut dyn FnMut(serde_json::Value),
+    on_event: &mut dyn FnMut(Progress),
     cancel: &Cancel,
 ) -> Result<(Vec<Vec<u8>>, platform::sandbox::Level), (String, String)> {
     let internal = |d: String| ("internal".to_string(), d);
@@ -321,35 +459,24 @@ fn run_child(
         stdin.write_all(b"\n")?;
         stdin.write_all(&payload)
     });
-    let mut frames = Vec::new();
-    let mut read_err = None;
-    loop {
-        match read_frame(&mut stdout) {
-            Ok(Some(f)) => {
-                // Progress frames come before the final answer.
-                if frames.is_empty()
-                    && let Ok(Response::Progress { ev }) = serde_json::from_slice::<Response>(&f)
-                {
-                    on_event(ev);
-                    continue;
-                }
-                frames.push(f);
-            }
-            Ok(None) => break,
-            Err(e) => {
-                read_err = Some(e);
-                break;
-            }
-        }
+    let out = read_output(&mut stdout, on_event);
+    if out.is_err() {
+        // A protocol violation or a cap: stop the worker now.
+        child.lock().unwrap_or_else(|e| e.into_inner()).kill();
     }
+    drop(stdout);
     let _ = writer.join();
-    let code = child.lock().unwrap_or_else(|e| e.into_inner()).wait().map_err(|e| internal(e.to_string()))?;
+    let code = loop {
+        let r = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().map_err(|e| internal(e.to_string()))?;
+        if let Some(c) = r {
+            break c;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     if cancel.is_cancelled() {
         return Err(("cancelled".into(), String::new()));
     }
-    if let Some(e) = read_err {
-        return Err(internal(e.to_string()));
-    }
+    let frames = out?;
     if frames.is_empty() {
         if code >= 0xC000_0000 {
             platform::crash::worker_died(code);
@@ -365,13 +492,7 @@ pub fn convert_in_child(exe: &Path, bytes: &[u8], req: &Request) -> Result<Outpu
 }
 
 /// [`convert_in_child`] with streaming events and cancellation.
-pub fn convert_in_child_with(
-    exe: &Path,
-    bytes: &[u8],
-    req: &Request,
-    on_event: &mut dyn FnMut(serde_json::Value),
-    cancel: &Cancel,
-) -> Result<Output, (String, String)> {
+pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: &mut dyn FnMut(Progress), cancel: &Cancel) -> Result<Output, (String, String)> {
     let internal = |d: String| ("internal".to_string(), d);
     let (frames, _level) = run_child(exe, req, bytes, on_event, cancel)?;
     match serde_json::from_slice::<Response>(&frames[0]).map_err(|e| internal(e.to_string()))? {
@@ -379,6 +500,9 @@ pub fn convert_in_child_with(
             let doc = *doc;
             if doc.schema != model::SCHEMA {
                 return Err(internal("schema".into()));
+            }
+            if frames.len() - 1 > doc.source.pages as usize {
+                return Err(internal("more page images than pages".into()));
             }
             Ok(Output { pages: frames[1..].to_vec(), doc })
         }
@@ -406,6 +530,24 @@ pub fn probe_here(probe: &Probe) -> ProbeReport {
 mod tests {
     use super::*;
 
+    fn frame_bytes(b: &[u8]) -> Vec<u8> {
+        let mut v = (b.len() as u32).to_le_bytes().to_vec();
+        v.extend_from_slice(b);
+        v
+    }
+    fn json_frame(v: serde_json::Value) -> Vec<u8> {
+        frame_bytes(v.to_string().as_bytes())
+    }
+    fn progress(v: serde_json::Value) -> Vec<u8> {
+        json_frame(serde_json::json!({ "status": "progress", "ev": v }))
+    }
+    fn read(stream: Vec<u8>) -> (Result<Vec<Vec<u8>>, (String, String)>, Vec<Progress>) {
+        let mut got = Vec::new();
+        let r = read_output(&mut stream.as_slice(), &mut |e| got.push(e));
+        (r, got)
+    }
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
     #[test]
     fn page_events_carry_columns_and_rows() {
         let t = model::build::table(
@@ -417,12 +559,85 @@ mod tests {
         let mut d = model::build::doc(vec![t]);
         d.source.pages = 2;
         let ev = page_events(&d);
-        assert_eq!(ev.len(), 2);
-        assert_eq!(ev[0]["columns"][1]["key"], "amount");
-        assert_eq!(ev[0]["rows"].as_array().unwrap().len(), 2);
-        assert_eq!(ev[0]["rows"][0]["cells"][1]["raw"], "10.00");
-        assert_eq!(ev[1]["rows"].as_array().unwrap().len(), 0);
+        let v = serde_json::to_value(&ev[0]).unwrap();
+        assert_eq!(v["ev"], "page");
+        assert_eq!(v["columns"][1]["key"], "amount");
+        assert_eq!(v["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(v["rows"][0]["cells"][1]["raw"], "10.00");
+        assert_eq!(serde_json::to_value(&ev[1]).unwrap()["rows"].as_array().unwrap().len(), 0);
         assert!(ProbeReport { connect: Some("denied: x".into()), ..Default::default() }.all_denied());
         assert!(!ProbeReport { spawn: Some("ok".into()), ..Default::default() }.all_denied());
+    }
+
+    #[test]
+    fn typed_progress_then_answer_then_pngs() {
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 2 }));
+        s.extend(progress(serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 })));
+        s.extend(json_frame(serde_json::json!({ "status": "error", "code": "corrupt", "detail": "" })));
+        s.extend(frame_bytes(PNG));
+        let (r, got) = read(s);
+        assert_eq!(r.unwrap().len(), 2);
+        assert_eq!(got.len(), 2);
+    }
+
+    #[test]
+    fn a_compromised_worker_cannot_forge_events_or_flood() {
+        // A fake "done" carrying a document is not a worker event.
+        let (r, got) = read(progress(serde_json::json!({ "ev": "done", "id": "x", "doc": {} })));
+        assert!(r.is_err() && got.is_empty());
+        // Unknown fields, pages before start, out-of-range or repeated pages: refused.
+        for bad in [
+            vec![serde_json::json!({ "ev": "start", "pages": 1, "doc": {} })],
+            vec![serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 })],
+            vec![serde_json::json!({ "ev": "start", "pages": 1 }), serde_json::json!({ "ev": "page", "i": 1, "columns": [], "rows": [], "flags": 0 })],
+            vec![
+                serde_json::json!({ "ev": "start", "pages": 2 }),
+                serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 }),
+                serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 }),
+            ],
+            vec![serde_json::json!({ "ev": "start", "pages": 1 }), serde_json::json!({ "ev": "start", "pages": 1 })],
+            vec![serde_json::json!({ "ev": "start", "pages": MAX_PAGES + 1 })],
+        ] {
+            let s: Vec<u8> = bad.iter().flat_map(|v| progress(v.clone())).collect();
+            assert!(read(s).0.is_err(), "{bad:?}");
+        }
+        // A huge length prefix is refused before anything is allocated.
+        let mut s = ((MAX_FRAME as u32) + 1).to_le_bytes().to_vec();
+        s.extend_from_slice(b"x");
+        assert!(read(s).0.is_err());
+        // Endless frames: capped by count.
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        for _ in 0..MAX_FRAMES + 1 {
+            s.extend(frame_bytes(PNG));
+        }
+        assert!(read(s).0.is_err());
+        // After the answer only PNGs.
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        s.extend(frame_bytes(b"not a png"));
+        assert!(read(s).0.is_err());
+    }
+
+    /// Cancel kills a running worker promptly, even while the parent waits for it.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_does_not_deadlock_with_the_wait() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ic-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("slow-worker");
+        // Closes stdout at once (so the parent reaches its wait) but keeps running.
+        std::fs::write(&exe, "#!/bin/sh\nexec >&-\nexec /bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = Cancel::default();
+        let c2 = c.clone();
+        let t0 = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            c2.cancel();
+        });
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &c);
+        assert!(matches!(&r, Err((code, _)) if code == "cancelled"), "{:?}", r.err());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(10), "cancel waited for the worker");
     }
 }

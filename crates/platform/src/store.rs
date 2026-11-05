@@ -18,7 +18,7 @@
 //!   server `instaconvert-shell.dll` (`packaging/shell-ext`).
 
 /// `TaskId` of the `windows.startupTask` extension (a test checks the manifest agrees).
-pub const STARTUP_TASK_ID: &str = "InstaConvertStartup";
+pub const STARTUP_TASK_ID: &str = model::ids::STARTUP_TASK;
 /// The command the package adds to `PATH` (`windows.appExecutionAlias`).
 pub const EXECUTION_ALIAS: &str = "instaconvert.exe";
 /// `ActivationKind.StartupTask`.

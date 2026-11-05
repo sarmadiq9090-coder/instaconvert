@@ -37,6 +37,9 @@ pub enum Error {
     Signed(signed::Error),
     Fetch(FetchError),
     Io(std::io::Error),
+    /// Another install (this process or another one) is running, or an
+    /// interrupted one still has to be recovered.
+    Busy,
 }
 
 impl std::fmt::Display for Error {
@@ -46,6 +49,7 @@ impl std::fmt::Display for Error {
             Error::Signed(e) => write!(f, "{e}"),
             Error::Fetch(e) => write!(f, "{e}"),
             Error::Io(e) => write!(f, "{e}"),
+            Error::Busy => f.write_str("another update is being installed; try again when it has finished"),
         }
     }
 }
@@ -62,6 +66,7 @@ impl Error {
             Error::Fetch(FetchError::Mismatch(_)) => "signature",
             Error::Fetch(_) => "network",
             Error::Io(_) => "io",
+            Error::Busy => "busy",
         }
     }
 }
@@ -183,13 +188,50 @@ pub fn plan(m: Manifest, exe_dir: &Path) -> Result<Option<Available>, Error> {
     Ok(Some(Available { version: m.version.clone(), changes, download_bytes, manifest: m }))
 }
 
+/// `.update\<version>`; a version that is not one safe path segment never reaches the disk.
 pub fn staging_dir(exe_dir: &Path, version: &str) -> PathBuf {
-    exe_dir.join(WORK_DIR).join(version)
+    let seg =
+        if version::Version::parse(version).is_some() && !version.contains('/') && signed::safe_relative_path(version) { version } else { "invalid-version" };
+    exe_dir.join(WORK_DIR).join(seg)
+}
+
+/// Held while an install or a recovery runs: an exclusive lock on
+/// `<exe dir>\.update.lock`, so two installs (two windows' requests, the CLI
+/// while the app runs) never share `.update\`.
+pub struct InstallLock {
+    _file: std::fs::File,
+}
+
+pub fn lock(exe_dir: &Path) -> Result<InstallLock, Error> {
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(exe_dir.join(".update.lock"))?;
+    match f.try_lock() {
+        Ok(()) => Ok(InstallLock { _file: f }),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
+        Err(std::fs::TryLockError::Error(e)) => Err(Error::Io(e)),
+    }
+}
+
+/// Stage every changed file (resumable), then swap. One install at a time.
+pub fn install(t: &dyn Transport, exe_dir: &Path, a: &Available, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<(), Error> {
+    enabled()?;
+    let lock = lock(exe_dir)?;
+    let staged = stage(&lock, t, exe_dir, a, cancel, progress)?;
+    verify_staged(a, &staged)?;
+    swap(&lock, exe_dir, a, &staged)
 }
 
 /// Download every changed file into the staging folder (resumable).
-pub fn stage(t: &dyn Transport, exe_dir: &Path, a: &Available, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Error> {
-    enabled()?;
+fn stage(
+    _lock: &InstallLock,
+    t: &dyn Transport,
+    exe_dir: &Path,
+    a: &Available,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    if journal_path(exe_dir).exists() {
+        return Err(Error::Busy); // an interrupted swap is not recovered yet: never touch its backup
+    }
     let dir = staging_dir(exe_dir, &a.version);
     std::fs::create_dir_all(&dir)
         .map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!("the app folder is not writable ({e}); download the new version from the website"))))?;
@@ -225,13 +267,6 @@ fn write_journal(exe_dir: &Path, j: &Journal) -> std::io::Result<()> {
     std::fs::rename(tmp, p)
 }
 
-/// Swap the staged files in. On error everything is put back.
-pub fn apply(exe_dir: &Path, a: &Available, staged: &Path) -> Result<(), Error> {
-    enabled()?;
-    verify_staged(a, staged)?;
-    swap(exe_dir, a, staged)
-}
-
 /// Everything staged must still match before we touch the app.
 fn verify_staged(a: &Available, staged: &Path) -> Result<(), Error> {
     for f in &a.changes {
@@ -242,7 +277,12 @@ fn verify_staged(a: &Available, staged: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn swap(exe_dir: &Path, a: &Available, staged: &Path) -> Result<(), Error> {
+/// Swap the staged files in. On error everything is put back; if putting
+/// back fails too, the journal stays (done = false) so the next start retries.
+fn swap(_lock: &InstallLock, exe_dir: &Path, a: &Available, staged: &Path) -> Result<(), Error> {
+    if journal_path(exe_dir).exists() {
+        return Err(Error::Busy);
+    }
     let old = exe_dir.join(WORK_DIR).join("old");
     let _ = std::fs::remove_dir_all(&old);
     std::fs::create_dir_all(&old)?;
@@ -272,38 +312,52 @@ fn swap(exe_dir: &Path, a: &Available, staged: &Path) -> Result<(), Error> {
         Ok(())
     })();
     if let Err(e) = res {
-        rollback(exe_dir, &j.files[..started]);
-        let _ = std::fs::remove_file(journal_path(exe_dir));
+        if rollback(exe_dir, &j.files[..started]) {
+            let _ = std::fs::remove_file(journal_path(exe_dir));
+        }
         return Err(Error::Io(e));
     }
     write_journal(exe_dir, &Journal { done: true, ..j })?;
     Ok(())
 }
 
-fn rollback(exe_dir: &Path, files: &[(String, bool)]) {
+/// Put the old files back. `false` if any could not be restored.
+fn rollback(exe_dir: &Path, files: &[(String, bool)]) -> bool {
     let old = exe_dir.join(WORK_DIR).join("old");
+    let mut ok = true;
     for (path, existed) in files.iter().rev() {
         let dst = exe_dir.join(path);
         let o = old.join(path);
         if *existed {
             if o.exists() {
                 let _ = std::fs::remove_file(&dst);
-                let _ = std::fs::rename(&o, &dst);
+                ok &= std::fs::rename(&o, &dst).is_ok();
+            } else {
+                // Never moved aside (the swap stopped earlier) – or lost.
+                ok &= dst.exists();
             }
-        } else {
-            let _ = std::fs::remove_file(&dst);
+        } else if let Err(e) = std::fs::remove_file(&dst) {
+            ok &= e.kind() == std::io::ErrorKind::NotFound;
         }
     }
+    ok
 }
 
 /// At start-up: roll back an interrupted swap; after a finished one (the
 /// `--after-update` start) delete the work folder. Returns the version just
 /// installed, if any.
+///
+/// Call it only while holding the single-instance mutex (a later launch must
+/// not roll back the running instance's swap); it also takes the install lock
+/// and does nothing while an install runs.
 pub fn recover(exe_dir: &Path) -> Option<String> {
+    let _lock = lock(exe_dir).ok()?;
     let j: Journal = serde_json::from_slice(&std::fs::read(journal_path(exe_dir)).ok()?).ok()?;
     if !j.done {
-        rollback(exe_dir, &j.files);
-        let _ = std::fs::remove_file(journal_path(exe_dir));
+        // Keep the journal if something could not be put back: retried next start.
+        if rollback(exe_dir, &j.files) {
+            let _ = std::fs::remove_file(journal_path(exe_dir));
+        }
         return None;
     }
     let work = exe_dir.join(WORK_DIR);
@@ -392,19 +446,54 @@ mod tests {
 
         // A failure half-way (the second staged file vanished) rolls back.
         std::fs::rename(staged.join("fonts/new.ttf"), src.join("hold")).unwrap();
-        assert!(swap(&app, &a, &staged).is_err());
+        let l = lock(&app).unwrap();
+        assert!(matches!(lock(&app), Err(Error::Busy)), "one install at a time");
+        assert!(swap(&l, &app, &a, &staged).is_err());
         assert_eq!(std::fs::read(app.join("instaconvert.exe")).unwrap(), b"old exe");
         assert!(!app.join("fonts/new.ttf").exists());
         // The staged exe went back to staging? No: it is gone from staging; re-stage it.
         std::fs::rename(src.join("hold"), staged.join("fonts/new.ttf")).unwrap();
         std::fs::write(staged.join("instaconvert.exe"), b"new exe").unwrap();
 
-        swap(&app, &a, &staged).unwrap();
+        swap(&l, &app, &a, &staged).unwrap();
+        drop(l);
         assert_eq!(std::fs::read(app.join("instaconvert.exe")).unwrap(), b"new exe");
         assert_eq!(std::fs::read(app.join("fonts/new.ttf")).unwrap(), b"font");
         assert_eq!(recover(&app).as_deref(), Some("99.0.0"));
         assert!(!app.join(WORK_DIR).exists());
         assert!(plan(m, &app).unwrap().unwrap().changes.is_empty());
+    }
+
+    #[test]
+    fn a_failed_rollback_keeps_the_journal_for_the_next_start() {
+        let app = tmp("keep");
+        // The backup of the exe is missing and so is the exe: nothing can be put back.
+        std::fs::create_dir_all(app.join(".update/old")).unwrap();
+        write_journal(&app, &Journal { version: "99.0.0".into(), files: vec![("instaconvert.exe".into(), true)], done: false }).unwrap();
+        assert_eq!(recover(&app), None);
+        assert!(journal_path(&app).exists(), "kept for a retry");
+        // While a journal is pending, no new install may start (it would delete the backup).
+        let a = Available {
+            version: "99.0.1".into(),
+            changes: vec![],
+            download_bytes: 0,
+            manifest: Manifest { schema: signed::SCHEMA.into(), app: signed::APP.into(), version: "99.0.1".into(), files: vec![], models: vec![] },
+        };
+        let l = lock(&app).unwrap();
+        assert!(matches!(swap(&l, &app, &a, &app), Err(Error::Busy)));
+        // Recovery does nothing while an install holds the lock.
+        std::fs::write(app.join("instaconvert.exe"), b"x").unwrap();
+        assert_eq!(recover(&app), None);
+        assert!(journal_path(&app).exists());
+        drop(l);
+    }
+
+    #[test]
+    fn staging_dir_is_one_safe_segment() {
+        let d = Path::new("app");
+        assert_eq!(staging_dir(d, "1.2.3"), d.join(WORK_DIR).join("1.2.3"));
+        assert_eq!(staging_dir(d, "1.2.3+/../../x"), d.join(WORK_DIR).join("invalid-version"));
+        assert_eq!(staging_dir(d, "../x"), d.join(WORK_DIR).join("invalid-version"));
     }
 
     #[test]

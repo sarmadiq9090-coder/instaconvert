@@ -159,6 +159,9 @@ pub struct Jobs {
 #[derive(Clone)]
 pub struct AppState {
     pub token: String,
+    /// Opens `index.html` (which carries the token): `/?k=<launch_key>`. Only the
+    /// app's window URL and the `--serve` console line carry it.
+    pub launch_key: String,
     pub paths: platform::data::Paths,
     pub settings: Arc<RwLock<Settings>>,
     pub docs: Arc<Mutex<HashMap<String, Arc<RwLock<Entry>>>>>,
@@ -177,9 +180,12 @@ impl AppState {
         let mut b = [0u8; 32];
         getrandom::fill(&mut b).expect("OS random numbers");
         let token = b.iter().map(|x| format!("{x:02x}")).collect();
+        getrandom::fill(&mut b).expect("OS random numbers");
+        let launch_key = b.iter().map(|x| format!("{x:02x}")).collect();
         let (events, _) = tokio::sync::broadcast::channel(256);
         Self {
             token,
+            launch_key,
             settings: Arc::new(RwLock::new(Settings::load(&paths.settings))),
             paths,
             docs: Default::default(),

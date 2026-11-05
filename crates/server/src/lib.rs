@@ -2,10 +2,17 @@
 //! Each file in `routes/` registers its router in [`ROUTES`]; `build.rs` adds the `mod` lines.
 
 mod assets;
-mod guard;
+pub mod guard;
 pub mod state;
 
 pub use state::{AppState, Settings};
+
+pub use routes::docs::{JobGuard, run_conversion};
+
+/// A new conversion job (exposed for tests).
+pub fn routes_job_guard(st: &AppState) -> JobGuard {
+    JobGuard::new(st)
+}
 
 /// Parse a user's text for a cell/field/word target (exposed for tests).
 pub fn routes_parse_for_target(doc: &model::Document, target: &model::Target, raw: &str) -> Result<model::Value, &'static str> {
@@ -40,6 +47,10 @@ pub fn app(state: AppState, port: u16) -> Router {
         .layer(middleware::from_fn_with_state(guard::Guarded { port, token: state.token.clone() }, guard::check))
         .with_state(state)
 }
+
+/// `AppState::worker_exe == None` converts in this process, unsandboxed: allowed
+/// in debug builds only (tests, `INSTACONVERT_IN_PROCESS`). A release build answers `sandbox`.
+pub const IN_PROCESS_ALLOWED: bool = cfg!(debug_assertions);
 
 type ExitHandler = Box<dyn Fn() + Send + Sync>;
 static EXIT: std::sync::OnceLock<ExitHandler> = std::sync::OnceLock::new();

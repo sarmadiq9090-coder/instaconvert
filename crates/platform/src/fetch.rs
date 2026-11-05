@@ -522,6 +522,13 @@ pub(crate) mod tests {
         assert!(check_url("https://").is_err());
         assert_eq!(file_url_path("file:///C:/a%20b/c.json"), Some(PathBuf::from("C:/a b/c.json")));
         assert_eq!(file_url_path("file:///tmp/x"), Some(PathBuf::from("/tmp/x")));
+        // Percent-decoding at the edges: a trailing %4 stays literal, %41 at the very end decodes.
+        assert_eq!(pct_decode("a%4"), "a%4");
+        assert_eq!(pct_decode("a%41"), "aA");
+        assert_eq!(pct_decode("%41"), "A");
+        assert_eq!(pct_decode("%"), "%");
+        assert_eq!(pct_decode("%%41"), "%A");
+        assert_eq!(pct_decode("%zz%2F"), "%zz/");
         let d = tmp("file");
         let p = d.join("f.bin");
         std::fs::write(&p, b"hello world").unwrap();

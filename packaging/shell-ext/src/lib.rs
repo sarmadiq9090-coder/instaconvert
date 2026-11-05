@@ -63,5 +63,6 @@ mod tests {
         let m = include_str!("../../msix/AppxManifest.xml");
         assert_eq!(m.matches(&format!("Clsid=\"{CLSID_STR}\"")).count(), 5, "one verb per item type");
         assert!(m.contains(&format!("<com:Class Id=\"{CLSID_STR}\" Path=\"{}\"", model::ids::SHELL_DLL)));
+        assert_eq!(model::ids::SHELL_CLSID, format!("{{{CLSID_STR}}}"), "model::ids agrees");
     }
 }

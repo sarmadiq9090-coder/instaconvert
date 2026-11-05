@@ -37,7 +37,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// AppContainer profile name of the worker (≤ 64 chars). Changing it creates a new profile.
-pub const PROFILE: &str = "FastKiwi.InstaConvert.Worker";
+pub const PROFILE: &str = model::ids::APPCONTAINER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,6 +90,19 @@ impl Child {
             use std::os::unix::process::ExitStatusExt;
             let s = self.inner.wait()?;
             Ok(s.code().map(|c| c as u32).or(s.signal().map(|s| 0x8000_0000 | s as u32)).unwrap_or(1))
+        }
+    }
+
+    /// The exit code if the child has exited, without blocking.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<u32>> {
+        #[cfg(windows)]
+        {
+            win::try_wait(&self.process)
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            Ok(self.inner.try_wait()?.map(|s| s.code().map(|c| c as u32).or(s.signal().map(|s| 0x8000_0000 | s as u32)).unwrap_or(1)))
         }
     }
 
@@ -373,6 +386,22 @@ mod win {
         }
     }
 
+    pub fn try_wait(p: &Owned) -> std::io::Result<Option<u32>> {
+        unsafe {
+            match WaitForSingleObject(p.0, 0) {
+                WAIT_OBJECT_0 => {
+                    let mut code = 0u32;
+                    if GetExitCodeProcess(p.0, &mut code) == 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(Some(code))
+                }
+                WAIT_TIMEOUT => Ok(None),
+                _ => Err(std::io::Error::last_os_error()),
+            }
+        }
+    }
+
     pub fn wait(p: &Owned) -> std::io::Result<u32> {
         unsafe {
             if WaitForSingleObject(p.0, INFINITE) != WAIT_OBJECT_0 {
@@ -436,9 +465,11 @@ mod win {
         Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::Job, process: p, _job: job })
     }
 
+    /// A pipe whose two ends are NOT inheritable: a concurrent `std::process::Command`
+    /// spawn (which inherits every inheritable handle) cannot pick them up.
     fn pipe() -> Result<(Owned, Owned), String> {
         let sa =
-            SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: std::ptr::null_mut(), bInheritHandle: 1 };
+            SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: std::ptr::null_mut(), bInheritHandle: 0 };
         let (mut r, mut w) = (std::ptr::null_mut(), std::ptr::null_mut());
         if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
             return Err(err("CreatePipe"));
@@ -450,11 +481,6 @@ mod win {
     fn create(spec: &Spec, job: &crate::job::Job, sid: Option<&[u8]>, token: Option<&Owned>) -> Result<(Owned, std::fs::File, std::fs::File), String> {
         let (in_r, in_w) = pipe()?;
         let (out_r, out_w) = pipe()?;
-        unsafe {
-            // Parent ends are not inheritable.
-            SetHandleInformation(in_w.0, HANDLE_FLAG_INHERIT, 0);
-            SetHandleInformation(out_r.0, HANDLE_FLAG_INHERIT, 0);
-        }
         let mut cmdline: Vec<u16> = {
             let mut s = quote_arg(&spec.exe.to_string_lossy());
             for a in spec.args {
@@ -524,6 +550,14 @@ mod win {
             si.lpAttributeList = attrs;
             let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
             let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+            // PROC_THREAD_ATTRIBUTE_HANDLE_LIST needs inheritable handles. Only the two
+            // child ends become inheritable, only for the duration of CreateProcess
+            // (our spawns are serialised by SPAWN_LOCK), and the list gives the child
+            // exactly these two. The parent ends never are.
+            static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let spawning = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            SetHandleInformation(in_r.0, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            SetHandleInformation(out_w.0, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
             let ok = match token {
                 Some(t) => CreateProcessAsUserW(
                     t.0,
@@ -551,8 +585,12 @@ mod win {
                     &mut pi,
                 ),
             };
-            if ok == 0 {
-                return Err(err("CreateProcess"));
+            let create_err = (ok == 0).then(|| err("CreateProcess"));
+            SetHandleInformation(in_r.0, HANDLE_FLAG_INHERIT, 0);
+            SetHandleInformation(out_w.0, HANDLE_FLAG_INHERIT, 0);
+            drop(spawning);
+            if let Some(e) = create_err {
+                return Err(e);
             }
             CloseHandle(pi.hThread);
             // The child ends are the child's now.

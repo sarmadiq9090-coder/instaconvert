@@ -95,13 +95,13 @@ async fn install(State(st): State<AppState>) -> Json<Value> {
         tokio::task::spawn_blocking(move || {
             let cancel = std::sync::atomic::AtomicBool::new(false);
             let mut last = 0u64;
-            let staged = platform::update::stage(&platform::fetch::Default, &dir, &a, &cancel, &mut |done, total| {
-                if done == total || done - last >= 512 * 1024 {
+            // One install at a time (platform::update::install holds the install lock).
+            let res = platform::update::install(&platform::fetch::Default, &dir, &a, &cancel, &mut |done, total| {
+                if done == total || done.saturating_sub(last) >= 512 * 1024 {
                     last = done;
                     set(&st2, json!({ "phase": "downloading", "version": a.version, "done": done, "total": total }));
                 }
             });
-            let res = staged.and_then(|s| platform::update::apply(&dir, &a, &s));
             match res {
                 Ok(()) => {
                     set(&st2, json!({ "phase": "restarting", "version": a.version }));

@@ -211,6 +211,76 @@ mod win {
         Ok(())
     }
 
+    /// The integrity RID (0x1000 low, 0x2000 medium, 0x3000 high…) of a token.
+    fn integrity(token: HANDLE) -> Option<u32> {
+        unsafe {
+            let mut len = 0u32;
+            GetTokenInformation(token, TokenIntegrityLevel, std::ptr::null_mut(), 0, &mut len);
+            let mut buf = vec![0u8; len as usize];
+            if len == 0 || GetTokenInformation(token, TokenIntegrityLevel, buf.as_mut_ptr() as _, len, &mut len) == 0 {
+                return None;
+            }
+            let tml = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+            let n = *GetSidSubAuthorityCount(tml.Label.Sid);
+            if n == 0 {
+                return None;
+            }
+            Some(*GetSidSubAuthority(tml.Label.Sid, n as u32 - 1))
+        }
+    }
+
+    fn token_user(token: HANDLE) -> Option<Vec<u8>> {
+        unsafe {
+            let mut len = 0u32;
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+            let mut buf = vec![0u8; len as usize];
+            if len == 0 || GetTokenInformation(token, TokenUser, buf.as_mut_ptr() as _, len, &mut len) == 0 {
+                return None;
+            }
+            let tu = &*(buf.as_ptr() as *const TOKEN_USER);
+            let n = GetLengthSid(tu.User.Sid) as usize;
+            let mut sid = vec![0u8; n];
+            CopySid(n as u32, sid.as_mut_ptr() as PSID, tu.User.Sid);
+            Some(sid)
+        }
+    }
+
+    /// The process serving the pipe is ours: same user, integrity level not
+    /// below ours (a low-integrity process of the same user could create a pipe
+    /// owned by our SID), and an `instaconvert.exe` image.
+    fn server_is_ours(h: HANDLE) -> bool {
+        unsafe {
+            let mut pid = 0u32;
+            if GetNamedPipeServerProcessId(h, &mut pid) == 0 || pid == 0 {
+                return false;
+            }
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if p.is_null() {
+                return false;
+            }
+            let mut name = vec![0u16; 32_768];
+            let mut n = name.len() as u32;
+            let image_ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut n) != 0
+                && std::path::Path::new(&String::from_utf16_lossy(&name[..n as usize])).file_name().is_some_and(|f| f.eq_ignore_ascii_case(model::ids::EXE));
+            let mut theirs: HANDLE = std::ptr::null_mut();
+            let tok_ok = OpenProcessToken(p, TOKEN_QUERY, &mut theirs) != 0;
+            CloseHandle(p);
+            if !tok_ok {
+                return false;
+            }
+            let mut mine: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut mine) == 0 {
+                CloseHandle(theirs);
+                return false;
+            }
+            let same_user = matches!((token_user(theirs), token_user(mine)), (Some(a), Some(b)) if EqualSid(a.as_ptr() as PSID, b.as_ptr() as PSID) != 0);
+            let il_ok = matches!((integrity(theirs), integrity(mine)), (Some(t), Some(m)) if t >= m);
+            CloseHandle(theirs);
+            CloseHandle(mine);
+            image_ok && same_user && il_ok
+        }
+    }
+
     /// The pipe's owner is our own SID (not a pipe squatted by another user).
     fn owned_by_me(h: HANDLE) -> bool {
         let Ok(me) = user_sid() else { return false };
@@ -266,8 +336,8 @@ mod win {
             }
         };
         let mut f = unsafe { std::fs::File::from_raw_handle(h as _) };
-        if !owned_by_me(h) {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the instance pipe is not owned by this user"));
+        if !owned_by_me(h) || !server_is_ours(h) {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the instance pipe is not served by this user's InstaConvert"));
         }
         write_frame(&mut f, msg)?;
         read_frame(&mut f)
