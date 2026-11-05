@@ -1,10 +1,11 @@
 //! Worker protocol (`instaconvert.exe --worker`).
 //!
 //! stdin : one JSON line ([`Request`]), then the raw file bytes until EOF.
-//! stdout: frames `[u32 LE length][bytes]`: zero or more JSON
-//!         `Response::Progress` frames (typed [`Progress`]: `start`, then `page`s),
-//!         then one final JSON [`Response`] (ok / error / probe), then the page
-//!         images (8-bit grayscale PNG) actually used.
+//! stdout: frames `[u32 LE length][bytes]`: JSON `Response::Progress` frames (typed
+//!         [`Progress`]: `start`, then `page`s), each `page` followed by that page's image
+//!         (8-bit grayscale PNG) as soon as it is finished, then one final JSON
+//!         [`Response`] (ok / error / probe). Pages are read in small batches and images
+//!         leave at once: the worker's memory does not grow with the document's images.
 //!
 //! The parent treats everything on stdout as hostile (the worker parses untrusted
 //! bytes): progress must parse as [`Progress`] (unknown fields refused) and pass
@@ -344,37 +345,106 @@ pub fn convert_bytes(bytes: &[u8], req: &Request, lib_dir: &Path) -> Result<Outp
 
 /// [`convert_bytes`] with streaming events (`start`, then one `page` per page).
 pub fn convert_bytes_with(bytes: &[u8], req: &Request, lib_dir: &Path, on_event: &mut dyn FnMut(Progress)) -> Result<Output, (String, String)> {
-    let d = pdf::decode(bytes, req.password.as_deref(), lib_dir).map_err(|e| {
-        let code = match &e {
-            pdf::InputError::NoPdfium(_) => "no_pdfium",
-            pdf::InputError::Password => "password",
-            pdf::InputError::Corrupt(_) => "corrupt",
-            pdf::InputError::TooBig => "too_big",
-            pdf::InputError::Unsupported => "unsupported",
-        };
-        (code.to_string(), e.to_string())
+    let mut pages = Vec::new();
+    let doc = convert_stream(bytes, req, lib_dir, pdf::BatchLimit::DEFAULT, &mut |e| {
+        match e {
+            Emit::Event(ev) => on_event(ev),
+            Emit::Image(png) => pages.push(png),
+        }
+        Ok(())
     })?;
-    on_event(Progress::Start { pages: d.pages.len() as u32 });
-    let source = Source { sha256: sha256_hex(bytes), kind: d.kind, pages: d.pages.len() as u32, locked: d.locked, name: req.name.clone() };
-    let (doc, images) = pipeline::convert(&d.pages, &pipeline::Options { mode: req.mode, source });
-    refuse_unread(&doc, &images)?;
-    for ev in page_events(&doc) {
-        on_event(ev);
+    Ok(Output { doc, pages })
+}
+
+/// What a conversion gives out while it runs.
+pub enum Emit {
+    Event(Progress),
+    /// The next page's image, after its `page` event.
+    Image(Vec<u8>),
+}
+
+fn input_error(e: pdf::InputError) -> (String, String) {
+    let code = match &e {
+        pdf::InputError::NoPdfium(_) => "no_pdfium",
+        pdf::InputError::Password => "password",
+        pdf::InputError::Corrupt(_) => "corrupt",
+        pdf::InputError::TooBig => "too_big",
+        pdf::InputError::Unsupported => "unsupported",
+    };
+    (code.to_string(), e.to_string())
+}
+
+/// Convert `limit`-sized batches of pages, giving out each page's event and image as soon as
+/// the batch is done. Only what the document itself needs stays in memory.
+pub fn convert_stream(
+    bytes: &[u8],
+    req: &Request,
+    lib_dir: &Path,
+    limit: pdf::BatchLimit,
+    emit: &mut dyn FnMut(Emit) -> std::io::Result<()>,
+) -> Result<Document, (String, String)> {
+    let closed = |e: std::io::Error| ("internal".to_string(), format!("the parent is gone: {e}"));
+    let mut reader = pdf::Reader::open(bytes, req.password.as_deref(), lib_dir).map_err(input_error)?;
+    let pages = reader.pages();
+    emit(Emit::Event(Progress::Start { pages })).map_err(closed)?;
+    let mut stream = pipeline::Stream::new(req.mode);
+    let mut ink = Vec::with_capacity(pages as usize);
+    let mut sent = 0u32;
+    loop {
+        let batch = reader.next_batch(limit).map_err(input_error)?;
+        if batch.is_empty() {
+            break;
+        }
+        // The image is checked and encoded on the page's own thread, and released there.
+        let done = stream.push(&batch, &|g| (has_ink(&g), png(&g))).map_err(|e| ("internal".to_string(), e.to_string()))?;
+        drop(batch);
+        for page in done {
+            let (inked, image) = page.output;
+            ink.push(inked);
+            emit(Emit::Event(page_event(page.i, page.columns, page.rows, page.doubts))).map_err(closed)?;
+            emit(Emit::Image(image)).map_err(closed)?;
+            sent += 1;
+        }
     }
-    Ok(Output { doc, pages: images.iter().map(png).collect() })
+    let source = Source { sha256: sha256_hex(bytes), kind: reader.kind(), pages, locked: reader.locked(), name: req.name.clone() };
+    let (doc, _) = stream.finish(&pipeline::Options { mode: req.mode, source });
+    account_for_pages(&doc, pages, sent)?;
+    refuse_unread(&doc, &ink)?;
+    Ok(doc)
+}
+
+fn page_event(i: u32, columns: Vec<model::Column>, rows: Vec<pipeline::PageRow>, flags: u32) -> Progress {
+    Progress::Page {
+        i,
+        columns: columns.into_iter().map(|c| EventColumn { key: c.key, header: c.header, role: c.role }).collect(),
+        rows: rows.into_iter().map(|r| EventRow { id: r.id, cells: r.cells.into_iter().map(|(col, raw)| EventCell { col, raw }).collect() }).collect(),
+        flags,
+    }
+}
+
+/// Every page of the input is in the document, once, in order, and its image was given out.
+/// Anything else is a failed conversion, never a shorter document.
+fn account_for_pages(doc: &Document, pages: u32, images: u32) -> Result<(), (String, String)> {
+    if let Some(k) = (0..pages as usize).find(|&k| doc.pages.get(k).is_none_or(|p| p.i != k as u32)) {
+        return Err(("internal".into(), format!("page {} of {pages} is missing from the document", k + 1)));
+    }
+    if doc.pages.len() != pages as usize || doc.source.pages != pages || images != pages {
+        return Err(("internal".into(), format!("{pages} pages, but {} in the document and {images} images", doc.pages.len())));
+    }
+    Ok(())
 }
 
 /// A missing reader, or a page with ink that gave nothing, or a document with nothing in it, is
 /// a failed conversion: never an empty successful document.
-fn refuse_unread(doc: &Document, images: &[image::GrayImage]) -> Result<(), (String, String)> {
+fn refuse_unread(doc: &Document, ink: &[bool]) -> Result<(), (String, String)> {
     if let Some(f) = doc.flags.iter().find(|f| f.reason == "pipe_engine_missing") {
         let arg = |k: &str| f.args.get(k).map_or("?", String::as_str);
         return Err(("no_engine".into(), format!("reader {} is not available (page {})", arg("slot"), arg("page"))));
     }
-    if let Some(i) = (0..images.len()).find(|&i| has_ink(&images[i]) && !page_has_content(doc, i as u32)) {
+    if let Some(i) = (0..ink.len()).find(|&i| ink[i] && !page_has_content(doc, i as u32)) {
         return Err(("no_text_read".into(), format!("page {} has ink but nothing was read", i + 1)));
     }
-    if !(0..images.len()).any(|i| page_has_content(doc, i as u32)) {
+    if !(0..ink.len()).any(|i| page_has_content(doc, i as u32)) {
         return Err(("no_text_read".into(), "nothing was read from the document".into()));
     }
     Ok(())
@@ -450,6 +520,8 @@ pub fn synthetic_scan_png() -> Vec<u8> {
     png(&g)
 }
 
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 fn frame(out: &mut impl Write, b: &[u8]) -> std::io::Result<()> {
     out.write_all(&(b.len() as u32).to_le_bytes())?;
     out.write_all(b)
@@ -463,51 +535,50 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// Child side: serve one request on stdio. Returns the process exit code.
 pub fn serve_stdio(lib_dir: &Path) -> i32 {
-    let mut input = Vec::new();
-    if std::io::stdin().lock().take(MAX_INPUT as u64 + 4096).read_to_end(&mut input).is_err() {
+    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+    serve(&mut stdin.lock(), &mut stdout.lock(), lib_dir, pdf::BatchLimit::DEFAULT)
+}
+
+/// [`serve_stdio`] on any pair of streams.
+fn serve(input: &mut impl Read, out: &mut impl Write, lib_dir: &Path, limit: pdf::BatchLimit) -> i32 {
+    let mut buf = Vec::new();
+    if input.take(MAX_INPUT as u64 + 4096).read_to_end(&mut buf).is_err() {
         return 2;
     }
-    let Some(nl) = input.iter().position(|b| *b == b'\n') else { return 2 };
-    let Ok(req) = serde_json::from_slice::<Request>(&input[..nl]) else { return 2 };
-    let bytes = &input[nl + 1..];
-    let mut out = std::io::stdout().lock();
+    let Some(nl) = buf.iter().position(|b| *b == b'\n') else { return 2 };
+    let Ok(req) = serde_json::from_slice::<Request>(&buf[..nl]) else { return 2 };
+    let bytes = &buf[nl + 1..];
     if let Some(p) = &req.probe {
         let r = Response::Probe { report: run_probe(p) };
-        let _ = frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default());
+        let _ = frame(out, &serde_json::to_vec(&r).unwrap_or_default());
         let _ = out.flush();
         return 0;
     }
     if bytes.len() > MAX_INPUT {
         let r = Response::Error { code: "too_big".into(), detail: String::new() };
-        let _ = frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default());
+        let _ = frame(out, &serde_json::to_vec(&r).unwrap_or_default());
         return 0;
     }
     // A panic is a failed conversion with a reason, not a dead worker with nothing to say.
+    // Images already given out mean nothing without a final answer.
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        convert_bytes_with(bytes, &req, lib_dir, &mut |ev| {
-            let _ = frame(&mut out, &serde_json::to_vec(&Response::Progress { ev }).unwrap_or_default());
-            let _ = out.flush();
+        convert_stream(bytes, &req, lib_dir, limit, &mut |e| {
+            match e {
+                Emit::Event(ev) => frame(out, &serde_json::to_vec(&Response::Progress { ev }).unwrap_or_default())?,
+                Emit::Image(png) => frame(out, &png)?,
+            }
+            out.flush()
         })
     }))
     .unwrap_or_else(|p| Err(("internal".to_string(), panic_text(p.as_ref()))));
-    match res {
-        Ok(o) => {
-            let r = Response::Ok { doc: Box::new(o.doc) };
-            if frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default()).is_err() {
-                return 3;
-            }
-            for p in &o.pages {
-                if frame(&mut out, p).is_err() {
-                    return 3;
-                }
-            }
-        }
-        Err((code, detail)) => {
-            let r = Response::Error { code, detail };
-            let _ = frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default());
-        }
+    let r = match res {
+        Ok(doc) => Response::Ok { doc: Box::new(doc) },
+        Err((code, detail)) => Response::Error { code, detail },
+    };
+    let answer = frame(out, &serde_json::to_vec(&r).unwrap_or_default()).and_then(|()| out.flush());
+    if answer.is_err() && matches!(r, Response::Ok { .. }) {
+        return 3;
     }
-    let _ = out.flush();
     0
 }
 
@@ -576,11 +647,13 @@ fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>>
 }
 
 /// Read the worker's stdout under the caps. Progress (before the answer) goes
-/// through the gate to `on_event`; returns the answer + image frames.
+/// through the gate to `on_event`; returns the answer followed by the page images,
+/// in the order they came, or nothing without an answer.
 fn read_output(r: &mut impl Read, max_pages: u32, on_event: &mut dyn FnMut(Progress)) -> Result<Vec<Vec<u8>>, (String, String)> {
     let bad = |m: String| ("internal".to_string(), m);
     let mut gate = ProgressGate::default();
-    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut answer: Option<Vec<u8>> = None;
+    let mut images: Vec<Vec<u8>> = Vec::new();
     let (mut count, mut total, mut cap) = (0usize, 0usize, OUTPUT_BASE);
     let over = || ("too_big".to_string(), "worker output over the limit".to_string());
     loop {
@@ -597,28 +670,35 @@ fn read_output(r: &mut impl Read, max_pages: u32, on_event: &mut dyn FnMut(Progr
         if count > MAX_FRAMES {
             return Err(bad("too many worker frames".into()));
         }
-        if frames.is_empty() {
-            match serde_json::from_slice::<Response>(&f) {
-                Ok(Response::Progress { ev }) => {
-                    if f.len() > MAX_PROGRESS_FRAME {
-                        return Err(bad("progress frame too large".into()));
-                    }
-                    gate.check(&ev).map_err(|m| bad(format!("worker progress refused: {m}")))?;
-                    if let Progress::Start { pages } = &ev {
-                        cap = output_cap((*pages).min(max_pages));
-                    }
-                    on_event(ev);
-                    continue;
-                }
-                Ok(_) => {}
-                Err(e) => return Err(bad(format!("worker answer: {e}"))),
+        if f.starts_with(PNG_SIGNATURE) {
+            if answer.is_none() && gate.pages.is_none() {
+                return Err(bad("worker page image before start".into()));
             }
-        } else if !f.starts_with(b"\x89PNG\r\n\x1a\n") {
+            images.push(f);
+            continue;
+        }
+        if answer.is_some() {
             return Err(bad("worker page image is not a PNG".into()));
         }
-        frames.push(f);
+        match serde_json::from_slice::<Response>(&f) {
+            Ok(Response::Progress { ev }) => {
+                if f.len() > MAX_PROGRESS_FRAME {
+                    return Err(bad("progress frame too large".into()));
+                }
+                gate.check(&ev).map_err(|m| bad(format!("worker progress refused: {m}")))?;
+                if let Progress::Start { pages } = &ev {
+                    cap = output_cap((*pages).min(max_pages));
+                }
+                on_event(ev);
+            }
+            Ok(_) => answer = Some(f),
+            Err(e) => return Err(bad(format!("worker answer: {e}"))),
+        }
     }
-    Ok(frames)
+    Ok(match answer {
+        Some(a) => std::iter::once(a).chain(images).collect(),
+        None => Vec::new(),
+    })
 }
 
 /// Run `exe --worker` sandboxed: send the request (+ bytes); progress events go
@@ -767,7 +847,16 @@ pub fn convert_in_child(exe: &Path, bytes: &[u8], req: &Request) -> Result<Outpu
 /// [`convert_in_child`] with streaming events and cancellation.
 pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: &mut dyn FnMut(Progress), cancel: &Cancel) -> Result<Output, (String, String)> {
     let internal = |d: String| ("internal".to_string(), d);
-    let (mut frames, _level) = run_child(exe, req, bytes, on_event, cancel)?;
+    // What the stream said on the way, to hold the answer to it.
+    let (mut announced, mut page_events) = (None, 0usize);
+    let mut on_event = |ev: Progress| {
+        match &ev {
+            Progress::Start { pages } => announced = Some(*pages as usize),
+            Progress::Page { .. } => page_events += 1,
+        }
+        on_event(ev);
+    };
+    let (mut frames, _level) = run_child(exe, req, bytes, &mut on_event, cancel)?;
     match serde_json::from_slice::<Response>(&frames[0]).map_err(|e| internal(e.to_string()))? {
         Response::Ok { doc } => {
             let doc = *doc;
@@ -778,6 +867,13 @@ pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: 
             let pages = frames.split_off(1);
             if pages.len() != doc.source.pages as usize || pages.len() != doc.pages.len() {
                 return Err(internal(format!("{} page images for {} pages", pages.len(), doc.source.pages)));
+            }
+            // Every page the worker announced came back, in order: none was lost on the way.
+            if announced != Some(pages.len()) || page_events != pages.len() {
+                return Err(internal(format!("{} pages announced, {page_events} reported, {} in the document", announced.unwrap_or(0), pages.len())));
+            }
+            if let Some(i) = doc.pages.iter().enumerate().position(|(i, p)| p.i != i as u32) {
+                return Err(internal(format!("page {} is out of place in the document", i + 1)));
             }
             // Headers only: the server decodes later, under the same limits.
             if let Some(i) = pages.iter().zip(&doc.pages).position(|(png, pg)| gray_png_size(png) != Some((pg.width, pg.height))) {
@@ -932,10 +1028,8 @@ mod tests {
         let t = model::build::table("t0", model::Shape::NoTotal, &[("a", model::Role::Amount)], &[&["1,000"]]);
         let mut d = model::build::doc(vec![t]);
         d.pages = vec![model::Page { i: 0, ..Default::default() }, model::Page { i: 1, ..Default::default() }];
-        let white = image::GrayImage::from_pixel(100, 100, image::Luma([255]));
-        let inked = image::GrayImage::from_pixel(100, 100, image::Luma([0]));
-        assert!(refuse_unread(&d, &[white.clone(), white.clone()]).is_ok(), "row 0 is on page 0; page 1 is blank");
-        let r = refuse_unread(&d, &[white, inked]);
+        assert!(refuse_unread(&d, &[false, false]).is_ok(), "row 0 is on page 0; page 1 is blank");
+        let r = refuse_unread(&d, &[false, true]);
         assert!(matches!(&r, Err((code, m)) if code == "no_text_read" && m.contains("page 2")), "{r:?}");
     }
 
@@ -1029,6 +1123,187 @@ mod tests {
         // A clean end right after a frame is fine.
         let s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
         assert!(read(s).0.is_ok());
+    }
+
+    /// Images come before the answer now; the parent hands back the answer first.
+    #[test]
+    fn images_may_come_before_the_answer_and_stay_in_order() {
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 2 }));
+        s.extend(progress(serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 })));
+        s.extend(frame_bytes(b"\x89PNG\r\n\x1a\nfirst"));
+        s.extend(progress(serde_json::json!({ "ev": "page", "i": 1, "columns": [], "rows": [], "flags": 0 })));
+        s.extend(frame_bytes(b"\x89PNG\r\n\x1a\nsecond"));
+        s.extend(json_frame(serde_json::json!({ "status": "error", "code": "corrupt", "detail": "" })));
+        let (r, got) = read(s);
+        let f = r.unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(f.len(), 3);
+        assert!(f[0].starts_with(b"{"), "the answer first");
+        assert!(f[1].ends_with(b"first") && f[2].ends_with(b"second"));
+    }
+
+    #[test]
+    fn images_without_an_answer_are_no_answer() {
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 2 }));
+        s.extend(frame_bytes(PNG));
+        assert!(read(s).0.unwrap().is_empty(), "a worker that died after some pages said nothing");
+    }
+
+    #[test]
+    fn an_image_before_start_is_refused() {
+        let (r, _) = read(frame_bytes(PNG));
+        assert!(r.is_err());
+    }
+
+    /// The images before the answer count against the same cap as those after it.
+    #[test]
+    fn the_output_cap_applies_to_images_before_the_answer() {
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 1 }));
+        let mut big = PNG.to_vec();
+        big.resize(OUTPUT_PER_PAGE, 0);
+        for _ in 0..(output_cap(1) / OUTPUT_PER_PAGE) + 1 {
+            s.extend(frame_bytes(&big));
+        }
+        assert!(matches!(read(s).0, Err((code, _)) if code == "too_big"));
+    }
+
+    #[test]
+    fn every_page_must_be_accounted_for() {
+        let t = model::build::table("t0", model::Shape::NoTotal, &[("a", model::Role::Amount)], &[&["1,000"]]);
+        let mut d = model::build::doc(vec![t]);
+        d.source.pages = 3;
+        d.pages = (0..3).map(|i| model::Page { i, ..Default::default() }).collect();
+        assert!(account_for_pages(&d, 3, 3).is_ok());
+        assert!(account_for_pages(&d, 3, 2).is_err(), "an image was not given out");
+        assert!(account_for_pages(&d, 4, 4).is_err(), "a page is not in the document");
+        let mut gap = d.clone();
+        gap.pages.remove(1);
+        let r = account_for_pages(&gap, 3, 3);
+        assert!(matches!(&r, Err((code, m)) if code == "internal" && m.contains("page 2")), "{r:?}");
+        let mut extra = d.clone();
+        extra.pages.push(model::Page { i: 3, ..Default::default() });
+        assert!(account_for_pages(&extra, 3, 3).is_err());
+        let mut short_source = d;
+        short_source.source.pages = 2;
+        assert!(account_for_pages(&short_source, 3, 3).is_err());
+    }
+
+    /// A PDF of ruled tables with a text layer: no reader needed. `bad` pages point nowhere.
+    fn table_pdf(pages: usize, bad: &[usize]) -> Vec<u8> {
+        let kid = |i: usize| if bad.contains(&i) { "9999 0 R".to_string() } else { format!("{} 0 R", 4 + 2 * i) };
+        let mut objs = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", (0..pages).map(kid).collect::<Vec<_>>().join(" ")),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let xs = [30, 120, 280];
+        for i in 0..pages {
+            let mut c = String::from("0.8 w\n");
+            for r in 0..=7 {
+                let y = 700 - 24 * r;
+                c += &format!("{} {y} m {} {y} l S\n", xs[0], xs[2]);
+            }
+            for x in xs {
+                c += &format!("{x} 700 m {x} {} l S\n", 700 - 24 * 7);
+            }
+            let mut text = |x: i32, y: i32, t: &str| c += &format!("BT /F1 9 Tf {x} {y} Td ({t}) Tj ET\n");
+            text(xs[0] + 6, 682, "No.");
+            text(xs[1] + 6, 682, "Amount");
+            for r in 0..6 {
+                let y = 682 - 24 * (r + 1);
+                text(xs[0] + 6, y, &(r + 1).to_string());
+                text(xs[1] + 6, y, &format!("{},{:03}.50", i + 1, 100 + r));
+            }
+            objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 800] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>", 5 + 2 * i));
+            objs.push(format!("<< /Length {} >>\nstream\n{c}\nendstream", c.len()));
+        }
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offs = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+        for o in offs {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+        out
+    }
+
+    fn pdfium_dir() -> Option<PathBuf> {
+        let name = if cfg!(windows) { "pdfium.dll" } else { "libpdfium.so" };
+        std::env::var_os("PDFIUM_DIR").map(PathBuf::from).filter(|d| d.join(name).is_file())
+    }
+
+    fn request_stream(bytes: &[u8]) -> Vec<u8> {
+        let mut v = serde_json::to_vec(&Request { name: Some("long.pdf".into()), mode: model::Mode::Fast, password: None, probe: None }).unwrap();
+        v.push(b'\n');
+        v.extend_from_slice(bytes);
+        v
+    }
+
+    /// The real protocol, end to end, without a process: what the worker writes is what the
+    /// parent's reader accepts, each page's event then its image, the answer last.
+    #[test]
+    fn a_long_document_streams_its_pages_as_they_finish() {
+        let Some(dir) = pdfium_dir() else {
+            eprintln!("skip: pdfium not found (set PDFIUM_DIR)");
+            return;
+        };
+        let bytes = table_pdf(7, &[]);
+        for limit in [pdf::BatchLimit { pages: 1, pixels: u64::MAX }, pdf::BatchLimit { pages: 3, pixels: u64::MAX }, pdf::BatchLimit::DEFAULT] {
+            let mut out = Vec::new();
+            assert_eq!(serve(&mut request_stream(&bytes).as_slice(), &mut out, &dir, limit), 0);
+            // In order on the wire: start, then event + image per page, then the answer.
+            let mut wire = out.as_slice();
+            let mut kinds = Vec::new();
+            while let Some(f) = read_frame(&mut wire, MAX_FRAME).unwrap() {
+                kinds.push(if f.starts_with(PNG_SIGNATURE) { 'i' } else { 'j' });
+            }
+            let want = format!("j{}j", "ji".repeat(7));
+            assert_eq!(kinds.into_iter().collect::<String>(), want, "{limit:?}");
+            let (frames, events) = read(out);
+            let frames = frames.unwrap();
+            let Ok(Response::Ok { doc }) = serde_json::from_slice::<Response>(&frames[0]) else { panic!("no document") };
+            assert_eq!(frames.len(), 8);
+            assert_eq!(doc.pages.len(), 7);
+            for (i, (png, p)) in frames[1..].iter().zip(&doc.pages).enumerate() {
+                assert_eq!(p.i, i as u32);
+                assert_eq!(gray_png_size(png), Some((p.width, p.height)), "image {i}");
+            }
+            // The streamed rows are the document's rows, under the same ids, page by page.
+            assert_eq!(events[0], Progress::Start { pages: 7 });
+            let strip = |ev: &Progress| match ev {
+                Progress::Page { i, columns, rows, .. } => Some((*i, columns.clone(), rows.clone())),
+                Progress::Start { .. } => None,
+            };
+            let streamed: Vec<_> = events.iter().filter_map(strip).collect();
+            let finished: Vec<_> = page_events(&doc).iter().filter_map(strip).collect();
+            assert_eq!(streamed, finished, "{limit:?}");
+            assert!(streamed.iter().all(|(_, c, r)| !c.is_empty() && r.len() >= 6), "every page has its table");
+        }
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_loaded_is_a_typed_error_after_the_pages_before_it() {
+        let Some(dir) = pdfium_dir() else { return };
+        let bytes = table_pdf(5, &[3]);
+        let mut out = Vec::new();
+        assert_eq!(serve(&mut request_stream(&bytes).as_slice(), &mut out, &dir, pdf::BatchLimit { pages: 2, pixels: u64::MAX }), 0);
+        let (frames, events) = read(out);
+        let frames = frames.unwrap();
+        assert_eq!(events[0], Progress::Start { pages: 5 });
+        // Pages 1 and 2 went out, then the batch holding page 4 failed.
+        assert_eq!(frames.len(), 3, "the answer and two images");
+        match serde_json::from_slice::<Response>(&frames[0]).unwrap() {
+            Response::Error { code, detail } => {
+                assert_eq!(code, "corrupt");
+                assert!(detail.contains("page 4"), "{detail}");
+            }
+            other => panic!("a document without page 4: {other:?}"),
+        }
     }
 
     #[cfg(unix)]
