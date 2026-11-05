@@ -12,6 +12,7 @@ pipeline.workspace = true
 platform.workspace = true
 worker.workspace = true
 numparse.workspace = true
+check-templates = { path = "../../checks/templates" }
 image.workspace = true
 axum.workspace = true
 tokio.workspace = true

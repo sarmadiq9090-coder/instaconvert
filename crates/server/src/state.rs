@@ -26,11 +26,14 @@ pub struct Settings {
     pub history: bool,
     /// Default export format id.
     pub format: String,
+    /// Learn the layouts the user reviews and use them as hints. Off by default: while off
+    /// the learned-layouts folder is neither written nor read.
+    pub learn_layouts: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: "auto".into(), theme: "auto".into(), mode: "fast".into(), review: true, history: true, format: "xlsx".into() }
+        Self { lang: "auto".into(), theme: "auto".into(), mode: "fast".into(), review: true, history: true, format: "xlsx".into(), learn_layouts: false }
     }
 }
 
@@ -221,10 +224,12 @@ impl AppState {
         getrandom::fill(&mut b).expect("OS random numbers");
         let launch_key = b.iter().map(|x| format!("{x:02x}")).collect();
         let (events, _) = tokio::sync::broadcast::channel(256);
-        Self {
+        let settings = Settings::load(&paths.settings);
+        let learn_layouts = settings.learn_layouts;
+        let st = Self {
             token,
             launch_key,
-            settings: Arc::new(RwLock::new(Settings::load(&paths.settings))),
+            settings: Arc::new(RwLock::new(settings)),
             paths,
             docs: Default::default(),
             worker_exe,
@@ -232,7 +237,30 @@ impl AppState {
             inbox: Default::default(),
             jobs: Default::default(),
             events,
+        };
+        if learn_layouts {
+            st.sync_learned(true);
         }
+        st
+    }
+
+    /// Learned layouts live here, in the local data folder and nowhere else.
+    pub fn templates_dir(&self) -> PathBuf {
+        self.paths.root.join("templates")
+    }
+
+    /// What the checks see: the stored layouts while the setting is on, none while it is
+    /// off (without touching the folder). Callers hold the settings lock.
+    pub fn sync_learned(&self, on: bool) {
+        let layouts = if on {
+            check_templates::learned::Store::open(self.templates_dir()).map(|s| s.list()).unwrap_or_else(|e| {
+                eprintln!("learned layouts not loaded: {e:?}");
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
+        check_templates::install_learned(layouts);
     }
 
     /// Send an event to every connected UI (dropped if none listens).

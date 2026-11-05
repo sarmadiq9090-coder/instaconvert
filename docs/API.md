@@ -3,9 +3,12 @@
 The server listens on `127.0.0.1:<port>` only. Every request must carry `Host: 127.0.0.1:<port>`
 or `localhost:<port>`; an `Origin`, if present, must be this server. Two per-launch secrets:
 
-- the **launch key**: `index.html` is served only at `/?k=<key>` (constant-time compare,
-  `Cache-Control: no-store`); any other request for the page gets a localized 403. The window
-  opens that URL; `--serve` prints `http://127.0.0.1:<port>/?k=<key> token=<token>`.
+- the **launch key** (`?k=`): 64 hex characters, new at every launch. `index.html` is served only
+  at `/?k=<key>` or `/index.html?k=<key>` (constant-time compare, `Cache-Control: no-store`); any
+  other request for the page, with no key or a wrong one, gets a 403 in plain text, Arabic and
+  English, without the token. Only the page needs the key: the other UI files are served without
+  it and carry no secret. The window opens that URL; `--serve` prints
+  `http://127.0.0.1:<port>/?k=<key> token=<token>`.
 - the **API token**: every `/api/` request carries `X-IC-Token` (the UI reads it from
   `<meta name="ic-token">`, injected into the page served with the key).
 
@@ -17,7 +20,7 @@ Each file in `crates/server/src/routes/` registers its router in `server::ROUTES
 |---|---|---|---|
 | GET | `/info` | | `{name, version, schema, lang, settings, exporters:[{id,ext}], features:[…], support_url, releases_url, accuracy, engines:[{id,slot,available}]}` |
 | GET | `/reasons` | | `{key: {ar, en}}` for every flag reason, Match bar line, column and exporter label |
-| GET / PUT | `/settings` | `Settings` | `{lang: auto\|ar\|en, theme: auto\|light\|dark, mode: fast\|accurate, review: bool, history: bool, format}` |
+| GET / PUT | `/settings` | `Settings` | `{lang: auto\|ar\|en, theme: auto\|light\|dark, mode: fast\|accurate, review: bool, history: bool, format, learn_layouts: bool}`. `learn_layouts` is off by default |
 | POST | `/convert?name=&mode=&stream=1` | raw file bytes; optional header `X-IC-Password` | `{id, doc}`; with `stream=1` (or `Accept: application/x-ndjson`) one JSON per line: `{ev:"start",job,pages}`, `{ev:"page",i,columns,rows,flags}`, `{ev:"done",id,doc}` or `{ev:"error",error}`. Errors `password`, `unsupported`, `corrupt`, `too_big`, `no_pdfium`, `sandbox`, `timeout`, `cancelled`, `internal`. The parent re-checks the worker's answer (own sha256, all checks re-run) before storing it |
 | POST | `/jobs/{id}/cancel` | | kills that conversion's worker (Job object); its stream ends with `{ev:"error",error:"cancelled"}` |
 | GET | `/docs/{id}` | | the canonical document (`instaconvert/doc@1`) |
@@ -28,6 +31,10 @@ Each file in `crates/server/src/routes/` registers its router in `server::ROUTES
 | POST | `/docs/{id}/user-edit` | `{target, raw}` (`t0/r3/amount`, `field/<key>`, `word/<page>/<i>`) | the updated document; the edit is recorded as a `user` flag (undo = reopen, which removes it) |
 | GET | `/docs/{id}/export/{fmt}?review=&lang=` | | the file, `Content-Disposition: attachment` |
 | POST | `/docs/{id}/save/{fmt}?review=&lang=` | | `{path, folder}`: saved under Documents\InstaConvert, never overwriting |
+| POST | `/docs/{id}/learn-layout` | | learn this document's layout, only on the user's request: `{learned: [Template], refused: n}`. 409 `learn_off` while the setting is off; 409 `{error: "open_flags", open: n}` until every flag is decided. An empty `learned` means nothing to learn (fewer than two printed headers, or a header with a digit) |
+| GET | `/docs/{id}/layout-hints` | | for showing only, nothing is applied: `{enabled, tables: [{table, template, source: learned\|bundled, dir, date_order, currency, roles: [{header, role}], confusables: [{role, pair, count}]}]}`. Off: `{enabled: false, tables: []}` |
+| GET / DELETE | `/layouts` | | `{enabled, items: [Template]}`; DELETE forgets them all: `{forgot: n}`. Off: GET answers `{enabled: false, items: []}`, DELETE 409 `learn_off` |
+| DELETE | `/layouts/{id}` | | forgets one layout: 204, or 404. Off: 409 `learn_off` |
 | GET / DELETE | `/history` | | local list `{id, name, at, rows, open, state, pages}`; DELETE clears it |
 | GET | `/inbox` · DELETE `/inbox/{id}` · POST `/inbox/{id}/convert?mode=` | | files handed over from Explorer, "Open with", the command line or a second launch (instance pipe) |
 | GET | `/events` | | `text/event-stream` of `{type: inbox\|update\|model\|focus, …}`; read with `fetch()` (token header) |
@@ -37,5 +44,12 @@ Each file in `crates/server/src/routes/` registers its router in `server::ROUTES
 | GET | `/report` | | text of a problem report (no document content) for fastkiwi.app/support |
 | GET | `/crashes` | | `{count, latest, support_url}` |
 | POST | `/open-exports` | | opens the export folder in Explorer |
+
+Learned layouts (`learn_layouts`) are stored as JSON in `<data folder>\templates` and nowhere else:
+column roles and folded headers, direction, date order, currency and confused-character counts,
+never a value. While the setting is off, no route reads or writes that folder and the checks do not
+see it. A learned layout gives hints and may raise `tpl_*` flags; it never changes a value and never
+clears a flag: a table is still checked against its bundled layout, and an open `tpl_*` flag stays
+open until the user decides it, even if the layout that raised it is switched off or forgotten.
 
 Images are fetched with the token and shown through `blob:` URLs (the CSP allows `img-src 'self' blob: data:`).

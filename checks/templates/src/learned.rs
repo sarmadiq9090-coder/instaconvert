@@ -26,6 +26,10 @@ const MAX_TEXT: usize = 80;
 /// Confused-character pairs kept per column (the most frequent).
 pub const MAX_CONFUSABLES: usize = 32;
 
+/// Shown in a flag's text instead of the hex id: the layout has no other name.
+const LEARNED_NAME_AR: &str = "تخطيطك المحفوظ";
+const LEARNED_NAME_EN: &str = "your saved layout";
+
 /// The fingerprint of a layout: direction + (role, folded header) per column. Two
 /// statements of the same layout share it whatever their values.
 pub fn fingerprint(table: &Table) -> String {
@@ -99,12 +103,21 @@ fn date_order_of(table: &Table) -> DateOrder {
     DateOrder::Dmy
 }
 
+/// A printed header with a digit may be a data row read as a header: an amount or a date.
+fn may_be_a_value(header: &str) -> bool {
+    header.chars().any(|c| numparse::digit_value(c).is_some())
+}
+
 /// One template per table that has at least two printed headers. Uses only layout
-/// facts and the user's decisions; never a value.
+/// facts and the user's decisions; never a value. Nothing from a document with an open
+/// flag (it is not reviewed yet), nor from a table whose headers may hold values.
 pub fn learn(doc: &Document) -> Vec<Template> {
     let mut out = Vec::new();
+    if doc.flags.iter().any(model::Flag::is_open) {
+        return out;
+    }
     for t in &doc.tables {
-        if t.columns.iter().filter(|c| c.header.is_some()).count() < 2 {
+        if t.columns.iter().filter(|c| c.header.is_some()).count() < 2 || t.columns.iter().filter_map(|c| c.header.as_deref()).any(may_be_a_value) {
             continue;
         }
         let mut columns: Vec<ColumnTemplate> = t
@@ -133,8 +146,8 @@ pub fn learn(doc: &Document) -> Vec<Template> {
         }
         out.push(Template {
             id: fingerprint(t),
-            name_ar: String::new(),
-            name_en: String::new(),
+            name_ar: LEARNED_NAME_AR.into(),
+            name_en: LEARNED_NAME_EN.into(),
             dir: t.dir,
             shape: Some(t.shape),
             date_order: date_order_of(t),
@@ -422,6 +435,24 @@ mod tests {
         let mut other = reviewed();
         other.tables[0].rows[1].cells[2].raw = "شركة أخرى".into();
         assert_eq!(learn(&other)[0].id, t.id);
+    }
+
+    #[test]
+    fn nothing_is_learned_from_an_unreviewed_document() {
+        let mut d = reviewed();
+        d.flags.push(model::Flag::new("numbers", "num_x").on_table("t0"));
+        assert!(learn(&d).is_empty(), "an open flag: not reviewed yet");
+        d.flags[0].status = model::FlagStatus::Kept;
+        assert_eq!(learn(&d).len(), 1, "decided: reviewed");
+    }
+
+    #[test]
+    fn a_data_row_read_as_headers_is_not_stored() {
+        for header in ["250,000", "٢٥٠", "03/01/2026"] {
+            let mut d = reviewed();
+            d.tables[0].columns[3].header = Some(header.into());
+            assert!(learn(&d).is_empty(), "{header}");
+        }
     }
 
     #[test]

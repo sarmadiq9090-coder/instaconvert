@@ -267,6 +267,8 @@ button.thumb { border: 0; cursor: pointer; font: inherit; }
 .rv-filter b.warn { background: var(--warn-soft); color: var(--warn); }
 .rv-filter b.ok { background: var(--ok-soft); color: var(--ok); }
 .tpane .search { width: 190px; color: var(--text); }
+.rv-layout { flex: none; }
+.rv-layout button { white-space: nowrap; }
 .grid td.empty { text-align: center; color: var(--text-3); height: 60px; }
 .grid th.chk, .grid td.chk { width: 36px; }
 .grid td.flag .fl { direction: ltr; }

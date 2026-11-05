@@ -1,12 +1,13 @@
 // Settings: language (follow Windows / ar / en), theme (follow Windows / light / dark),
-// default reading mode, Review sheet default, history on/off + clear, shortcuts, about.
+// default reading mode, Review sheet default, history on/off + clear, learned layouts on/off +
+// forget, shortcuts, about.
 // Every change is PUT to /api/app/settings at once (the server validates and saves).
 // Cross-feature: emits "settings" (main.js applies the theme) and "relabel" (language);
 // review.showShortcuts(); home/modes.js syncNavPrivacy().
 import { api } from "../../core/api.js";
 import { state, emit, on } from "../../core/state.js";
 import { registerStrings, setLang, t, n } from "../../core/i18n.js";
-import { h, toast } from "../../core/dom.js";
+import { h, toast, modal } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
 import { showShortcuts } from "../review/review.js";
 import { syncNavPrivacy } from "../home/modes.js";
@@ -41,8 +42,23 @@ function seg(name, value, options) {
       ic ? h("span", { html: icon(ic) }) : null, t(label))));
 }
 
+const SWITCH_LABEL = { review: "se_review", history: "se_history_on", learn_layouts: "se_learn" };
+
 function sw(key, on) {
-  return h("button", { class: `ex-switch${on ? " on" : ""}`, role: "switch", "aria-checked": String(on), "aria-label": t(`se_${key === "review" ? "review" : "history_on"}`), onclick: () => save({ [key]: !on }) });
+  return h("button", { class: `ex-switch${on ? " on" : ""}`, role: "switch", "aria-checked": String(on), "aria-label": t(SWITCH_LABEL[key]), onclick: () => save({ [key]: !on }) });
+}
+
+async function forgetLayouts() {
+  const ok = await modal((box, close) => box.append(h("h2", {}, t("se_learn_forget")), h("p", {}, t("se_learn_forget_q")),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, t("common_cancel")), h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, t("se_learn_forget")))));
+  if (!ok) return;
+  try {
+    await api.del("/layouts");
+    toast(t("se_learn_forgot"));
+    render();
+  } catch (e) {
+    toast(t("se_learn_forget_failed", { e: e.message }), true);
+  }
 }
 
 function row(title, desc, ctl) {
@@ -53,6 +69,8 @@ async function render() {
   if (!root || !state.settings) return;
   const s = state.settings, info = state.info;
   const crashes = await api.get("/crashes").catch(() => ({ count: 0 }));
+  // Off: not even asked for (the server would not read them anyway).
+  const layouts = s.learn_layouts ? await api.get("/layouts").catch(() => null) : null;
   root.textContent = "";
   root.append(
     h("div", { class: "hello" }, h("div", {}, h("h1", {}, t("se_title")), h("p", {}, t("se_sub")))),
@@ -63,7 +81,11 @@ async function render() {
     h("section", { class: "se-card" },
       row(t("se_review"), t("se_review_d"), sw("review", s.review)),
       row(t("se_history_on"), t("se_history_d"), h("div", { class: "se-ctl" },
-        h("button", { class: "btn subtle sm", onclick: () => ctx.show("history") }, t("nav_history")), sw("history", s.history)))),
+        h("button", { class: "btn subtle sm", onclick: () => ctx.show("history") }, t("nav_history")), sw("history", s.history))),
+      row(t("se_learn"), t("se_learn_d"), h("div", { class: "se-ctl" },
+        layouts ? h("small", {}, t("se_learn_n", { n: n(layouts.items.length) })) : null,
+        layouts && layouts.items.length ? h("button", { class: "btn subtle sm", onclick: forgetLayouts }, t("se_learn_forget")) : null,
+        sw("learn_layouts", s.learn_layouts)))),
     h("section", { class: "se-card" },
       row(t("se_keys"), null, h("button", { class: "btn", onclick: () => showShortcuts() }, h("span", { html: icon("keyboard") }), " ", t("se_keys_show"), " ", h("kbd", {}, "F1")))),
     h("section", { class: "se-card about" },
