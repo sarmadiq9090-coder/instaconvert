@@ -1,6 +1,6 @@
 //! Turning pages into tables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use image::GrayImage;
 use layout::{Grid, deskew_angle, detect, rotate, tight_ink};
@@ -222,7 +222,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         // Digits: Western unless an Indic reader parses clearly more numeric cells.
         prof(p.i, "header+roles", t);
         let t = std::time::Instant::now();
-        let digits = if text_layer { Script::Western } else { detect_digits(&img, p, g, &order, &roles, &boxes, first) };
+        let (digits, cache) = if text_layer { (Script::Western, ReadCache::new()) } else { detect_digits(&img, p, g, &order, &roles, &boxes, first) };
         if digits == Script::Both {
             flags.push(Flag::new("pipeline", "pipe_digits_mixed").arg("page", p.i + 1).warn());
         }
@@ -232,8 +232,14 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         let mut cols_reads: Vec<Vec<Vec<Read>>> = Vec::new();
         for (li, &c) in order.iter().enumerate() {
             let cells: Vec<(usize, usize)> = (first..g.rows()).map(|r| (r, c)).collect();
-            let (reads, m) = read_cells(&cells, roles[li], digits);
+            // Cells read during script detection are not read again (money columns only:
+            // detection read exactly those, with the same role and readers).
+            let cached = |rc: &(usize, usize)| if roles[li].is_money() { cache.get(rc) } else { None };
+            let todo: Vec<(usize, usize)> = cells.iter().copied().filter(|rc| cached(rc).is_none()).collect();
+            let (fresh, m) = read_cells(&todo, roles[li], digits);
             missing.extend(m);
+            let mut fresh = fresh.into_iter();
+            let reads: Vec<Vec<Read>> = cells.iter().map(|rc| cached(rc).cloned().unwrap_or_else(|| fresh.next().unwrap_or_default())).collect();
             cols_reads.push(reads);
         }
         prof(p.i, "read columns", t);
@@ -330,9 +336,23 @@ pub(crate) enum Script {
     Both,
 }
 
-fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles: &[Role], boxes: &[Vec<Option<[u32; 4]>>], first: usize) -> Script {
-    let (Some(_), Some(_)) = (model::engine(Slot::IndicA), model::engine(Slot::NumA)) else { return Script::Western };
+/// Reads made while choosing the script, by grid (row, col), in the order the column pass
+/// would make them for the chosen script. The column pass reuses them (same boxes, same
+/// role, same readers: the same text), so no cell is read twice.
+type ReadCache = HashMap<(usize, usize), Vec<Read>>;
+
+fn detect_digits(
+    img: &GrayImage,
+    p: &PageData,
+    g: &Grid,
+    order: &[usize],
+    roles: &[Role],
+    boxes: &[Vec<Option<[u32; 4]>>],
+    first: usize,
+) -> (Script, ReadCache) {
+    let (Some(_), Some(_)) = (model::engine(Slot::IndicA), model::engine(Slot::NumA)) else { return (Script::Western, ReadCache::new()) };
     let mut jobs = Vec::new();
+    let mut at: Vec<(usize, usize)> = Vec::new();
     for (li, &c) in order.iter().enumerate() {
         if !roles[li].is_money() {
             continue;
@@ -340,6 +360,7 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
         for r in first..g.rows() {
             if let Some(b) = boxes[r][c] {
                 jobs.push(CellJob { idx: jobs.len(), bbox: b, role: roles[li] });
+                at.push((r, c));
             }
             if jobs.len() >= 12 {
                 break;
@@ -347,16 +368,18 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
         }
     }
     if jobs.is_empty() {
-        return Script::Western;
+        return (Script::Western, ReadCache::new());
     }
     let n = jobs.len();
     // Western agreement counts only confident reads: Western readers forced onto Indic
     // glyphs (the digit mask) lose confidence even when they happen to agree.
     let digits_of = |s: &str| -> String { s.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect() };
-    let score = |a: Slot, b: Slot, d: Digits, min_p: f32| -> usize {
+    // Returns the agreement count and, when both readers ran without failure, their reads.
+    let score = |a: Slot, b: Slot, d: Digits, min_p: f32| -> (usize, Option<Vec<Vec<Read>>>) {
         let ra = read::run(&[a], p.i, p.dpi, img, &jobs, d);
         let rb = read::run(&[b], p.i, p.dpi, img, &jobs, d);
-        ra.by_cell
+        let n = ra
+            .by_cell
             .iter()
             .zip(&rb.by_cell)
             .filter(|(x, y)| match (x.first(), y.first()) {
@@ -366,7 +389,34 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
                 }
                 _ => false,
             })
-            .count()
+            .count();
+        let ok = ra.missing.is_empty() && rb.missing.is_empty() && ra.by_cell.len() >= jobs.len() && rb.by_cell.len() >= jobs.len();
+        let reads = ok.then(|| {
+            ra.by_cell
+                .into_iter()
+                .zip(rb.by_cell)
+                .map(|(mut x, mut y)| {
+                    x.append(&mut y);
+                    x
+                })
+                .collect()
+        });
+        (n, reads)
+    };
+    // Cache only cells where every pass produced exactly one read per reader.
+    let cache_of = |passes: &[&Option<Vec<Vec<Read>>>]| -> ReadCache {
+        let mut c = ReadCache::new();
+        for (i, rc) in at.iter().enumerate() {
+            let mut v: Vec<Read> = Vec::new();
+            for p in passes {
+                match p {
+                    Some(all) if all[i].len() == 2 => v.extend(all[i].iter().cloned()),
+                    _ => return ReadCache::new(),
+                }
+            }
+            c.insert(*rc, v);
+        }
+        c
     };
     // Shape probe: the Arabic text reader (unmasked; it knows ٠-٩ ٫ ٬) on a few sampled
     // number cells. Any Arabic-Indic digit or Arabic letter means Indic shapes are present.
@@ -386,23 +436,24 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
         || pr.by_cell.iter().flatten().any(|r| {
             r.raw.chars().any(|c| ('\u{0660}'..='\u{066C}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c) || ('\u{0621}'..='\u{064A}').contains(&c))
         });
-    let sw = score(Slot::NumA, Slot::NumB, Digits::Western, 0.9);
+    let (sw, rw) = score(Slot::NumA, Slot::NumB, Digits::Western, 0.9);
     // Western shortcut (the Indic readers never start): no Indic shapes and the Western
     // readers agree confidently on most sampled cells.
     if !indic_shapes && sw * 4 >= n * 3 {
-        return Script::Western;
+        return (Script::Western, cache_of(&[&rw]));
     }
     // The Indic pair is not masked (its whole vocabulary is digits): agreement alone counts.
-    let si = score(Slot::IndicA, Slot::IndicB, Digits::Indic, 0.0);
+    let (si, ri) = score(Slot::IndicA, Slot::IndicB, Digits::Indic, 0.0);
     if std::env::var_os("INSTACONVERT_PROFILE").is_some() {
         eprintln!("profile page {} script: n={n} western={sw} indic={si} indic_shapes={indic_shapes}", p.i + 1);
     }
     if si > sw && sw * 2 < n {
-        Script::Indic
+        (Script::Indic, cache_of(&[&ri]))
     } else if sw > si && si * 2 < n && !indic_shapes {
-        Script::Western
+        (Script::Western, cache_of(&[&rw]))
     } else {
-        Script::Both
+        // Same order as the column pass for `Both`: Indic pair first, then Western.
+        (Script::Both, cache_of(&[&ri, &rw]))
     }
 }
 

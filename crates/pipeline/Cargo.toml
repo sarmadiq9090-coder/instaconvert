@@ -26,6 +26,7 @@ check-balance = { path = "../../checks/balance" }
 engine-ppocr = { path = "../../engines/ppocr" }
 engine-indic-digits = { path = "../../engines/indic-digits" }
 serde_json.workspace = true
+ocr-common = { path = "../../engines/ocr-common" }
 
 [lints]
 workspace = true
