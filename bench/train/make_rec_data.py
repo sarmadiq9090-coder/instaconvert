@@ -8,7 +8,7 @@ writes OUT_DIR/SPLIT/{img/<id>.png, labels.jsonl}. Crops are stored resized to h
 Labels are NORMALISED text (normalise() below): tatweel and tashkeel are rendered on the image
 but never part of the label; hamza forms, ة/ه and ى/ي are kept exactly.
 """
-import argparse, json, os, pathlib, random, sys
+import argparse, json, math, os, pathlib, random, re, sys
 import numpy as np
 from PIL import Image
 
@@ -26,6 +26,15 @@ H, MAX_RATIO = 48, 20
 def normalise(s):
     s = "".join(c for c in s if c != "ـ" and c not in TASHKEEL and c != "ٰ")
     return " ".join(s.split())
+
+
+DOTS = set("حجخرزثتدذبنيفقسشصضطظعغ")
+TAGS = {  # --boost tags besides kinds (hard-example mining by glyph content)
+    "indic": lambda t: any("٠" <= c <= "٩" for c in t),
+    "dots": lambda t: sum(c in DOTS for c in t) >= 4,                         # ح/ج/خ ر/ز ث/ت د/ذ …
+    "zeros": lambda t: re.search(r"[0٠][.,٫٬]?[0٠](?![0-9٠-٩])", t) is not None,  # trailing zeros
+    "bidi": lambda t: has_arabic(t) and re.search(r"[A-Za-z0-9٠-٩]", t) is not None,  # mixed-direction lines
+}
 
 
 def decorate(text, rng):
@@ -106,7 +115,7 @@ def job(args):
             its = items(doc)
         # numbers, dates and fields are what must never be silently wrong: oversample them
         wts = [3 if k in ("amount", "date", "field") else 2 if k in ("serial", "ref") else 1 for _, k, _ in its]
-        wts = [w * boost.get(k, 1) * (boost.get("indic", 1) if any("٠" <= c <= "٩" for c in t) else 1)
+        wts = [w * boost.get(k, 1) * math.prod(boost.get(tag, 1) for tag, f in TAGS.items() if f(t))
                for w, (t, k, _) in zip(wts, its)]
         for text, kind, btype in rng.choices(its, wts, k=min(len(its), rng.randint(2, 5))):
             fonts = F.covering(pool, text, lang, rng)
@@ -138,7 +147,7 @@ def main():
     ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
     ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
-    ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (kind or 'indic')")
+    ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (a kind, or a TAGS name)")
     a = ap.parse_args()
     boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
     if a.split != "train" and (boost or a.start):
