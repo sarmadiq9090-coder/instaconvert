@@ -94,6 +94,20 @@ fn compare(text: &str, figures: Money, figures_raw: &str, cur: Option<&str>, at:
     };
     let sign = if figures.minor < 0 { -1 } else { 1 };
     let Ok(major) = i128::try_from(w.major) else { return vec![unreadable()] };
+    // When the subunits cannot be placed (currency unknown or unclear, or subunits that do
+    // not fit), the whole units can still be compared: report that too, never stop early.
+    let whole_units = |out: &mut Vec<Flag>| {
+        let int = figures.minor.abs() / 10i128.pow(u32::from(figures.scale));
+        if int != major {
+            let v = Money::new(sign * major, 0);
+            out.push(
+                flag("words_mismatch")
+                    .arg("words_value", numparse::show_like(figures_raw, v))
+                    .arg("figures", figures_raw)
+                    .arg("in_words", money_words(figures, cur, Lang::Ar).unwrap_or_default()),
+            );
+        }
+    };
     let v = match w.minor {
         // Whole units only: no decimals to show ("1,600,000", not "1,600,000.000").
         None => Money::new(sign * major, 0),
@@ -103,16 +117,22 @@ fn compare(text: &str, figures: Money, figures_raw: &str, cur: Option<&str>, at:
             let d = match unit {
                 Some(u) => u.sub_digits().map(|d| d as u8),
                 None if !w.currency_named => Some(figures.scale),
-                None => return out,
+                None => None,
             };
             let Some(d) = d else {
-                out.push(unreadable());
+                if w.currency_named && unit.is_none() {
+                    // Already flagged as unknown/unclear currency.
+                } else {
+                    out.push(unreadable());
+                }
+                whole_units(&mut out);
                 return out;
             };
             let k = 10i128.pow(u32::from(d));
             let Ok(minor) = i128::try_from(minor) else { return vec![unreadable()] };
             if minor >= k {
                 out.push(flag("words_subunit").arg("minor", minor).arg("limit", k - 1));
+                whole_units(&mut out);
                 return out;
             }
             let Some(m) = major.checked_mul(k).and_then(|x| x.checked_add(minor)) else { return vec![unreadable()] };
@@ -256,8 +276,19 @@ mod tests {
         assert_eq!(invoice("100", "مائة ريال", None), vec!["words_currency_ambiguous"]);
         assert!(invoice("100", "مائة ريال", Some("SAR")).is_empty(), "the figures settle it");
         // Subunits that do not fit are not carried into the units.
-        assert_eq!(invoice("101.50", "مائة ريال سعودي ومائة وخمسون هللة", Some("SAR")), vec!["words_subunit"]);
+        // 100 riyals in words vs 101 in figures: the whole units are compared too.
+        assert_eq!(invoice("101.50", "مائة ريال سعودي ومائة وخمسون هللة", Some("SAR")), vec!["words_subunit", "words_mismatch"]);
+        assert_eq!(invoice("100.50", "مائة ريال سعودي ومائة وخمسون هللة", Some("SAR")), vec!["words_subunit"]);
         assert_eq!(invoice("1,000", "Twelve Hundred Dinars", Some("IQD")), vec!["words_unreadable"]);
+    }
+
+    /// Currency trouble plus subunits: the whole units are still compared.
+    #[test]
+    fn currency_problems_do_not_hide_the_amount() {
+        assert_eq!(invoice("100.50", "مائتا روبية وخمسون بيسة", Some("SAR")), vec!["words_currency_unknown", "words_mismatch"]);
+        assert_eq!(invoice("100.50", "مائة روبية وخمسون بيسة", Some("SAR")), vec!["words_currency_unknown"]);
+        assert_eq!(invoice("100.500", "مائتا دينار وخمسون فلساً", None), vec!["words_currency_ambiguous", "words_mismatch"]);
+        assert_eq!(invoice("101.50", "مائتا ريال سعودي ومائة وخمسون هللة", Some("SAR")), vec!["words_subunit", "words_mismatch"]);
     }
 
     #[test]

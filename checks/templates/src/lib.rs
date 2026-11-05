@@ -71,10 +71,14 @@ pub struct Template {
     /// The reader once had these columns mirrored.
     #[serde(default)]
     pub mirrored: bool,
-    /// When this PC last learned from (used) this layout, Unix seconds; 0 = never
-    /// (bundled, imported). Breaks ties between layouts that fit equally well.
+    /// When this PC last learned from (used) this layout, Unix seconds. Missing (older
+    /// files, bundled, imported) = 0 = the oldest. Breaks ties between equal fits.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub last_used: u64,
+    /// Came from a file someone gave the user and not used here since: it never wins a
+    /// tie against the user's own layouts, however old theirs are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -140,9 +144,18 @@ pub fn install_learned(ts: Vec<Template>) {
 /// fail validation and freeze it.
 pub const MAX_HEADER_CHARS: usize = 80;
 
-/// Folded, single-spaced text for comparing headers, cut to [`MAX_HEADER_CHARS`].
+/// Folded, single-spaced text for comparing headers, at most [`MAX_HEADER_CHARS`]. A
+/// longer header keeps its start plus "#" and a short hash of the whole text, so two
+/// long headers that share their first 80 characters never collide.
 pub fn norm(s: &str) -> String {
-    fold(s).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_HEADER_CHARS).collect::<String>().trim_end().to_string()
+    use sha2::{Digest, Sha256};
+    let full = fold(s).split_whitespace().collect::<Vec<_>>().join(" ");
+    if full.chars().count() <= MAX_HEADER_CHARS {
+        return full;
+    }
+    let hash: String = Sha256::digest(full.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let head: String = full.chars().take(MAX_HEADER_CHARS - 9).collect();
+    format!("{}#{hash}", head.trim_end())
 }
 
 /// How well `t` fits `table` by its printed headers: (matched columns, all columns).
@@ -158,8 +171,9 @@ fn header_score(t: &Template, table: &Table) -> Option<(usize, usize)> {
 }
 
 /// The template a table follows: all known headers match a column of it. Learned
-/// templates win over bundled ones (they are this user's own layouts), then the most
-/// recently used, then the smaller id: the same table always gets the same layout.
+/// templates win over bundled ones, the user's own over imported ones, then the most
+/// recently used (missing = oldest), then the smaller id: the same table always gets
+/// the same layout.
 pub fn match_table(table: &Table) -> Option<Template> {
     let learned = LEARNED.read().map(|g| g.clone()).unwrap_or_default();
     learned
@@ -167,7 +181,9 @@ pub fn match_table(table: &Table) -> Option<Template> {
         .map(|t| (true, t))
         .chain(bundled().iter().map(|t| (false, t)))
         .filter_map(|(mine, t)| {
-            header_score(t, table).filter(|(hit, known)| hit == known).map(|(hit, _)| ((hit, mine, t.last_used, std::cmp::Reverse(t.id.clone())), t))
+            header_score(t, table)
+                .filter(|(hit, known)| hit == known)
+                .map(|(hit, _)| ((hit, mine, !t.imported, t.last_used, std::cmp::Reverse(t.id.clone())), t))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, t)| t.clone())
@@ -360,5 +376,34 @@ mod tests {
         }
         install_learned(Vec::new());
         assert_eq!(match_table(&t).map(|x| x.id).as_deref(), Some("ar-balance-debit-credit"));
+    }
+
+    #[test]
+    fn long_headers_keep_their_difference() {
+        let base = "تفاصيل العملية ".repeat(8);
+        let (a, b) = (norm(&format!("{base} الأولى")), norm(&format!("{base} الثانية")));
+        assert_ne!(a, b, "same first 80 characters, different headers");
+        assert!(a.chars().count() <= MAX_HEADER_CHARS && b.chars().count() <= MAX_HEADER_CHARS);
+        assert_eq!(norm(&format!("{base} الأولى")), a, "stable");
+        assert_eq!(norm("  التاريخ  "), "التاريخ", "short headers unchanged");
+    }
+
+    /// An imported layout never beats the user's own, even one saved before last_used
+    /// existed (missing = oldest).
+    #[test]
+    fn imports_do_not_win_ties() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = statement(&HEADERS, &ROLES);
+        let mut mine = parse_bundled(BUNDLED.iter().find(|(f, _)| f.starts_with("ar-balance")).unwrap().1).unwrap();
+        mine.id = "u-z-mine".into();
+        mine.last_used = 0;
+        let mut theirs = mine.clone();
+        theirs.id = "u-a-theirs".into();
+        theirs.imported = true;
+        for order in [vec![mine.clone(), theirs.clone()], vec![theirs.clone(), mine.clone()]] {
+            install_learned(order);
+            assert_eq!(match_table(&t).map(|x| x.id).as_deref(), Some("u-z-mine"));
+        }
+        install_learned(Vec::new());
     }
 }

@@ -143,6 +143,7 @@ pub fn learn(doc: &Document) -> Vec<Template> {
             columns,
             mirrored: t.mirrored,
             last_used: 0,
+            imported: false,
         });
     }
     out
@@ -166,6 +167,8 @@ fn merge(old: &mut Template, new: Template) {
     }
     old.dir = new.dir;
     old.last_used = old.last_used.max(new.last_used);
+    // Learned on this PC: no longer just someone else's file.
+    old.imported &= new.imported;
     old.mirrored |= new.mirrored;
     old.date_order = new.date_order;
     if new.currency.is_some() {
@@ -288,6 +291,7 @@ impl Store {
         let mut t = decode(bytes)?;
         t.id = template_fingerprint(&t);
         t.last_used = 0;
+        t.imported = true;
         for c in &mut t.columns {
             for n in c.confusables.values_mut() {
                 *n = (*n).min(IMPORT_MAX_COUNT);
@@ -433,7 +437,7 @@ mod tests {
         let bytes = s.export(&saved[0].id).unwrap();
         let other = Store::open(tmp("other")).unwrap();
         let imported = other.import(&bytes).unwrap();
-        assert_eq!(imported, Template { last_used: 0, ..again[0].clone() }, "same layout; an import is not a use");
+        assert_eq!(imported, Template { last_used: 0, imported: true, ..again[0].clone() }, "same layout; an import is not a use");
         // The check sees installed templates: the learned one matches its own layout.
         crate::install_learned(other.list());
         assert_eq!(crate::match_table(&reviewed().tables[0]).map(|t| t.id), Some(imported.id.clone()));
