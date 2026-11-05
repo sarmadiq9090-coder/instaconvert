@@ -41,7 +41,7 @@ jobs:
           tool: cargo-deny@0.18
       - run: cargo deny check licenses bans sources
       # The Explorer menu DLL is its own workspace (packaging/shell-ext): same licence rules.
-      - run: cargo deny --manifest-path packaging/shell-ext/Cargo.toml check --config deny.toml licenses bans sources
+      - run: cargo deny --manifest-path packaging/shell-ext/Cargo.toml check --config "$GITHUB_WORKSPACE/deny.toml" licenses bans sources
 
   linux:
     runs-on: ubuntu-latest
