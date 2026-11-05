@@ -175,6 +175,7 @@ fn ids_are_frozen() {
     assert_eq!(ids::DATA_DIR, "InstaConvert");
     assert_eq!(SCHEMA, "instaconvert/doc@1");
     assert_eq!(ids::APPCONTAINER, "FastKiwi.InstaConvert.Worker");
+    assert_eq!(ids::WORKER_EXE, "instaconvert-worker.exe");
     assert_eq!(ids::SHELL_CLSID, "{44161E1D-BD2A-4125-92BC-4C063ADC9DDB}");
     assert_eq!(ids::STARTUP_TASK, "InstaConvertStartup");
 }

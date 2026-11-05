@@ -31,7 +31,7 @@ and the original is always shown next to any fix.
 
 All in `crates/model/src/registry.rs` (`model::ids`) and `model::SCHEMA`:
 repo `sarmadiq9090-coder/instaconvert`; `instaconvert.exe` (`--worker`, `--cli`, `--serve`,
-`--selftest`); `instaconvert-shell.dll`; data `%LOCALAPPDATA%\InstaConvert\` (override
+`--selftest`); `instaconvert-worker.exe` (GUI-free sandboxed worker); `instaconvert-shell.dll`; data `%LOCALAPPDATA%\InstaConvert\` (override
 `INSTACONVERT_DATA_DIR`); mutex `Local\FastKiwi.InstaConvert.SingleInstance`; pipe
 `\\.\pipe\FastKiwi.InstaConvert.<SID>`; schema `instaconvert/doc@1`; MSIX test identity
 `FastKiwi.InstaConvert.Test`; AppContainer `FastKiwi.InstaConvert.Worker`; Explorer menu CLSID

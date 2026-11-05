@@ -17,6 +17,9 @@ use crate::{CropRef, Document, Flag, Read, Role};
 pub mod ids {
     pub const REPO: &str = "sarmadiq9090-coder/instaconvert";
     pub const EXE: &str = "instaconvert.exe";
+    /// The GUI-free sandboxed worker (no user32/gdi32/WebView2), spawned by full path from the
+    /// exe folder. `instaconvert.exe --worker` stays accepted for compatibility.
+    pub const WORKER_EXE: &str = "instaconvert-worker.exe";
     pub const DATA_DIR: &str = "InstaConvert";
     pub const DATA_ENV: &str = "INSTACONVERT_DATA_DIR";
     pub const MUTEX: &str = "Local\\FastKiwi.InstaConvert.SingleInstance";
