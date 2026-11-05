@@ -33,6 +33,11 @@ pub(crate) static REASONS: &[model::Reason] = &[
     model::Reason {
         key: "pipe_text_unclear", ar: "النص «{raw}» غير واضح؛ قارنه بالأصل", en: "The text “{raw}” is unclear; compare it with the original"
     },
+    model::Reason {
+        key: "pipe_text_stamp",
+        ar: "نص تحت ختم في الصفحة {page}: «{raw}»؛ لم يُخمَّن، قارنه بالأصل",
+        en: "Text under a stamp on page {page}: “{raw}”; not guessed, compare it with the original",
+    },
     model::Reason { key: "pipe_total_issue", ar: "المجموع المطبوع «{raw}» غير واضح", en: "The printed total “{raw}” is unclear" },
 ];
 
@@ -40,8 +45,9 @@ pub(crate) static REASONS: &[model::Reason] = &[
 static PIPE_REASONS: &[model::Reason] = REASONS;
 
 /// Below this minimum character probability an OCR'd text cell is flagged.
-/// Calibrated on the synthetic calib split (crates/pipeline/examples/ocr_gate.rs).
-pub const TAU_TEXT: f32 = 0.80;
+/// Calibrated on the synthetic calib split (ocr_gate `text_right_p_below`, 2026-11-05):
+/// 0.90 flags 25 of ~270 right cells and catches 4 of 7 wrong ones (dot confusions).
+pub const TAU_TEXT: f32 = 0.90;
 
 /// One page as delivered by the PDF/image stage.
 pub struct PageData {
@@ -66,6 +72,8 @@ struct PCell {
 
 struct PTable {
     page: u32,
+    /// Grid box on the page (for the table block).
+    bbox: [u32; 4],
     rtl: bool,
     roles: Vec<Role>,
     headers: Vec<Option<String>>,
@@ -76,6 +84,7 @@ struct PTable {
 }
 
 struct PageOut {
+    text: crate::blocks::PageText,
     page: Page,
     tables: Vec<PTable>,
     flags: Vec<Flag>,
@@ -256,7 +265,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         }
         let headers = if has_header { order.iter().map(|&c| Some(htext[c].clone()).filter(|s| !s.is_empty())).collect() } else { vec![None; order.len()] };
         let _ = mode;
-        out.push(PTable { page: p.i, rtl, roles, headers, rows, total, opening });
+        out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, rows, total, opening });
     }
     (out, flags, img)
 }
@@ -333,8 +342,15 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
         }
         text_order = Some(TextOrder { score, fallback_ocr: fallback });
     }
+    let grids: Vec<[u32; 4]> = tables.iter().map(|t| t.bbox).collect();
+    let use_layer = text_layer && !text_order.as_ref().is_some_and(|t: &TextOrder| t.fallback_ocr);
+    let text = crate::blocks::page_text_blocks(p.i, p.dpi, &image, if use_layer { &p.chars } else { &[] }, &grids);
+    // A page of prose (a letter) has no table: that is not a problem to flag.
+    if text.any_text {
+        flags.retain(|f| f.reason != "pipe_no_grid");
+    }
     let page = Page { i: p.i, dpi: p.dpi, width: image.width(), height: image.height(), text_order, ms: t0.elapsed().as_millis() as u64, ..Default::default() };
-    PageOut { page, tables, flags, image }
+    PageOut { text, page, tables, flags, image }
 }
 
 fn col_keys(roles: &[Role]) -> Vec<String> {
@@ -358,10 +374,21 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
     let mut images = Vec::new();
     let mut segments: Vec<PTable> = Vec::new();
     let mut flags = Vec::new();
+    let mut blocks: Vec<model::Block> = Vec::new();
+    let mut fields: Vec<model::Field> = Vec::new();
     for o in outs {
-        doc.pages.push(o.page);
+        let mut page = o.page;
+        page.words = o.text.words;
+        doc.pages.push(page);
         images.push(o.image);
         flags.extend(o.flags);
+        flags.extend(o.text.flags);
+        blocks.extend(o.text.blocks);
+        for f in o.text.fields {
+            if !fields.iter().any(|x: &model::Field| x.key == f.key) {
+                fields.push(f);
+            }
+        }
         segments.extend(o.tables);
     }
     // Merge consecutive segments with the same column roles (a statement over several pages).
@@ -389,6 +416,15 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
             if si == last {
                 printed_total = seg.total.clone().map(|t| (t, seg.page));
             }
+            blocks.push(model::Block {
+                page: seg.page,
+                kind: model::BlockKind::Table,
+                text: String::new(),
+                bbox: Some(seg.bbox),
+                align: model::BlockAlign::Start,
+                table: Some(format!("t{ti}")),
+                crop_ref: Some(CropRef { page: seg.page, bbox: seg.bbox, sha256: None }),
+            });
             for (kind, cells) in seg.rows {
                 let id = format!("r{}", rows.len());
                 let cells = cells
@@ -477,6 +513,29 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
         }
         doc.tables.push(table);
     }
+    // Words of table cells (the searchable PDF needs every word with a box).
+    for t in &doc.tables {
+        for r in &t.rows {
+            for c in &r.cells {
+                if let Some(cr) = &c.crop_ref
+                    && !c.raw.trim().is_empty()
+                    && let (Some(img), Some(pg)) = (images.get(cr.page as usize), doc.pages.iter_mut().find(|p| p.i == cr.page))
+                {
+                    pg.words.extend(crate::blocks::words_in(img, &c.raw, cr.bbox));
+                }
+            }
+        }
+    }
+    let rtl = doc.tables.first().map_or_else(
+        || {
+            blocks.iter().filter(|b| b.text.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c))).count() * 2
+                >= blocks.iter().filter(|b| !b.text.is_empty()).count()
+        },
+        |t| t.dir == Dir::Rtl,
+    );
+    crate::blocks::sort_blocks(&mut blocks, rtl);
+    doc.blocks = blocks;
+    doc.fields = fields;
     doc.readers = readers.into_iter().map(|id| model::ReaderInfo { id, sha256: None }).collect();
     if matches!(opts.source.kind, SourceKind::Text) && doc.pages.iter().any(|p| p.text_order.as_ref().is_some_and(|t| t.fallback_ocr)) {
         doc.source.kind = SourceKind::Scan;

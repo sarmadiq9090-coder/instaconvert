@@ -183,6 +183,8 @@ struct PageResult {
     cats: BTreeMap<String, Tally>,
     structure_errors: Vec<String>,
     silent: Vec<String>,
+    /// Text cells: (correct, p_min of the read, "want | got").
+    text_p: Vec<(bool, f32, String)>,
 }
 
 fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
@@ -202,6 +204,7 @@ fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
         cats: BTreeMap::new(),
         structure_errors: vec![],
         silent: vec![],
+        text_p: vec![],
     };
     score_doc(&doc, &truth, &digits, &mut r);
     Ok(r)
@@ -283,10 +286,14 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
                     let (a, b) = (norm_text(got), norm_text(want));
                     let t = r.cats.entry(cat.into()).or_default();
                     t.add(a == b, flagged, covered);
+                    let p = cell.and_then(|c| c.reads.first()).map_or(0.0, |x| x.p_min);
+                    r.text_p.push((a == b, p, format!("{want} | {got}")));
                     t.edits += levenshtein(&a, &b) as u64;
                     t.chars += b.len() as u64;
                 } else {
-                    let ok = canon_num(got) == canon_num(want);
+                    // Money by value (341,000.0 = 341,000.00); dates and serials digit for digit.
+                    let money = |x: &str| numparse::parse_amount(x, numparse::CurrencyRules { decimals: 6 }).ok().map(|a| a.money);
+                    let ok = canon_num(got) == canon_num(want) || (role_of(k).is_money() && money(got).zip(money(want)).is_some_and(|(a, b)| a.same_value(b)));
                     r.cats.entry(num_cat.into()).or_default().add(ok, flagged, covered);
                     r.cats.entry(format!("{num_cat}/{k}")).or_default().add(ok, flagged, covered);
                     if !ok && !covered {
@@ -308,6 +315,8 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
         }
     }
 }
+
+const TAUS: [f64; 7] = [0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95];
 
 fn load_baseline(p: &Path) -> Option<J> {
     serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
@@ -426,6 +435,7 @@ fn main() -> ExitCode {
     let mut structure: Vec<String> = Vec::new();
     let mut ms: Vec<u64> = Vec::new();
     let mut errors = Vec::new();
+    let mut text_p: Vec<(bool, f32, String)> = Vec::new();
     for r in results {
         let r = match r {
             Ok(r) => r,
@@ -444,6 +454,7 @@ fn main() -> ExitCode {
             }
         }
         silent.extend(r.silent);
+        text_p.extend(r.text_p);
         structure.extend(r.structure_errors.into_iter().map(|e| format!("{}: {e}", r.id)));
     }
     ms.sort_unstable();
@@ -460,6 +471,9 @@ fn main() -> ExitCode {
         "silent_numeric_errors": numeric_silent,
         "silent_examples": silent.iter().take(30).collect::<Vec<_>>(),
         "structure_errors": structure,
+        // For choosing pipeline::TAU_TEXT on the calib split: p_min of wrong text reads.
+        "text_wrong": text_p.iter().filter(|t| !t.0).map(|t| json!({"p": round4(f64::from(t.1)), "cell": t.2})).collect::<Vec<_>>(),
+        "text_right_p_below": TAUS.iter().map(|&th| json!({"tau": th, "right_flagged": text_p.iter().filter(|t| t.0 && f64::from(t.1) < th).count(), "wrong_unflagged": text_p.iter().filter(|t| !t.0 && f64::from(t.1) >= th).count()})).collect::<Vec<_>>(),
         "ms_per_page": { "median": ms.get(ms.len() / 2), "max": ms.last(), "machine": "shared 4-core CI/VM, upper bound" },
         "wall_s": t0.elapsed().as_secs_f64().round(),
     });

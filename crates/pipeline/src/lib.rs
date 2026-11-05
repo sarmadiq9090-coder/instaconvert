@@ -5,6 +5,7 @@
 //! Nothing here "corrects" a value: values come from readers, checks add flags.
 
 mod assemble;
+mod blocks;
 mod read;
 mod roles;
 mod text;
