@@ -185,6 +185,15 @@ pub fn available() -> Level {
     Level::None
 }
 
+/// What this process's own token says: the worker reports it, so the proof of isolation
+/// does not rest on what the parent asked for. `appcontainer <SID>`, or `not an appcontainer`.
+pub fn own_token() -> String {
+    #[cfg(windows)]
+    return win::own_token();
+    #[cfg(not(windows))]
+    "not an appcontainer".into()
+}
+
 /// Let the worker read `dir` (and everything below it), e.g. the models folder.
 pub fn grant_read_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -545,6 +554,30 @@ mod win {
         .as_ref()
         .map(|d| d.as_slice())
         .map_err(|e| e.clone())
+    }
+
+    pub fn own_token() -> String {
+        unsafe {
+            let mut tok: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {
+                return err("OpenProcessToken");
+            }
+            let tok = Owned(tok);
+            let mut is_ac = 0u32;
+            let mut n = 0u32;
+            if GetTokenInformation(tok.0, TokenIsAppContainer, &mut is_ac as *mut u32 as *mut _, 4, &mut n) == 0 {
+                return err("TokenIsAppContainer");
+            }
+            if is_ac == 0 {
+                return "not an appcontainer".into();
+            }
+            let mut buf = [0u8; 128];
+            if GetTokenInformation(tok.0, TokenAppContainerSid, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut n) == 0 {
+                return err("TokenAppContainerSid");
+            }
+            let info = &*(buf.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION);
+            format!("appcontainer {}", sid_string(info.TokenAppContainer).unwrap_or_default())
+        }
     }
 
     fn sid_string(sid: PSID) -> Option<String> {

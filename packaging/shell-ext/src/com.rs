@@ -219,12 +219,14 @@ mod tests {
         unsafe { cmd.Invoke(&arr, None) }.unwrap();
         let launched = LAUNCHED.lock().unwrap().clone();
         assert_eq!(launched.len(), 1);
-        assert_eq!(std::path::Path::new(&launched[0][0]), file.as_path());
+        // Canonical: the runner's %TEMP% may be an 8.3 path, and the shell hands back the long one.
+        let same = |a: &str, b: &std::path::Path| std::fs::canonicalize(a).unwrap() == std::fs::canonicalize(b).unwrap();
+        assert!(same(&launched[0][0], &file), "{:?}", launched[0][0]);
 
         // A folder (batch) works the same way.
         let folder: IShellItem = unsafe { SHCreateItemFromParsingName(&HSTRING::from(dir.as_os_str()), None) }.unwrap();
         let arr: IShellItemArray = unsafe { SHCreateShellItemArrayFromShellItem(&folder) }.unwrap();
         unsafe { cmd.Invoke(&arr, None) }.unwrap();
-        assert_eq!(std::path::Path::new(&LAUNCHED.lock().unwrap()[1][0]), dir.as_path());
+        assert!(same(&LAUNCHED.lock().unwrap()[1][0], &dir));
     }
 }

@@ -110,7 +110,8 @@ try {
         Set-Content -Path (Join-Path $private 'history\upgrade-marker.txt') -Value 'synthetic user data'
         $before = $pkg.Version
         $upgradeSigned = [string](Sign-Copy -Source $Upgrade -Tag 'upgrade')
-        Add-AppxPackage -Path $upgradeSigned
+        # The Explorer verb's COM surrogate above may still hold the package.
+        Add-AppxPackage -Path $upgradeSigned -ForceApplicationShutdown
         $pkg = Get-AppxPackage -Name $Name
         Write-Host "upgraded $before -> $($pkg.Version)"
         if ($pkg.Version -eq $before) { Fail "the upgrade did not change the version" }

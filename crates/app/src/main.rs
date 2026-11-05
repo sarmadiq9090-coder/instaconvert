@@ -315,8 +315,13 @@ fn selftest() -> i32 {
     say(dir.join(pdfium).is_file(), pdfium);
     say(model::CHECKS.len() >= 7, &format!("{} checks registered", model::CHECKS.len()));
     say(model::exporters().len() >= 3, &format!("{} exporters registered", model::exporters().len()));
+    // The Store package ships no models: they are downloaded on first use.
     for e in model::ENGINES.iter() {
-        say(e.available(), &format!("engine {}", e.id()));
+        if platform::store::is_packaged() && !e.available() {
+            info(&format!("engine {} not downloaded yet", e.id()));
+        } else {
+            say(e.available(), &format!("engine {}", e.id()));
+        }
     }
 
     // Build and Store mode.
@@ -381,6 +386,7 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
             let need = worker::required_level();
             say(level >= need, &format!("worker sandbox level {level:?} (needs {need:?})"));
             if cfg!(windows) {
+                say(r.token.starts_with("appcontainer "), &format!("worker's own token: {}", r.token));
                 say(r.all_denied(), &format!("worker cannot connect/read/write/spawn: {r:?}"));
             } else {
                 println!("info no sandbox on this OS (development only): {r:?}");
@@ -398,7 +404,23 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
                 &format!("worker read a synthetic scan in the sandbox: {cells} cells, {} rows, {} open flags", o.doc.summary.rows, o.doc.summary.open),
             );
         }
+        // Refusing is right while a Store install has no models yet.
+        Err((code, d)) if code == "no_engine" && platform::store::is_packaged() => println!("info worker refuses a scan until the models are downloaded: {d}"),
         Err((code, d)) => say(false, &format!("worker could not read a synthetic scan in the sandbox: {code} {d}")),
+    }
+    // A file of the user's, outside anything the app owns.
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from) {
+        let (secret, written) = (home.join(".instaconvert-selftest-secret"), home.join(".instaconvert-selftest-written"));
+        if std::fs::write(&secret, b"user data the worker must not read").is_ok() {
+            let probe = worker::Probe { read_file: Some(secret.display().to_string()), write_file: Some(written.display().to_string()), ..Default::default() };
+            match worker::probe_in_child(&exe, probe) {
+                Ok((_, r)) if cfg!(windows) => say(r.all_denied() && !written.exists(), &format!("worker cannot read/write the user's home: {r:?}")),
+                Ok(_) => {}
+                Err((code, d)) => say(false, &format!("worker probe failed: {code} {d}")),
+            }
+            let _ = std::fs::remove_file(&secret);
+            let _ = std::fs::remove_file(&written);
+        }
     }
     let _ = std::fs::remove_file(&secret);
     let _ = std::fs::remove_file(data.join("selftest-written.txt"));

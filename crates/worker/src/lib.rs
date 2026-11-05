@@ -134,6 +134,9 @@ pub struct ProbeReport {
     pub read_file: Option<String>,
     pub write_file: Option<String>,
     pub spawn: Option<String>,
+    /// What the process's own token says (`platform::sandbox::own_token`).
+    #[serde(default)]
+    pub token: String,
 }
 
 impl ProbeReport {
@@ -171,7 +174,7 @@ fn run_probe(p: &Probe) -> ProbeReport {
         res(platform::sandbox::spawn_plain(c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()))
             .and_then(|mut ch| ch.wait()))
     });
-    ProbeReport { connect, read_file, write_file, spawn }
+    ProbeReport { connect, read_file, write_file, spawn, token: platform::sandbox::own_token() }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

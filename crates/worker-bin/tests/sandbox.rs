@@ -40,6 +40,7 @@ fn the_worker_cannot_open_a_socket_read_files_or_spawn() {
     let (p, _l, dir) = probe();
     let (level, r) = worker::probe_in_child(&exe(), p).expect("the sandboxed worker answers");
     assert_eq!(level, platform::sandbox::Level::AppContainer, "conversions need the AppContainer");
+    assert!(r.token.starts_with("appcontainer S-1-15-2-"), "the worker's own token: {r:?}");
     let denied = |v: &Option<String>| v.as_deref().is_some_and(|s| s.starts_with("denied"));
     assert!(denied(&r.connect), "socket: {r:?}");
     assert!(denied(&r.read_file), "read: {r:?}");
