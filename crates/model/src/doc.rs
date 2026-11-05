@@ -449,6 +449,9 @@ pub enum Severity {
     Error,
     /// Needs a look but cannot change a number (e.g. details text).
     Warn,
+    /// A note shown in Review (e.g. «افتُرض أن الفاصلة للآلاف»): never open, never blocks green.
+    /// Added in doc@1.
+    Info,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -532,8 +535,13 @@ impl Flag {
         self.impact_minor = Some(minor.to_string());
         self
     }
+    /// Open and needing a decision. Info notes are never "open".
     pub fn is_open(&self) -> bool {
-        self.status == FlagStatus::Open
+        self.status == FlagStatus::Open && self.severity != Severity::Info
+    }
+    pub fn info(mut self) -> Self {
+        self.severity = Severity::Info;
+        self
     }
     /// The table cell this flag is on (`None` for fields, words and table-level flags).
     pub fn cell_ref(&self) -> Option<CellRef> {

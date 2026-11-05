@@ -234,3 +234,15 @@ fn letters_are_documents_not_failures() {
     recompute_summary(&mut d);
     assert_eq!(d.summary.state, State::Empty);
 }
+
+#[test]
+fn info_notes_never_block_green() {
+    let mut d = owner_shape();
+    let mut f = Flag::new("numbers", "num_sep_assumed").info();
+    f.id = "f0".into();
+    d.flags.push(f);
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Consistent);
+    assert_eq!(d.summary.open, 0);
+    assert_eq!(serde_json::to_value(Severity::Info).unwrap(), "info");
+}
