@@ -455,6 +455,12 @@ fn frame(out: &mut impl Write, b: &[u8]) -> std::io::Result<()> {
     out.write_all(b)
 }
 
+/// A caught panic's message, short.
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    let m = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown".into());
+    format!("panic: {}", m.chars().take(300).collect::<String>())
+}
+
 /// Child side: serve one request on stdio. Returns the process exit code.
 pub fn serve_stdio(lib_dir: &Path) -> i32 {
     let mut input = Vec::new();
@@ -476,10 +482,14 @@ pub fn serve_stdio(lib_dir: &Path) -> i32 {
         let _ = frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default());
         return 0;
     }
-    let res = convert_bytes_with(bytes, &req, lib_dir, &mut |ev| {
-        let _ = frame(&mut out, &serde_json::to_vec(&Response::Progress { ev }).unwrap_or_default());
-        let _ = out.flush();
-    });
+    // A panic is a failed conversion with a reason, not a dead worker with nothing to say.
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        convert_bytes_with(bytes, &req, lib_dir, &mut |ev| {
+            let _ = frame(&mut out, &serde_json::to_vec(&Response::Progress { ev }).unwrap_or_default());
+            let _ = out.flush();
+        })
+    }))
+    .unwrap_or_else(|p| Err(("internal".to_string(), panic_text(p.as_ref()))));
     match res {
         Ok(o) => {
             let r = Response::Ok { doc: Box::new(o.doc) };

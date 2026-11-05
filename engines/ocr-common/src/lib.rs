@@ -8,7 +8,7 @@
 //!   turned into logical order the same way the text layer is (pipeline/src/text.rs).
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use model::Gray;
 use ort::session::Session;
@@ -52,13 +52,22 @@ pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
 /// A lazily-filled pool of sessions on one model file.
 pub struct Pool {
     model: &'static str,
-    sessions: Mutex<Vec<Session>>,
+    /// Idle sessions, and how many exist in all.
+    sessions: Mutex<(Vec<Session>, usize)>,
+    free: Condvar,
     loaded: OnceLock<Result<PathBuf, String>>,
+}
+
+/// Sessions per model. Each holds its model and its working memory, and the worker's job has a
+/// memory limit: without a cap, memory grows with the machine's core count until the worker
+/// is killed. More threads than this wait their turn.
+fn max_sessions() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 6)
 }
 
 impl Pool {
     pub const fn new(model: &'static str) -> Self {
-        Self { model, sessions: Mutex::new(Vec::new()), loaded: OnceLock::new() }
+        Self { model, sessions: Mutex::new((Vec::new(), 0)), free: Condvar::new(), loaded: OnceLock::new() }
     }
 
     /// The model file, if present in the cache with the right sha256, and the runtime loads.
@@ -87,21 +96,47 @@ impl Pool {
             .map_err(e)?
             .with_inter_threads(1)
             .map_err(e)?
+            // Crops differ in size: a memory pattern or arena only keeps the largest ever seen.
+            .with_memory_pattern(false)
+            .map_err(e)?
+            .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+            .map_err(e)?
             .commit_from_file(&p)
             .map_err(|e| e.to_string())
     }
 
     /// Run `f` with a session from the pool (a new one when all are busy).
     pub fn with<R>(&self, f: impl FnOnce(&mut Session) -> Result<R, String>) -> Result<R, String> {
-        let s = self.sessions.lock().map_err(|e| e.to_string())?.pop();
-        let mut s = match s {
+        let mut guard = self.sessions.lock().map_err(|e| e.to_string())?;
+        let idle = loop {
+            if let Some(s) = guard.0.pop() {
+                break Some(s);
+            }
+            if guard.1 < max_sessions() {
+                guard.1 += 1;
+                break None;
+            }
+            guard = self.free.wait(guard).map_err(|e| e.to_string())?;
+        };
+        drop(guard);
+        let mut s = match idle {
             Some(s) => s,
-            None => self.open()?,
+            None => match self.open() {
+                Ok(s) => s,
+                Err(e) => {
+                    if let Ok(mut g) = self.sessions.lock() {
+                        g.1 -= 1;
+                    }
+                    self.free.notify_one();
+                    return Err(e);
+                }
+            },
         };
         let r = f(&mut s);
-        if let Ok(mut v) = self.sessions.lock() {
-            v.push(s);
+        if let Ok(mut g) = self.sessions.lock() {
+            g.0.push(s);
         }
+        self.free.notify_one();
         r
     }
 
