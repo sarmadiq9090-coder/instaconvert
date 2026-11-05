@@ -1,6 +1,12 @@
 //! Running balance (balance tables): previous balance + credit − debit = balance,
 //! per row. A break is flagged at the balance cell; when the neighbours tell
 //! which cell was misread, the repair is offered (never applied).
+//!
+//! Direction: a single «المبلغ» column (or a debit/credit pair read from the other
+//! side's point of view) may add to or subtract from the balance. The rows decide
+//! (prev ± amount = balance), else the header (صرف/مدين/سحب/debit/withdrawal = out,
+//! قبض/دائن/إيداع/credit/deposit = in). Rows that agree both ways (a cash book with a
+//! per-row in/out mark) give ONE table flag, never a flag on every row.
 
 use linkme::distributed_slice;
 use model::{CHECKS, Cell, CellRef, Check, Document, Flag, Money, Reason, Role, RowKind, Shape, Table};
@@ -20,6 +26,11 @@ static REASONS: &[Reason] = &[
         en: "The next row agrees with {alt}: the balance was probably misread",
     },
     Reason { key: "bal_fix_amount", ar: "الأرصدة تتّسق إذا كان المبلغ {alt}", en: "The balances agree if the amount is {alt}" },
+    Reason {
+        key: "bal_direction",
+        ar: "لا يتضح هل المبالغ تُضاف إلى الرصيد أم تُطرح منه ({plus} صفًا بالإضافة و{minus} بالطرح)؛ لم نتحقق من الأرصدة صفًا صفًا",
+        en: "Unclear whether the amounts add to or subtract from the balance ({plus} rows add, {minus} subtract); the balances were not checked row by row",
+    },
     Reason {
         key: "bal_no_opening", ar: "لا يوجد رصيد افتتاحي؛ الصف الأول لم يُتحقق منه", en: "No opening balance; the first row could not be checked"
     },
@@ -81,6 +92,97 @@ fn vals(t: &Table) -> Vec<RowVals> {
         .collect()
 }
 
+/// How amounts move the balance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Adds,
+    Subtracts,
+    /// Rows agree both ways: (rows that add, rows that subtract).
+    Unclear(usize, usize),
+}
+
+/// Header words that say which way a single amount column moves the balance (folded).
+const OUT_WORDS: &[&str] = &[
+    "مدين",
+    "صرف",
+    "مصروف",
+    "مصروفات",
+    "المصروف",
+    "سحب",
+    "سحوبات",
+    "مدفوع",
+    "مدفوعات",
+    "دفع",
+    "debit",
+    "debits",
+    "withdrawal",
+    "withdrawals",
+    "payment",
+    "payments",
+    "paid",
+    "expense",
+    "expenses",
+];
+const IN_WORDS: &[&str] = &[
+    "دائن",
+    "قبض",
+    "مقبوض",
+    "مقبوضات",
+    "المقبوض",
+    "ايداع",
+    "ايداعات",
+    "وارد",
+    "واردات",
+    "credit",
+    "credits",
+    "deposit",
+    "deposits",
+    "receipt",
+    "receipts",
+    "received",
+    "income",
+];
+
+fn header_direction(t: &Table) -> Option<Direction> {
+    let h = t.column(Role::Amount)?.header.as_deref()?;
+    let folded = check_common::fold(h);
+    let words: Vec<&str> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.strip_prefix("ال").filter(|r| r.chars().count() >= 3).unwrap_or(w))
+        .collect();
+    let has = |list: &[&str]| words.iter().any(|w| list.iter().any(|k| k.strip_prefix("ال").unwrap_or(k) == *w));
+    match (has(OUT_WORDS), has(IN_WORDS)) {
+        (true, false) => Some(Direction::Subtracts),
+        (false, true) => Some(Direction::Adds),
+        _ => None,
+    }
+}
+
+/// The rows' votes decide; a header decides only when no row can. Both kinds of vote:
+/// unclear (never a guess, never one flag per row).
+fn direction(t: &Table, rows: &[RowVals], opening: Option<Money>) -> Direction {
+    let (mut plus, mut minus) = (0usize, 0usize);
+    for i in 0..rows.len() {
+        let prev = if i == 0 { opening } else { rows[i - 1].bal };
+        let (Some(prev), Some(d), Some(b)) = (prev, rows[i].delta, rows[i].bal) else { continue };
+        if d.minor == 0 {
+            continue;
+        }
+        if add(prev, d).is_some_and(|x| x.same_value(b)) {
+            plus += 1;
+        } else if prev.checked_sub(d).is_ok_and(|x| x.same_value(b)) {
+            minus += 1;
+        }
+    }
+    match (plus, minus) {
+        (_, 0) if plus > 0 => Direction::Adds,
+        (0, _) if minus > 0 => Direction::Subtracts,
+        (0, 0) => header_direction(t).unwrap_or(Direction::Adds),
+        (p, m) => Direction::Unclear(p, m),
+    }
+}
+
 fn add(a: Money, b: Money) -> Option<Money> {
     a.checked_add(b).ok()
 }
@@ -95,10 +197,23 @@ impl Check for Balance {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         for t in doc.tables.iter().filter(|t| t.shape == Shape::Balance) {
-            let rows = vals(t);
+            let mut rows = vals(t);
             let opening = t.opening_balance.as_ref().and_then(|p| Money::from_parts(p.minor.as_deref()?, p.scale).ok());
             if opening.is_none() && !rows.is_empty() {
                 out.push(Flag::new("balance", "bal_no_opening").on_table(&t.id).warn());
+            }
+            let subtracts = match direction(t, &rows, opening) {
+                Direction::Adds => false,
+                Direction::Subtracts => true,
+                Direction::Unclear(plus, minus) => {
+                    out.push(Flag::new("balance", "bal_direction").on_table(&t.id).arg("plus", plus).arg("minus", minus));
+                    continue;
+                }
+            };
+            if subtracts {
+                for r in &mut rows {
+                    r.delta = r.delta.map(|d| Money::new(-d.minor, d.scale));
+                }
             }
             for i in 0..rows.len() {
                 let prev = if i == 0 { opening } else { rows[i - 1].bal };
@@ -132,6 +247,8 @@ impl Check for Balance {
                 } else if next.is_none() || next_agrees_with(got) {
                     // The balance is right; the amount on this row was misread.
                     let Ok(need) = got.checked_sub(prev) else { continue };
+                    // In the column's own direction: a subtracting column needs the opposite.
+                    let need = if subtracts { Money::new(-need.minor, need.scale) } else { need };
                     let target = if let Some((k, _)) = &rows[i].amount {
                         Some((k.clone(), need))
                     } else if let (Some((k, _)), None) = (&rows[i].credit, &rows[i].debit) {
@@ -222,5 +339,55 @@ mod tests {
         let fix = fl.iter().find(|f| f.reason == "bal_fix_balance").unwrap();
         assert_eq!(fix.suggestion.as_deref(), Some("٨٠٠٫٠٠"));
         assert_eq!((fix.args["suggestion_minor"].as_str(), fix.args["suggestion_scale"].as_str()), ("800", "0"));
+    }
+
+    fn cash_book(header: Option<&str>, rows: &[&[&str]], opening: &str) -> Vec<(String, Option<String>, Option<String>)> {
+        let mut t = table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], rows);
+        t.columns[0].header = header.map(String::from);
+        t.opening_balance = Some(total(opening, "bal"));
+        Balance.run(&doc(vec![t])).into_iter().map(|f| (f.reason, f.cell, f.suggestion)).collect()
+    }
+
+    /// A cash book whose «المبلغ» column subtracts: no flag on every row any more.
+    #[test]
+    fn subtracting_amount_column() {
+        assert!(cash_book(Some("المبلغ"), &[&["100", "900"], &["50", "850"], &["200", "650"]], "1000").is_empty());
+        // A misread amount in a subtracting column gets the right-signed repair.
+        let f = cash_book(Some("المبلغ"), &[&["100", "900"], &["80", "850"], &["200", "650"]], "1000");
+        assert_eq!(f[0].0, "bal_row");
+        assert_eq!(f[1], ("bal_fix_amount".into(), Some("t0/r1/amt".into()), Some("50".into())));
+    }
+
+    #[test]
+    fn header_decides_when_rows_cannot() {
+        // One broken row: no row votes, the header says «صرف» (out).
+        let f = cash_book(Some("مبلغ الصرف"), &[&["100", "850"]], "1000");
+        assert_eq!(f[0].0, "bal_row");
+        let e = Balance.run(&{
+            let mut t = table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], &[&["100", "850"]]);
+            t.columns[0].header = Some("Withdrawals".into());
+            t.opening_balance = Some(total("1000", "bal"));
+            doc(vec![t])
+        });
+        assert_eq!(e[0].args["expected"], "900");
+        let e = Balance.run(&{
+            let mut t = table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], &[&["100", "850"]]);
+            t.columns[0].header = Some("الإيداعات".into());
+            t.opening_balance = Some(total("1000", "bal"));
+            doc(vec![t])
+        });
+        assert_eq!(e[0].args["expected"], "1100");
+    }
+
+    #[test]
+    fn mixed_directions_are_one_table_flag() {
+        let f = cash_book(None, &[&["100", "1100"], &["50", "1050"], &["30", "1080"], &["20", "1060"]], "1000");
+        assert_eq!(f, vec![("bal_direction".into(), Some("t0".into()), None)]);
+    }
+
+    #[test]
+    fn debit_credit_from_the_other_side() {
+        // Credit lowers the balance here (the reader took the bank's point of view).
+        assert!(run(&[&["", "100", "-100"], &["300", "", "200"], &["", "50", "150"]]).is_empty());
     }
 }
