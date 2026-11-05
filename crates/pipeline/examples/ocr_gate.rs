@@ -376,6 +376,43 @@ fn regressions(now: &J, base: &J) -> Vec<String> {
     out
 }
 
+/// Speed: one cold page, the next page warm (models loaded), then all `ids` as one
+/// document (pages in parallel, as the worker does). Prints s/page.
+fn time_doc(dir: &Path, ids: Vec<String>) -> ExitCode {
+    let load = |id: &str| -> Option<PageData> {
+        let truth: J = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{id}.json"))).ok()?).ok()?;
+        let img = image::open(dir.join(format!("{id}.png"))).ok()?.to_luma8();
+        Some(PageData { i: 0, dpi: truth["dpi"].as_u64().unwrap_or(300) as u32, image: img, chars: vec![] })
+    };
+    let pages: Vec<PageData> = ids.iter().filter_map(|i| load(i)).collect();
+    if pages.len() < 2 {
+        eprintln!("--time needs at least two page ids");
+        return ExitCode::from(2);
+    }
+    let src = || Source { sha256: "t".into(), kind: SourceKind::Scan, pages: 1, locked: false, name: None };
+    let one = |p: &PageData| {
+        let p = PageData { i: 0, dpi: p.dpi, image: p.image.clone(), chars: vec![] };
+        let t = std::time::Instant::now();
+        let _ = convert(&[p], &Options { mode: Mode::Fast, source: src() });
+        t.elapsed().as_secs_f64()
+    };
+    let n0 = ocr_common::inference_count();
+    let cold = one(&pages[0]);
+    let n1 = ocr_common::inference_count();
+    let warm = one(&pages[1]);
+    let n2 = ocr_common::inference_count();
+    let doc: Vec<PageData> = pages.iter().enumerate().map(|(i, p)| PageData { i: i as u32, dpi: p.dpi, image: p.image.clone(), chars: vec![] }).collect();
+    let t = std::time::Instant::now();
+    let (d, _) = convert(&doc, &Options { mode: Mode::Fast, source: Source { pages: doc.len() as u32, ..src() } });
+    let all = t.elapsed().as_secs_f64();
+    let n3 = ocr_common::inference_count();
+    println!(
+        "{}",
+        json!({"cold_page_s": round4(cold), "warm_page_s": round4(warm), "doc_pages": doc.len(), "doc_s": round4(all), "doc_s_per_page": round4(all / doc.len() as f64), "doc_tables": d.tables.len(), "model_runs": {"cold_page": n1 - n0, "warm_page": n2 - n1, "doc": n3 - n2, "doc_per_page": round4((n3 - n2) as f64 / doc.len() as f64)}})
+    );
+    ExitCode::SUCCESS
+}
+
 /// Print one page's tables (raw + every read) and flags, for debugging readers.
 fn dump(dir: &Path, id: &str) -> ExitCode {
     let img = match image::open(dir.join(format!("{id}.png"))) {
@@ -412,6 +449,9 @@ fn dump(dir: &Path, id: &str) -> ExitCode {
         }
         println!("total {:?}", t.printed_total.as_ref().map(|p| &p.raw));
     }
+    for b in &doc.blocks {
+        println!("block {:?} {:?} {:?}", b.kind, b.bbox, b.text);
+    }
     for f in &doc.flags {
         println!("flag {} {} {:?} {:?}", f.check, f.reason, f.cell, f.args);
     }
@@ -427,6 +467,10 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--out" => out = args.next().map(PathBuf::from),
             "--baseline" => baseline = args.next().map(PathBuf::from),
+            "--time" => {
+                let Some(d) = dir.clone() else { return ExitCode::from(2) };
+                return time_doc(&d, args.collect());
+            }
             "--dump" => {
                 let (Some(d), Some(id)) = (dir.clone(), args.next()) else { return ExitCode::from(2) };
                 return dump(&d, &id);
