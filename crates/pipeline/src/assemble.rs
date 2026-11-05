@@ -414,7 +414,8 @@ fn detect_digits(
     // (the reader can see Western digits in Indic glyphs), so it never replaces the Indic score.
     let money_cols = roles.iter().filter(|r| r.is_money()).count();
     let picks = PROBE_CELLS.max(money_cols).min(n);
-    let probe: Vec<CellJob> = (0..picks).map(|i| CellJob { idx: i, bbox: jobs[i * n / picks].bbox, role: Role::Details }).collect();
+    // Role::Other: not a Details batch, so every cell is read the full way (v5-ar first).
+    let probe: Vec<CellJob> = (0..picks).map(|i| CellJob { idx: i, bbox: jobs[i * n / picks].bbox, role: Role::Other }).collect();
     let pr = read::run(&[Slot::Text], p.i, p.dpi, img, &probe, Digits::Western);
     let indic_shapes = !pr.missing.is_empty()
         || pr.by_cell.iter().flatten().any(|r| {

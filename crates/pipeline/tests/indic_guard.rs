@@ -112,7 +112,12 @@ impl Engine for Fake {
             let (raw, p) = match c {
                 _ if row == 0 => (HEADERS[c], 0.99),
                 2 if self.slot == Slot::Text => ("قرطاسية", 0.99),
-                _ => self.number(printed_indic(c, row)),
+                _ => {
+                    // A number reaches the text reader only as the shape probe, which the
+                    // reader must take the full way (no Latin-first batch).
+                    assert!(self.slot != Slot::Text || c == 3 || j.role == Role::Other, "probe read as {:?}", j.role);
+                    self.number(printed_indic(c, row))
+                }
             };
             out.push(j.idx, Read { reader: self.id.into(), raw: raw.into(), p_min: p, alts: vec![] });
         }
