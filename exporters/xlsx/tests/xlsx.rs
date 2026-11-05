@@ -72,6 +72,8 @@ fn review_sheet_has_crop_images() {
     let py = "import sys,openpyxl\nwb=openpyxl.load_workbook(sys.argv[1])\nws=wb.worksheets[1]\nprint(len(ws._images), ws['B4'].value, ws['C4'].value)";
     match std::process::Command::new("python3").args(["-I", "-c", py]).arg(&p).output() {
         Ok(o) if o.status.success() => assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "1 35.13 35.13"),
+        // The Store's python3 stub on Windows answers "Python was not found": no Python either.
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains("Python was not found") => eprintln!("python3 missing: skipped"),
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains("No module named") => eprintln!("openpyxl missing: skipped"),
         Ok(o) => panic!("openpyxl: {}", String::from_utf8_lossy(&o.stderr)),
         Err(_) => eprintln!("python3 missing: skipped"),

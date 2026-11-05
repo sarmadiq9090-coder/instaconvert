@@ -1,0 +1,3 @@
+# The working tree is byte-identical on every OS: signature fixtures, hashes and
+# include_bytes! inputs must not change with the machine's core.autocrlf.
+* text=auto eol=lf

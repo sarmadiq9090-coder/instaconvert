@@ -229,10 +229,12 @@ fn attempt(
             have += n as u64;
         }
     }
-    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(part)?;
+    // Truncate through a handle with write access: Windows refuses set_len on an
+    // append-only handle (FILE_APPEND_DATA without FILE_WRITE_DATA: access denied).
     if have == 0 {
-        out.set_len(0)?;
+        std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(part)?;
     }
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(part)?;
     progress(have, size);
     let start = have;
     if have < size {
@@ -532,7 +534,7 @@ pub(crate) mod tests {
         let d = tmp("file");
         let p = d.join("f.bin");
         std::fs::write(&p, b"hello world").unwrap();
-        let url = format!("file://{}", p.display());
+        let url = format!("file:///{}", p.display().to_string().replace('\\', "/").trim_start_matches('/'));
         assert_eq!(get_capped(&Default, &url, 100).unwrap(), b"hello world");
         assert!(matches!(get_capped(&Default, &url, 5), Err(FetchError::TooBig)));
         assert!(matches!(get_capped(&Default, &format!("{url}.missing"), 5), Err(FetchError::NotFound)));

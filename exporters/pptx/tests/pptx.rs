@@ -92,6 +92,8 @@ fn opens_in_python_pptx_and_libreoffice() {
             let s = String::from_utf8_lossy(&o.stdout);
             assert_eq!(s.trim(), "2 1,000 | 01/01/2026", "{s}");
         }
+        // The Store's python3 stub on Windows answers "Python was not found": no Python either.
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains("Python was not found") => eprintln!("python3 missing: skipped"),
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains("No module named") => eprintln!("python-pptx missing: skipped"),
         Ok(o) => panic!("python-pptx failed: {}", String::from_utf8_lossy(&o.stderr)),
         Err(_) => eprintln!("python3 missing: skipped"),

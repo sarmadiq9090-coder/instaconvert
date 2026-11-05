@@ -574,7 +574,10 @@ mod win {
             si.StartupInfo.hStdError = std::ptr::null_mut();
             si.lpAttributeList = attrs;
             let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
-            let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+            // DETACHED_PROCESS, not CREATE_NO_WINDOW: a hidden console still starts conhost.exe
+            // for a console-subsystem child, and the job (one process, no children) refuses it,
+            // so the child dies in kernelbase's init with 0xC0000142.
+            let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS;
             // PROC_THREAD_ATTRIBUTE_HANDLE_LIST needs inheritable handles. Only the two
             // child ends become inheritable, only for the duration of CreateProcess
             // (every spawn of this process holds SPAWN_LOCK), and the list gives the child

@@ -410,7 +410,12 @@ mod tests {
     fn entry(path: &str, body: &[u8], src: &Path) -> FileEntry {
         let p = src.join(path.replace('/', "_"));
         std::fs::write(&p, body).unwrap();
-        FileEntry { path: path.into(), sha256: signed::sha256_hex(body), size: body.len() as u64, url: format!("file://{}", p.display()) }
+        FileEntry {
+            path: path.into(),
+            sha256: signed::sha256_hex(body),
+            size: body.len() as u64,
+            url: format!("file:///{}", p.display().to_string().replace('\\', "/").trim_start_matches('/')),
+        }
     }
 
     #[test]

@@ -168,7 +168,7 @@ mod tests {
             path: "test/model.onnx".into(),
             sha256: signed::sha256_hex(b"synthetic model bytes\n"),
             size: 22,
-            url: format!("file://{}", src.display()),
+            url: format!("file:///{}", src.display().to_string().replace('\\', "/").trim_start_matches('/')),
             licence: "Apache-2.0".into(),
             mode: Some("accurate".into()),
         };

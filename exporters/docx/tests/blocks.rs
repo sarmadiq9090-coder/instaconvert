@@ -146,8 +146,11 @@ fn letter_opens_in_python_docx_and_libreoffice() {
     let p = dir.join("letter.docx");
     std::fs::write(&p, export(&letter())).unwrap();
     let py = "import sys,docx\nd=docx.Document(sys.argv[1])\nprint(len(d.tables), len(d.inline_shapes), d.paragraphs[0].text)";
-    match Command::new("python3").args(["-I", "-c", py]).arg(&p).output() {
+    // -X utf8: on Windows the pipe's default encoding cannot print Arabic.
+    match Command::new("python3").args(["-I", "-X", "utf8", "-c", py]).arg(&p).output() {
         Ok(o) if o.status.success() => assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "1 1 جمهورية العراق"),
+        // The Store's python3 stub on Windows answers "Python was not found": no Python either.
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains("Python was not found") => eprintln!("python3 missing: skipped"),
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains("No module named") => eprintln!("python-docx missing: skipped"),
         Ok(o) => panic!("python-docx: {}", String::from_utf8_lossy(&o.stderr)),
         Err(_) => eprintln!("python3 missing: skipped"),
