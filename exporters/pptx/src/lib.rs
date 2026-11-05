@@ -13,9 +13,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
-use model::{
-    BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, REASONS, Reason, Role, RowKind, Table, reason_text, status_key,
-};
+use model::{BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, REASONS, Reason, Role, RowKind, Table, reason_text};
 use ooxml::{Package, esc, first_strong_rtl, review_texts, runs};
 
 pub struct Pptx;
@@ -394,7 +392,7 @@ fn review_slides(doc: &Document, geo: Geo, l: Lang, out: &mut Vec<Slide>) {
         let mut trs = vec![head.clone()];
         for fl in flags {
             let (at, orig, used) = review_texts(doc, fl);
-            let vals = [at, orig, used, reason_text(&fl.reason, &fl.args, l), t(status_key(&fl.status), l)];
+            let vals = [at, orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)];
             let fill = if fl.is_open() { Some(OPEN_FILL) } else { None };
             let tr: String = order.iter().map(|&i| tc(&para(&vals[i], false, rtl_doc, Align::Natural, 1000), if i == 4 { fill } else { None })).collect();
             trs.push(tr);

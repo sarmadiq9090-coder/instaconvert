@@ -23,3 +23,19 @@ fn rtl_table_no_fields_no_external_links() {
     z.by_name("word/_rels/document.xml.rels").unwrap().read_to_string(&mut rels).unwrap();
     assert!(!rels.contains("External"));
 }
+
+/// Info notes read "Note / ملاحظة" in the review, and only real flags read "no decision".
+#[test]
+fn info_notes_are_notes() {
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["25,000"]])]);
+    let mut n = model::Flag::new("numbers", "num_sep_default").on_table("t0").info();
+    n.id = "f0".into();
+    d.flags = vec![n];
+    let mut out = Vec::new();
+    exporter_docx::Docx.export(&d, &ExportOpts { lang: Lang::En, review: true, images: None }, &mut out).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
+    let mut s = String::new();
+    z.by_name("word/document.xml").unwrap().read_to_string(&mut s).unwrap();
+    assert!(s.contains(">Note<"), "{s}");
+    assert!(!s.contains(&model::walk::t("st_open", Lang::En)));
+}

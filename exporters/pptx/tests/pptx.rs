@@ -182,3 +182,15 @@ fn table_on_a_letter_page_keeps_total_and_words() {
     let (tbl, tot, words) = (s.find("صيانة أجهزة").unwrap(), s.find("1,500,000").expect("printed total"), s.find("مليون وخمسمائة").expect("words"));
     assert!(tbl < tot && tot < words, "under the table, in order");
 }
+
+/// Info notes read "Note" on the Review slide and are not shaded as open.
+#[test]
+fn info_notes_are_notes() {
+    let mut d = sample(3);
+    let mut n = Flag::new("numbers", "num_sep_default").on_table("t0").info();
+    n.id = "f9".into();
+    d.flags.push(n);
+    let ps = parts(&export(&d, Lang::En));
+    let review = ps.iter().map(|(_, x)| x.as_str()).find(|x| x.contains(">Note<")).expect("a Note on the review slide");
+    assert!(review.contains(&model::walk::t("st_open", Lang::En)), "the real flag stays open");
+}

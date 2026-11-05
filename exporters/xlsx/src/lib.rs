@@ -8,7 +8,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{col_letter, display_text, header, t};
-use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, RowKind, Value, reason_text, status_key};
+use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, RowKind, Value, reason_text};
 use rust_xlsxwriter::{Color, ExcelDateTime, Format, FormatAlign, Image, Note, Workbook, Worksheet, XlsxError};
 
 pub struct Xlsx;
@@ -282,8 +282,12 @@ fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fm
         ws.write_string(r, 1, orig)?;
         ws.write_string(r, 2, used)?;
         ws.write_string(r, 3, reason_text(&fl.reason, &fl.args, l))?;
-        let st = if fl.is_open() { &f.open } else { &f.fixed };
-        ws.write_string_with_format(r, 4, t(status_key(&fl.status), l), st)?;
+        // Info notes are neither open (amber) nor decided (green): plain text.
+        let label = ooxml::status_label(fl, l);
+        match fl.severity {
+            model::Severity::Info => ws.write_string(r, 4, label)?,
+            _ => ws.write_string_with_format(r, 4, label, if fl.is_open() { &f.open } else { &f.fixed })?,
+        };
         if let (Some(img), Some(crop)) = (opts.images, fl.crop_ref.as_ref())
             && let Some(png) = img.crop_png(crop)
             && let Ok(im) = Image::new_from_buffer(&png)

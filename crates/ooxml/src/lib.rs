@@ -10,6 +10,7 @@ use model::Reason;
 /// Labels for named fields and the words the exporters share for them.
 static FIELD_REASONS: &[Reason] = &[
     Reason { key: "exp_fields", ar: "الحقول", en: "Fields" },
+    Reason { key: "exp_note", ar: "ملاحظة", en: "Note" },
     Reason { key: "exp_text", ar: "النص", en: "Text" },
     Reason { key: "exp_field", ar: "الحقل", en: "Field" },
     Reason { key: "fld_ref_no", ar: "العدد", en: "Reference no." },
@@ -86,6 +87,13 @@ pub fn runs(s: &str) -> Vec<(bool, String)> {
 /// What a Review row shows for a flag: (where, original as read, value used). Works for
 /// cells, fields (`field/<key>`) and words (`word/<page>/<index>`); the value used is the
 /// fix when there is one, so the original is always next to it.
+/// The Status column of a Review row: "Note / ملاحظة" for an info note (never a
+/// decision to make), else the decision ("no decision", accepted, kept, edited).
+pub fn status_label(f: &model::Flag, l: model::Lang) -> String {
+    let key = if f.severity == model::Severity::Info { "exp_note" } else { model::status_key(&f.status) };
+    model::walk::t(key, l)
+}
+
 pub fn review_texts(doc: &model::Document, f: &model::Flag) -> (String, String, String) {
     use model::Target;
     let at = f.cell.clone().unwrap_or_default();
