@@ -77,6 +77,9 @@ struct PTable {
     rtl: bool,
     roles: Vec<Role>,
     headers: Vec<Option<String>>,
+    /// Printed header texts with their cell boxes (they are not rows, but the searchable
+    /// PDF needs their words, or a re-read finds a blank header row).
+    header_words: Vec<(String, [u32; 4])>,
     rows: Vec<(RowKind, Vec<PCell>)>,
     /// (raw, bbox) of a printed total row's amount, if this segment ends with one.
     total: Option<(String, [u32; 4])>,
@@ -264,8 +267,13 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             flags.push(Flag::new("pipeline", "pipe_engine_missing").arg("slot", format!("{s:?}")).arg("page", p.i + 1));
         }
         let headers = if has_header { order.iter().map(|&c| Some(htext[c].clone()).filter(|s| !s.is_empty())).collect() } else { vec![None; order.len()] };
+        let header_words: Vec<(String, [u32; 4])> = if has_header {
+            (0..g.cols()).filter(|&c| !htext[c].trim().is_empty()).map(|c| (htext[c].clone(), boxes[0][c].unwrap_or_else(|| g.cell(0, c)))).collect()
+        } else {
+            vec![]
+        };
         let _ = mode;
-        out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, rows, total, opening });
+        out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, header_words, rows, total, opening });
     }
     (out, flags, img)
 }
@@ -376,6 +384,7 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
     let mut flags = Vec::new();
     let mut blocks: Vec<model::Block> = Vec::new();
     let mut fields: Vec<model::Field> = Vec::new();
+    let mut header_words: Vec<(u32, String, [u32; 4])> = Vec::new();
     for o in outs {
         let mut page = o.page;
         page.words = o.text.words;
@@ -388,6 +397,9 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
             if !fields.iter().any(|x: &model::Field| x.key == f.key) {
                 fields.push(f);
             }
+        }
+        for t in &o.tables {
+            header_words.extend(t.header_words.iter().map(|(s, b)| (t.page, s.clone(), *b)));
         }
         segments.extend(o.tables);
     }
@@ -513,7 +525,12 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
         }
         doc.tables.push(table);
     }
-    // Words of table cells (the searchable PDF needs every word with a box).
+    // Words of table headers and cells (the searchable PDF needs every word with a box).
+    for (page, text, bbox) in &header_words {
+        if let (Some(img), Some(pg)) = (images.get(*page as usize), doc.pages.iter_mut().find(|p| p.i == *page)) {
+            pg.words.extend(crate::blocks::words_in(img, text, *bbox));
+        }
+    }
     for t in &doc.tables {
         for r in &t.rows {
             for c in &r.cells {
