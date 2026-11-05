@@ -17,9 +17,10 @@
 //! `OCR_GATE_MODE=fast|accurate` chooses the reading mode (default fast; the committed baseline
 //! was measured in fast). The corpus is scans only, and high accuracy differs most on text
 //! layers, so `OCR_GATE_TEXT_LAYER=clean|corrupt` gives each page a synthetic text layer made
-//! from its truth, over the scan: `clean` shows what the second readers cost in false flags
-//! (an upper bound: a real PDF renders far cleaner than a degraded scan), `corrupt` changes one
-//! digit in about one number in 20 and shows what is caught. No baseline covers these two.
+//! from its truth, over the scan: `clean` shows what the second readers cost in false flags (on
+//! degraded scans at 200 and 300 dpi, not on a real PDF's clean render at `pdf::TEXT_DPI`, which
+//! has not been measured), `corrupt` changes one digit in about one number in 20 and shows what
+//! is caught. No baseline covers these two.
 
 extern crate check_agreement;
 extern crate check_balance;
