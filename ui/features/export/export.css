@@ -57,3 +57,6 @@
 .ex-status .manual { flex-basis: 100%; color: var(--text-2); }
 .modal.ex-dlg .acts { align-items: center; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--stroke); }
 .modal.ex-dlg .acts .grow { flex: 1; }
+/* Info notes in the review preview: grey, not a pin. */
+.ex-xl .pin.info { background: var(--text-2); color: var(--layer-solid); }
+.ex-xl tr.note td { color: var(--text-2); }

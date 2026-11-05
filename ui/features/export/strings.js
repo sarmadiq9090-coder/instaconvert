@@ -22,7 +22,7 @@ export default {
     ex_review_first: "راجِع أولًا",
     ex_busy: "جارٍ التصدير…", ex_saved: "حُفظ: {path}", ex_failed: "تعذّر التصدير: {e}",
     ex_open_folder: "فتح المجلد", ex_folder_manual: "افتح المجلد يدويًا: {folder}",
-    ex_dec_accepted: "قبول", ex_dec_kept: "إبقاء الأصل", ex_dec_edited: "تعديل يدوي", ex_dec_open: "بلا قرار",
+    ex_dec_accepted: "قبول", ex_dec_kept: "إبقاء الأصل", ex_dec_edited: "تعديل يدوي", ex_dec_open: "بلا قرار", ex_dec_note: "ملاحظة للعلم", ex_pv_doc: "المستند",
   },
   en: {
     ex_title: "Export", ex_sub: "{pages}, {rows}", ex_format: "Format", ex_format_note: "— six formats only",
@@ -47,6 +47,6 @@ export default {
     ex_review_first: "Review first",
     ex_busy: "Exporting…", ex_saved: "Saved: {path}", ex_failed: "Export failed: {e}",
     ex_open_folder: "Open folder", ex_folder_manual: "Open the folder yourself: {folder}",
-    ex_dec_accepted: "Accepted", ex_dec_kept: "Original kept", ex_dec_edited: "Edited by hand", ex_dec_open: "No decision",
+    ex_dec_accepted: "Accepted", ex_dec_kept: "Original kept", ex_dec_edited: "Edited by hand", ex_dec_open: "No decision", ex_dec_note: "Note", ex_pv_doc: "Document",
   },
 };

@@ -8,7 +8,7 @@ import { state, on, emit } from "../../core/state.js";
 import { registerStrings, t, reason, n } from "../../core/i18n.js";
 import { h, toast, modal } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
-import { orderFlags, why, ltr, fieldLabel } from "../review/review.js";
+import { orderFlags, why, ltr, fieldLabel, isInfo } from "../review/review.js";
 import strings from "./strings.js";
 
 registerStrings("export", strings);
@@ -53,7 +53,8 @@ function cellInfo(doc, ref) {
 
 function preview(doc) {
   const openIds = orderFlags(doc).map((f) => f.id);
-  const items = [...orderFlags(doc), ...doc.flags.filter((f) => f.status !== "open")];
+  // Open flags (numbered as in Review), then decisions, then info notes (listed as notes).
+  const items = [...orderFlags(doc), ...doc.flags.filter((f) => f.status !== "open" && !isInfo(f)), ...doc.flags.filter(isInfo)];
   const body = h("tbody");
   for (const f of items.slice(0, PREVIEW_ROWS)) {
     const ci = cellInfo(doc, f.cell);
@@ -66,10 +67,11 @@ function preview(doc) {
     const own = ci?.cell || field || (word && { raw: word.text, fix: word.fix });
     const orig = own?.raw ?? "";
     const fin = own?.fix ? own.fix.raw : orig;
-    const where = ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : field ? fieldLabel(field.key) : word ? t("ex_pv_word", { p: n(wp + 1) }) : t("ex_pv_table");
-    const dec = t(`ex_dec_${f.status}`);
-    body.append(h("tr", {},
-      h("td", { class: "c" }, pinNo ? h("span", { class: "pin" }, n(pinNo)) : h("span", { class: "pin ok", html: icon("checkmark", 12) })),
+    const where = ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : field ? fieldLabel(field.key) : word ? t("ex_pv_word", { p: n(wp + 1) }) : f.cell ? t("ex_pv_table") : t("ex_pv_doc");
+    const note = isInfo(f);
+    const dec = note ? t("ex_dec_note") : t(`ex_dec_${f.status}`);
+    body.append(h("tr", { class: note ? "note" : "" },
+      h("td", { class: "c" }, note ? h("span", { class: "pin info", "aria-label": dec, html: icon("info", 12) }) : pinNo ? h("span", { class: "pin" }, n(pinNo)) : h("span", { class: "pin ok", html: icon("checkmark", 12) })),
       h("td", {}, where),
       h("td", { class: "mono" }, orig || "—"),
       h("td", { class: `mono${own?.fix ? " fin" : ""}` }, fin || "—"),

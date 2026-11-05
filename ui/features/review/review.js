@@ -50,6 +50,10 @@ function targetOf(f) {
   return c.split("/").length === 3 ? { kind: "cell", ref: c } : { kind: "table", id: c };
 }
 const isCellFlag = (f) => targetOf(f)?.kind === "cell";
+/** Info notes (severity "info", doc@1): shown in Review, never open, never a pin, never in F8,
+ *  never in the counts or the worst state (the same rule as model `Flag::is_open`). */
+export const isInfo = (f) => f?.severity === "info";
+const isOpen = (f) => f?.status === "open" && !isInfo(f);
 // One index per document version (the server returns a new object after every decision):
 // review order, flags by target, flag -> page, flag -> block, and each block's words.
 let idx = { doc: null };
@@ -57,7 +61,9 @@ const push = (m, k, v) => (m.get(k) || m.set(k, []).get(k)).push(v);
 function index() {
   if (idx.doc !== doc) {
     const { words, wordBlock } = blockWords();
-    idx = { doc, open: orderFlags(doc), byCell: new Map(), page: new Map(), block: new Map(), byBlock: new Map(), words, wordBlock };
+    idx = { doc, open: orderFlags(doc), byCell: new Map(), page: new Map(), block: new Map(), byBlock: new Map(), words, wordBlock,
+      notes: doc.flags.filter(isInfo), noteBy: new Map() };
+    for (const f of idx.notes) if (f.cell) push(idx.noteBy, f.cell, f);
     for (const f of idx.open) {
       if (f.cell) push(idx.byCell, f.cell, f);
       idx.page.set(f.id, pageOfFlag(f));
@@ -70,13 +76,14 @@ function index() {
 }
 const NONE = [];
 function openAt(ref) { return index().byCell.get(ref) || NONE; }
+function notesAt(ref) { return index().noteBy.get(ref) || NONE; }
 const colName = (c) => c.header || reason(`col_${c.role}`);
 
 function absBig(s) { try { const b = BigInt(s || "0"); return b < 0n ? -b : b; } catch { return 0n; } }
 /** Open flags in review order: errors first, then by impact on the total, then document order.
  *  Exported: the export preview numbers its pins the same way. */
 export function orderFlags(d) {
-  const o = d.flags.map((f, i) => [f, i]).filter(([f]) => f.status === "open");
+  const o = d.flags.map((f, i) => [f, i]).filter(([f]) => isOpen(f));
   o.sort(([a, i], [b, j]) => ((a.severity === "error") === (b.severity === "error") ? 0 : a.severity === "error" ? -1 : 1)
     || (absBig(b.impact_minor) > absBig(a.impact_minor) ? 1 : absBig(b.impact_minor) < absBig(a.impact_minor) ? -1 : 0) || i - j);
   return o.map(([f]) => f);
@@ -320,11 +327,13 @@ function render() {
   els.tpane = h("div", { class: "pane tpane" });
   els.stage = h("div", { class: "stage" }, ipane, els.tpane);
   els.match = h("div", { class: "match", role: "region", "aria-label": t("rv_match") });
+  els.notes = h("div", { class: "rv-notes", role: "note", "aria-label": t("rv_notes_label") });
   els.live = h("div", { class: "sr", "aria-live": "polite" });
-  root.append(cmd, els.stage, els.match, els.live);
+  root.append(cmd, els.stage, els.match, els.notes, els.live);
   paintHeader();
   renderPane();
   renderMatch();
+  renderNotes();
   renderThumbs();
   showPage((paneView === "table" ? focusedPage() : flagPage(currentFlag() || {})) ?? 0);
   placeFly();
@@ -400,11 +409,12 @@ function renderDoc() {
         const val = fd.fix ? fd.fix.raw : fd.raw;
         const num = (fd.fix?.value || fd.value)?.t === "money" || NUMLIKE.test(val || "");
         const sel = docSel === tg || fl.some((f) => f.id === cur?.id);
+        const notes = fl.length ? NONE : notesAt(tg);
         return [h("dt", {}, fieldLabel(fd.key)),
-          h("dd", { class: `${fl.length ? "flag" : ""}${fd.fix ? " fixed" : ""}${sel ? " cur" : ""}`, "data-anchor": fl[0]?.id, "data-target": tg, tabindex: "-1",
-            title: fd.fix ? `${t("rv_original")}: ${fd.fix.original}` : null,
+          h("dd", { class: `${fl.length ? "flag" : ""}${fd.fix ? " fixed" : ""}${notes.length ? " note" : ""}${sel ? " cur" : ""}`, "data-anchor": fl[0]?.id, "data-target": tg, tabindex: "-1",
+            title: [fd.fix ? `${t("rv_original")}: ${fd.fix.original}` : "", ...notes.map((f) => `${t("rv_note")}: ${why(f)}`)].filter(Boolean).join("\n") || null,
             onclick: () => { docSel = tg; if (fl.length) selectFlag(fl[0]); else { cardHidden = true; placeFly(); renderDoc(); if (fd.crop_ref) showPage(fd.crop_ref.page); } } },
-            fl.length ? h("span", { class: "pin" }, n(ids.get(fl[0].id))) : null, h("span", { class: num ? "num" : "", dir: num ? "ltr" : "auto" }, val || "—"))];
+            fl.length ? h("span", { class: "pin" }, n(ids.get(fl[0].id))) : notes.length ? h("span", { class: "ni", html: icon("info", 12) }) : null, h("span", { class: num ? "num" : "", dir: num ? "ltr" : "auto" }, val || "—"))];
       }))));
   }
   (doc.blocks || []).forEach((b, bi) => {
@@ -486,8 +496,11 @@ function renderGrid() {
         const cls = [MONEY.has(col.role) ? "amt" : NUMERIC.has(col.role) ? "num" : "txt"];
         if (open.length) cls.push("flag");
         if (cell?.fix) cls.push("fixed");
+        const notes = open.length ? NONE : notesAt(ref);
+        if (notes.length) cls.push("note");
         const td = h("td", { class: cls.join(" "), role: "gridcell", "data-ti": ti, "data-ri": ri, "data-ci": ci, dir: NUMERIC.has(col.role) ? "ltr" : "auto",
-          title: cell?.fix ? `${t("rv_original")}: ${cell.fix.original}` : open.map((f) => why(f)).join("\n") });
+          title: [cell?.fix ? `${t("rv_original")}: ${cell.fix.original}` : open.map((f) => why(f)).join("\n"), ...notes.map((f) => `${t("rv_note")}: ${why(f)}`)].filter(Boolean).join("\n") });
+        if (notes.length) td.append(h("span", { class: "ni", "aria-label": t("rv_note"), html: icon("info", 12) }));
         if (pinMap.has(ref)) td.append(h("span", { class: "pin" }, n(pinMap.get(ref))));
         const txt = cell?.fix && MONEY.has(col.role) && /^-?\d{4,}(\.\d+)?$/.test(cell.fix.raw) ? money(cell.fix.raw) : shown(cell);
         if (open.length) td.append(h("span", { class: "fl", html: icon("warning_f", 12) }, " ", txt));
@@ -652,7 +665,7 @@ function checksSummary() {
   const tb = doc.tables[0];
   const list = docOnly() ? ["numbers", "dates", "agreement"]
     : ["numbers", "dates", "serials", tb?.shape === "balance" ? "balance" : tb?.shape === "no_total" ? null : "totals", "agreement", "completeness"].filter(Boolean);
-  const rows = list.map((c) => [c, doc.flags.filter((f) => f.check === c && f.status === "open").length]);
+  const rows = list.map((c) => [c, doc.flags.filter((f) => f.check === c && isOpen(f)).length]);
   rows.sort((a, b) => b[1] - a[1]);
   return rows.slice(0, 3).map(([c, open]) => h("div", { class: open ? "w" : "ok", html: icon(open ? "warning_f" : "checkmark_circle_f") },
     h("b", {}, t(`chk_${c}`)), " ", open ? t("chk_open", { n: n(open) }) : t("chk_ok")));
@@ -724,7 +737,7 @@ function renderMatch() {
 function currentFlag() {
   if (cardHidden) return null;
   if (selFlag) {
-    const s = doc.flags.find((x) => x.id === selFlag && x.status === "open");
+    const s = doc.flags.find((x) => x.id === selFlag && isOpen(x));
     if (s) return s;
   }
   const f = focused();
@@ -887,9 +900,32 @@ function refresh() {
   paintHeader();
   if (paneView === "doc") renderDoc(); else renderGrid();
   renderMatch();
+  renderNotes();
   renderThumbs();
   drawBoxes();
   placeFly();
+}
+
+/** Where a note is, in words: column and row, field, word, table or the whole document. */
+function noteWhere(f) {
+  const tg = targetOf(f);
+  if (tg?.kind === "cell") { const c = cellOf(f.cell); return c ? t("rv_note_cell", { col: colName(c.col), r: n(c.ri + 1) }) : t("rv_note_table"); }
+  if (tg?.kind === "field") return fieldLabel(tg.key);
+  if (tg?.kind === "word") return t("rv_word");
+  return tg ? t("rv_note_table") : t("rv_note_doc");
+}
+const NOTES_SHOWN = 4;
+/** Info notes, grey, under the Match bar (hidden when there are none). A click shows the target. */
+function renderNotes() {
+  if (!els.notes) return;
+  const notes = index().notes;
+  els.notes.hidden = !notes.length;
+  els.notes.textContent = "";
+  if (!notes.length) return;
+  els.notes.append(h("span", { class: "k", html: icon("info", 14) }, " ", count("rv_notes", notes.length)),
+    ...notes.slice(0, NOTES_SHOWN).map((f) => h("button", { class: "note", "data-note": f.id, title: why(f),
+      onclick: () => { cardHidden = true; showTarget(f.cell, f.crop_ref); placeFly(); } }, h("b", {}, noteWhere(f)), " — ", h("span", { dir: "auto" }, why(f)))),
+    notes.length > NOTES_SHOWN ? h("span", { class: "more", title: notes.slice(NOTES_SHOWN).map((f) => `${noteWhere(f)} — ${why(f)}`).join("\n") }, t("rv_notes_more", { n: n(notes.length - NOTES_SHOWN) })) : "");
 }
 
 /** A decision call failed: say so, and show the server's current document. */
@@ -918,11 +954,14 @@ async function undoNow() {
 /** Ctrl+Z: the undone flag becomes the selected one (card and Enter act on it), in whichever view
  *  shows it. Undoing a user edit removes its flag: then its target is shown, with nothing selected. */
 function revealUndone(last) {
-  const f = doc.flags.find((x) => x.id === last.flags[0] && x.status === "open");
+  const f = doc.flags.find((x) => x.id === last.flags[0] && isOpen(x));
   if (f) { goToFlag(f); return; }
-  const target = last.target;
+  showTarget(last.target);
+}
+/** Show a target (cell, field or word) with nothing selected: an undone user edit, or a note. */
+function showTarget(target, crop = null) {
   const tg = targetOf({ cell: target });
-  if (!tg) return;
+  if (!tg || tg.kind === "table") { if (crop && crop.page !== page) showPage(crop.page); return; }
   if (tg.kind === "cell") {
     const loc = locate(target);
     if (!loc) return;
@@ -1083,7 +1122,7 @@ async function editDocTarget() {
 async function acceptAll() {
   const fl = currentFlag();
   if (!fl || !fl.suggestion) return;
-  const same = doc.flags.filter((f) => f.status === "open" && f.check === fl.check && f.reason === fl.reason && f.suggestion);
+  const same = doc.flags.filter((f) => isOpen(f) && f.check === fl.check && f.reason === fl.reason && f.suggestion);
   const ok = await modal((box, close) => {
     box.append(h("h2", {}, t("rv_accept_all_q", { n: n(same.length), rule: why(fl) })),
       h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, t("common_cancel")), h("button", { class: "btn ok", autofocus: true, onclick: () => close(true) }, t("rv_accept"))));
