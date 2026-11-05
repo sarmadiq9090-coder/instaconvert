@@ -152,14 +152,23 @@ impl Cancel {
     }
 }
 
-/// Per-page summary events for a finished document (`{ev:"page",i,columns,rows,flags}`).
+/// Per-page events for a finished document, as the Processing screen reads them:
+/// `{ev:"page", i, columns:[{key, header, role}], rows:[{id, cells:[{col, raw}]}], flags:n}`
+/// (rows and columns of the tables that have rows on page `i`; raw text only).
 pub fn page_events(doc: &Document) -> Vec<serde_json::Value> {
+    use serde_json::json;
     (0..doc.source.pages)
         .map(|i| {
-            let rows = doc.tables.iter().flat_map(|t| t.rows.iter()).filter(|r| r.page == i).count();
-            let columns = doc.tables.iter().filter(|t| t.rows.iter().any(|r| r.page == i)).map(|t| t.columns.len()).max().unwrap_or(0);
+            let tables: Vec<&model::Table> = doc.tables.iter().filter(|t| t.rows.iter().any(|r| r.page == i)).collect();
+            let columns: Vec<serde_json::Value> =
+                tables.first().map(|t| t.columns.iter().map(|c| json!({ "key": c.key, "header": c.header, "role": c.role })).collect()).unwrap_or_default();
+            let rows: Vec<serde_json::Value> = tables
+                .iter()
+                .flat_map(|t| t.rows.iter().filter(|r| r.page == i))
+                .map(|r| json!({ "id": r.id, "cells": r.cells.iter().map(|c| json!({ "col": c.col, "raw": c.raw })).collect::<Vec<_>>() }))
+                .collect();
             let flags = doc.flags.iter().filter(|f| f.crop_ref.as_ref().is_some_and(|c| c.page == i)).count();
-            serde_json::json!({ "ev": "page", "i": i, "columns": columns, "rows": rows, "flags": flags })
+            json!({ "ev": "page", "i": i, "columns": columns, "rows": rows, "flags": flags })
         })
         .collect()
 }
@@ -391,4 +400,29 @@ pub fn probe_in_child(exe: &Path, probe: Probe) -> Result<(platform::sandbox::Le
 /// The same probe without a sandbox (in this process): the positive control.
 pub fn probe_here(probe: &Probe) -> ProbeReport {
     run_probe(probe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_events_carry_columns_and_rows() {
+        let t = model::build::table(
+            "t0",
+            model::Shape::TotalsOnly,
+            &[("date", model::Role::Date), ("amount", model::Role::Amount)],
+            &[&["2026-01-02", "10.00"], &["2026-01-03", "5.00"]],
+        );
+        let mut d = model::build::doc(vec![t]);
+        d.source.pages = 2;
+        let ev = page_events(&d);
+        assert_eq!(ev.len(), 2);
+        assert_eq!(ev[0]["columns"][1]["key"], "amount");
+        assert_eq!(ev[0]["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(ev[0]["rows"][0]["cells"][1]["raw"], "10.00");
+        assert_eq!(ev[1]["rows"].as_array().unwrap().len(), 0);
+        assert!(ProbeReport { connect: Some("denied: x".into()), ..Default::default() }.all_denied());
+        assert!(!ProbeReport { spawn: Some("ok".into()), ..Default::default() }.all_denied());
+    }
 }
