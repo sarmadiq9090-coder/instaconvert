@@ -166,3 +166,19 @@ fn letter_is_one_a4_slide_with_blocks_in_place() {
         std::fs::write(dir.join("letter.pptx"), &out).unwrap();
     }
 }
+
+/// A table placed on a letter/invoice page keeps its printed total and amount in words
+/// (they were dropped: only the statement slides had them).
+#[test]
+fn table_on_a_letter_page_keeps_total_and_words() {
+    use model::{PrintedTotal, build::total};
+    let mut d = letter();
+    d.tables[0].printed_total = Some(total("1,500,000", "details"));
+    d.tables[0].words =
+        Some(PrintedTotal { raw: "فقط مليون وخمسمائة ألف دينار لا غير".into(), minor: None, scale: 0, col: None, crop_ref: None });
+    let mut out = Vec::new();
+    exporter_pptx::Pptx.export(&d, &ExportOpts { lang: Lang::Ar, review: false, images: None }, &mut out).unwrap();
+    let s = parts(&out).into_iter().find(|(k, _)| k == "ppt/slides/slide1.xml").unwrap().1;
+    let (tbl, tot, words) = (s.find("صيانة أجهزة").unwrap(), s.find("1,500,000").expect("printed total"), s.find("مليون وخمسمائة").expect("words"));
+    assert!(tbl < tot && tot < words, "under the table, in order");
+}

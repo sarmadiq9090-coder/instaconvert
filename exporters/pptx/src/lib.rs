@@ -324,7 +324,23 @@ fn page_slides(doc: &Document, opts: &ExportOpts<'_>, geo: Geo, out: &mut Vec<Sl
                     trs.extend(data.iter().map(|r| data_row(doc, tb, r, &order, tb.dir == Dir::Rtl, 900)));
                     let row_h = (h / trs.len() as i64).max(228_600);
                     shapes.push_str(&table_frame_at(id, &widths, &trs, x, y, w, row_h));
-                    flow_y = flow_y.max(y + row_h * trs.len() as i64 + 91_440);
+                    let mut below = y + row_h * trs.len() as i64 + 91_440;
+                    // The printed total and the amount in words belong with the table (they
+                    // are what the checks compared), as on the statement slides.
+                    let mut foot = String::new();
+                    if let Some(pt) = &tb.printed_total {
+                        foot.push_str(&block_para(&format!("{}: {}", t("exp_printed_total", opts.lang), pt.raw), true, BlockAlign::Start, 1000));
+                    }
+                    if let Some(wd) = tb.words.as_ref().filter(|w| !w.raw.trim().is_empty()) {
+                        foot.push_str(&block_para(&wd.raw, false, BlockAlign::Start, 1000));
+                    }
+                    if !foot.is_empty() {
+                        id += 1;
+                        let fh = 274_320 * i64::from(u8::from(tb.printed_total.is_some()) + u8::from(tb.words.is_some()));
+                        shapes.push_str(&text_box_at(id, x, below, w, fh, &foot));
+                        below += fh + 91_440;
+                    }
+                    flow_y = flow_y.max(below);
                 }
                 BlockKind::Stamp | BlockKind::Image | BlockKind::Signature => {
                     let crop = b.crop_ref.clone().or_else(|| b.bbox.map(|bb| CropRef { page: b.page, bbox: bb, sha256: None }));
