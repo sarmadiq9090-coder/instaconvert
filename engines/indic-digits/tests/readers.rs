@@ -25,8 +25,17 @@ const SAMPLES: &[&str] = &["1,234.50", "16,035.25", "14/11/2024", "673,000.00", 
 
 #[test]
 fn knn_reads_held_out_font() {
-    let fonts = engine_indic_digits::template_fonts();
-    let font = held_out();
+    let mut fonts = engine_indic_digits::template_fonts();
+    let mut font = held_out();
+    // Windows builds its templates from the user's own fonts, whose digits differ from
+    // DejaVu's: hold out a family of those instead, as a document in Arial would be.
+    if cfg!(windows) && std::env::var_os("INSTACONVERT_TEMPLATE_FONTS").is_none() {
+        let is_arial = |p: &std::path::PathBuf| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("arial") || s.eq_ignore_ascii_case("arialbd"));
+        if let Some(a) = fonts.iter().find(|p| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("arial"))) {
+            font = a.display().to_string();
+        }
+        fonts.retain(|p| !is_arial(p));
+    }
     if fonts.is_empty() || !std::path::Path::new(&font).exists() {
         eprintln!("skip: no fonts");
         return;
