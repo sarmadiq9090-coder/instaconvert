@@ -37,13 +37,18 @@ pub const MAX_INPUT: usize = 512 * 1024 * 1024;
 pub const MAX_PROGRESS_FRAME: usize = 4 * 1024 * 1024;
 /// The final answer or one page image.
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
-/// All of the worker's output together.
-pub const MAX_OUTPUT: usize = 1024 * 1024 * 1024;
+/// All of the worker's output together: a base for the answer, plus this much per page
+/// once the worker has said how many pages there are, capped at [`MAX_OUTPUT`].
+pub const BASE_OUTPUT: usize = 64 * 1024 * 1024;
+pub const PER_PAGE_OUTPUT: usize = 4 * 1024 * 1024;
+pub const MAX_OUTPUT: usize = 2 * 1024 * 1024 * 1024;
 /// Wall-clock limit: a base for start-up and decoding, plus this much per page
 /// once the worker has said how many pages there are, capped at [`MAX_RUN_MS`].
 pub const BASE_RUN_MS: u64 = 120_000;
 pub const PER_PAGE_MS: u64 = 60_000;
-pub const MAX_RUN_MS: u64 = 30 * 60_000;
+pub const MAX_RUN_MS: u64 = 8 * 60 * 60_000;
+/// A page image's longest side (what `pdf` renders at most).
+pub const MAX_PAGE_SIDE: u32 = pdf::MAX_SIDE_PX;
 
 #[cfg(test)]
 thread_local! {
@@ -391,6 +396,44 @@ pub fn required_level() -> platform::sandbox::Level {
     if cfg!(windows) { platform::sandbox::Level::AppContainer } else { platform::sandbox::Level::None }
 }
 
+/// The output allowed for a document of `pages` pages (`None`: not known yet).
+fn output_cap(pages: Option<u32>) -> usize {
+    BASE_OUTPUT.saturating_add(PER_PAGE_OUTPUT.saturating_mul(pages.unwrap_or(0) as usize)).min(MAX_OUTPUT)
+}
+
+/// The wall-clock limit for a document of `pages` pages.
+fn run_limit_ms(base: u64, pages: u32) -> u64 {
+    base.saturating_add(PER_PAGE_MS.saturating_mul(pages as u64)).min(MAX_RUN_MS)
+}
+
+/// `(width, height)` from a PNG's IHDR, if it is the worker's format: 8-bit grayscale,
+/// no bigger than a page can be. Read before anything is decoded.
+pub fn gray_png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let h = png.get(..26)?;
+    if &h[..8] != b"\x89PNG\r\n\x1a\n" || h[8..12] != [0, 0, 0, 13] || &h[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(h[16..20].try_into().ok()?);
+    let ht = u32::from_be_bytes(h[20..24].try_into().ok()?);
+    let ok = (1..=MAX_PAGE_SIDE).contains(&w) && (1..=MAX_PAGE_SIDE).contains(&ht) && h[24] == 8 && h[25] == 0;
+    ok.then_some((w, ht))
+}
+
+/// Decode a page image under limits: the header must say exactly `width` x `height`, and the
+/// decoder may not allocate more than that image needs.
+pub fn decode_page_png(png: &[u8], width: u32, height: u32) -> Option<image::GrayImage> {
+    if gray_png_size(png)? != (width, height) {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(u64::from(width) * u64::from(height) + 1024 * 1024);
+    let mut r = image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    r.limits(limits);
+    Some(r.decode().ok()?.into_luma8())
+}
+
 /// One frame, refusing lengths over `max`. `None` only at a clean end (EOF
 /// before the first byte of a length prefix); a partial prefix is an error.
 fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>> {
@@ -407,7 +450,7 @@ fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>>
     }
     let n = u32::from_le_bytes(n) as usize;
     if n > max {
-        return Err(std::io::Error::other(format!("worker frame of {n} bytes (limit {max})")));
+        return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, format!("worker frame of {n} bytes (limit {max})")));
     }
     let mut b = vec![0u8; n];
     r.read_exact(&mut b)?;
@@ -421,14 +464,20 @@ fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<
     let mut gate = ProgressGate::default();
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let (mut count, mut total) = (0usize, 0usize);
-    while let Some(f) = read_frame(r, MAX_FRAME).map_err(|e| bad(e.to_string()))? {
+    let over = || ("too_big".to_string(), "worker output over the limit".to_string());
+    loop {
+        // Never allocate past the cap: the page count only raises it once it is known.
+        let room = output_cap(gate.pages).saturating_sub(total).saturating_sub(4);
+        let f = match read_frame(r, MAX_FRAME.min(room)) {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge && room < MAX_FRAME => return Err(over()),
+            Err(e) => return Err(bad(e.to_string())),
+        };
         count += 1;
         total += f.len() + 4;
         if count > MAX_FRAMES {
             return Err(bad("too many worker frames".into()));
-        }
-        if total > MAX_OUTPUT {
-            return Err(("too_big".into(), "worker output over the limit".into()));
         }
         if frames.is_empty() {
             match serde_json::from_slice::<Response>(&f) {
@@ -481,16 +530,17 @@ fn run_child(
         stdin.write_all(b"\n")?;
         stdin.write_all(&payload)
     });
-    // Watchdog: kill the whole job when the wall-clock limit passes.
+    // Watchdog: kill the whole job when the wall-clock limit passes. Dropping the guard
+    // stops and joins it, on every way out of this function.
     let started = std::time::Instant::now();
     let deadline = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(base_run_ms()));
-    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = {
-        let (deadline, finished, timed_out, child) = (deadline.clone(), finished.clone(), timed_out.clone(), child.clone());
-        std::thread::spawn(move || {
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, deadline, timed_out, child) = (finished.clone(), deadline.clone(), timed_out.clone(), child.clone());
+        let thread = std::thread::spawn(move || {
             use std::sync::atomic::Ordering::Relaxed;
-            while !finished.load(Relaxed) {
+            while !stop.load(Relaxed) {
                 if started.elapsed().as_millis() as u64 > deadline.load(Relaxed) {
                     timed_out.store(true, Relaxed);
                     child.lock().unwrap_or_else(|e| e.into_inner()).kill();
@@ -498,44 +548,81 @@ fn run_child(
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
-        })
+        });
+        Watchdog { finished, thread: Some(thread) }
     };
     let mut on_event = |ev: Progress| {
         if let Progress::Start { pages } = &ev {
-            let ms = (base_run_ms() + PER_PAGE_MS.saturating_mul(*pages as u64)).min(MAX_RUN_MS);
-            deadline.store(ms, std::sync::atomic::Ordering::Relaxed);
+            deadline.store(run_limit_ms(base_run_ms(), *pages), std::sync::atomic::Ordering::Relaxed);
         }
         on_event(ev);
     };
     let out = read_output(&mut stdout, &mut on_event);
+    // The exit code first: killing the worker overwrites a crash's code with ours. A stream
+    // that ended without a full answer usually means it is exiting, so give that a moment.
+    let unfinished = out.as_ref().map_or(true, |f| f.is_empty());
+    let own_code = exit_code_within(&child, if unfinished { EXIT_SETTLE } else { std::time::Duration::ZERO });
     // The answer is read (or refused): the worker has nothing more to do. End
     // its whole job now, whatever it is still doing.
     child.lock().unwrap_or_else(|e| e.into_inner()).kill();
     drop(stdout);
     let _ = writer.join();
-    let code = loop {
-        let r = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().map_err(|e| internal(e.to_string()))?;
-        if let Some(c) = r {
-            break c;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
-    finished.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _ = watchdog.join();
+    if own_code.is_none() && exit_code_within(&child, KILL_SETTLE).is_none() {
+        return Err(internal("the worker did not exit after being killed".into()));
+    }
+    drop(watchdog);
     if cancel.is_cancelled() {
         return Err(("cancelled".into(), String::new()));
     }
     if timed_out.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(("timeout".into(), format!("the worker ran longer than {} s", deadline.load(std::sync::atomic::Ordering::Relaxed) / 1000)));
     }
+    if let Some(code) = own_code.filter(|c| *c >= 0xC000_0000) {
+        platform::crash::worker_died(code);
+        return Err(internal(format!("worker crashed (0x{code:08x})")));
+    }
     let frames = out?;
     if frames.is_empty() {
-        if code >= 0xC000_0000 {
-            platform::crash::worker_died(code);
-        }
-        return Err(internal(format!("worker exited (0x{code:08x}) without an answer")));
+        return Err(internal(format!("worker exited (0x{:08x}) without an answer", own_code.unwrap_or(0))));
     }
     Ok((frames, level))
+}
+
+/// How long a worker whose output ended may take to exit by itself.
+const EXIT_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long a killed worker may take to be gone.
+const KILL_SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The worker's exit code, polling for at most `wait` (at least once). The lock is only held
+/// for each `try_wait`, so `Cancel` and the watchdog can still kill meanwhile.
+fn exit_code_within(child: &std::sync::Mutex<platform::sandbox::Child>, wait: std::time::Duration) -> Option<u32> {
+    let t0 = std::time::Instant::now();
+    loop {
+        match child.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+            Ok(Some(c)) => return Some(c),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if t0.elapsed() >= wait {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Stops and joins the watchdog thread when dropped.
+struct Watchdog {
+    finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.finished.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// Parent side: convert in the sandboxed worker.
@@ -557,6 +644,10 @@ pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: 
             let pages = frames.split_off(1);
             if pages.len() != doc.source.pages as usize || pages.len() != doc.pages.len() {
                 return Err(internal(format!("{} page images for {} pages", pages.len(), doc.source.pages)));
+            }
+            // Headers only: the server decodes later, under the same limits.
+            if let Some(i) = pages.iter().zip(&doc.pages).position(|(png, pg)| gray_png_size(png) != Some((pg.width, pg.height))) {
+                return Err(internal(format!("page image {i} does not match its page")));
             }
             Ok(Output { pages, doc })
         }
@@ -669,6 +760,67 @@ mod tests {
         let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
         s.extend(frame_bytes(b"not a png"));
         assert!(read(s).0.is_err());
+    }
+
+    fn gray_png(w: u32, h: u32) -> Vec<u8> {
+        png(&image::GrayImage::from_pixel(w, h, image::Luma([200])))
+    }
+
+    /// `gray_png` with its IHDR edited (the CRC no longer matches; only the header check runs).
+    fn with_header(mut p: Vec<u8>, w: u32, h: u32, depth: u8, color: u8) -> Vec<u8> {
+        p[16..20].copy_from_slice(&w.to_be_bytes());
+        p[20..24].copy_from_slice(&h.to_be_bytes());
+        p[24] = depth;
+        p[25] = color;
+        p
+    }
+
+    #[test]
+    fn page_images_are_checked_before_they_are_decoded() {
+        let p = gray_png(40, 30);
+        assert_eq!(gray_png_size(&p), Some((40, 30)));
+        assert_eq!(decode_page_png(&p, 40, 30).map(|g| g.dimensions()), Some((40, 30)));
+        assert!(decode_page_png(&p, 30, 40).is_none(), "not this page's size");
+        // A header claiming a huge picture is refused without allocating anything for it.
+        assert_eq!(gray_png_size(&with_header(p.clone(), 100_000, 100_000, 8, 0)), None);
+        assert_eq!(gray_png_size(&with_header(p.clone(), MAX_PAGE_SIDE + 1, 1, 8, 0)), None);
+        assert_eq!(gray_png_size(&with_header(p.clone(), 0, 30, 8, 0)), None);
+        // Colour or 16-bit needs more memory per pixel than the budget allows for.
+        assert_eq!(gray_png_size(&with_header(p.clone(), 40, 30, 16, 0)), None);
+        assert_eq!(gray_png_size(&with_header(p.clone(), 40, 30, 8, 6)), None);
+        assert_eq!(gray_png_size(b"\x89PNG\r\n\x1a\nshort"), None);
+        // A header that lies about the size fails in the decoder, it does not over-allocate.
+        assert!(decode_page_png(&with_header(p, 4000, 4000, 8, 0), 4000, 4000).is_none());
+    }
+
+    #[test]
+    fn the_limits_grow_with_the_pages_up_to_their_caps() {
+        assert_eq!(output_cap(None), BASE_OUTPUT);
+        assert_eq!(output_cap(Some(10)), BASE_OUTPUT + 10 * PER_PAGE_OUTPUT);
+        assert_eq!(output_cap(Some(u32::MAX)), MAX_OUTPUT);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, 1), BASE_RUN_MS + PER_PAGE_MS);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, 400), BASE_RUN_MS + 400 * PER_PAGE_MS);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS);
+        assert_eq!(MAX_RUN_MS, 8 * 3_600_000);
+    }
+
+    #[test]
+    fn output_over_the_cap_for_its_pages_is_refused() {
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 1 }));
+        s.extend(json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" })));
+        let chunk = {
+            let mut v = PNG.to_vec();
+            v.resize(PER_PAGE_OUTPUT, 0);
+            frame_bytes(&v)
+        };
+        for _ in 0..(output_cap(Some(1)) / PER_PAGE_OUTPUT) + 1 {
+            s.extend_from_slice(&chunk);
+        }
+        assert!(matches!(read(s).0, Err((code, _)) if code == "too_big"));
+        // One frame bigger than everything left: refused from its length alone.
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        s.extend(((BASE_OUTPUT as u32) + 1).to_le_bytes());
+        assert!(matches!(read(s).0, Err((code, _)) if code == "too_big"));
     }
 
     #[test]

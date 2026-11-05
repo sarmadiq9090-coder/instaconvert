@@ -45,12 +45,16 @@ impl Settings {
     }
 }
 
+/// Decoded pages kept per document: a long document must not stay in memory uncompressed.
+const DECODED_PAGES: usize = 4;
+
 /// An open document with its page images.
 pub struct Entry {
     pub doc: Document,
     /// Grayscale PNGs from the worker.
     pub pages: Vec<Vec<u8>>,
-    decoded: std::sync::Mutex<HashMap<u32, Arc<GrayImage>>>,
+    /// Most recently used last.
+    decoded: std::sync::Mutex<Vec<(u32, Arc<GrayImage>)>>,
 }
 
 impl Entry {
@@ -59,12 +63,20 @@ impl Entry {
     }
     fn page(&self, n: u32) -> Option<Arc<GrayImage>> {
         let mut m = self.decoded.lock().ok()?;
-        if let Some(g) = m.get(&n) {
-            return Some(g.clone());
+        if let Some(i) = m.iter().position(|(p, _)| *p == n) {
+            let hit = m.remove(i);
+            let g = hit.1.clone();
+            m.push(hit);
+            return Some(g);
         }
         let png = self.pages.get(n as usize)?;
-        let g = Arc::new(image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_luma8());
-        m.insert(n, g.clone());
+        // The worker's bytes: its header must say this page's size before anything is decoded.
+        let page = self.doc.pages.get(n as usize)?;
+        let g = Arc::new(worker::decode_page_png(png, page.width, page.height)?);
+        if m.len() >= DECODED_PAGES {
+            m.remove(0);
+        }
+        m.push((n, g.clone()));
         Some(g)
     }
 }
@@ -233,5 +245,45 @@ impl AppState {
             "en" => "en",
             _ => platform::lang::os_lang(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::{Images, Page};
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        encode(&GrayImage::from_pixel(w, h, image::Luma([200])), image::ImageFormat::Png).unwrap()
+    }
+
+    fn entry(n: u32) -> Entry {
+        let mut d = model::build::doc(vec![]);
+        d.pages = (0..n).map(|i| Page { i, dpi: 150, width: 40, height: 30, ..Default::default() }).collect();
+        Entry::new(d, (0..n).map(|_| png(40, 30)).collect())
+    }
+
+    #[test]
+    fn only_a_few_decoded_pages_stay_in_memory() {
+        let e = entry(10);
+        for n in 0..10 {
+            assert!(e.page(n).is_some());
+            assert!(e.decoded.lock().unwrap().len() <= DECODED_PAGES);
+        }
+        // The most recently used page stays when another comes in.
+        e.page(6).unwrap();
+        e.page(0).unwrap();
+        let kept: Vec<u32> = e.decoded.lock().unwrap().iter().map(|(p, _)| *p).collect();
+        assert_eq!(kept.len(), DECODED_PAGES);
+        assert!(kept.contains(&6) && kept.contains(&0) && !kept.contains(&1));
+    }
+
+    #[test]
+    fn a_page_image_of_the_wrong_size_is_not_decoded() {
+        let mut e = entry(1);
+        e.pages[0] = png(41, 30);
+        assert!(e.page(0).is_none());
+        assert!(e.crop_png(&CropRef { page: 0, bbox: [0, 0, 5, 5], sha256: None }).is_none());
+        assert!(e.page_jpeg(0).is_none());
     }
 }

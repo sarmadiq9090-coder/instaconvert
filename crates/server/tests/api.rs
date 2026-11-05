@@ -258,6 +258,19 @@ fn a_forged_worker_answer_cannot_show_green() {
     assert_eq!(d.source.pages, 1);
     assert!(d.tables[0].rows[0].cells[1].fix.is_none());
     assert!(d.flags.iter().all(|f| f.check != "user" && f.status == model::FlagStatus::Open), "{:?}", d.flags);
+    // Forged ids are gone: the worker's largest possible id cannot wrap the next one.
+    let mut forged = model::Flag::new("pipeline", "pipe_text_unclear");
+    forged.id = format!("f{}", u32::MAX);
+    let mut twin = model::Flag::new("pipeline", "pipe_no_grid");
+    twin.id = format!("f{}", u32::MAX);
+    d.flags = vec![forged, twin];
+    server::distrust_worker_answer(&mut d, &ours, Some("x.pdf".into()), 1);
+    let mut ids: Vec<&str> = d.flags.iter().map(|f| f.id.as_str()).collect();
+    let n = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), n, "every flag has its own id: {ids:?}");
+    assert!(d.flags.iter().all(|f| !f.id.contains(&u32::MAX.to_string())), "{:?}", d.flags);
     // No printed total: the recomputed state cannot be green.
     assert_ne!(d.summary.state, model::State::Consistent);
 }

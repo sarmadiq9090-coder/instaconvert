@@ -10,7 +10,8 @@ import argparse, io, json, os, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-FD = "/usr/share/fonts/truetype/"
+# The Debian/Ubuntu font tree; INSTACONVERT_FONT_DIR points at a copy of it on other systems.
+FD = os.environ.get("INSTACONVERT_FONT_DIR", "/usr/share/fonts/truetype").rstrip("/\\") + "/"
 FONTS = {
     # role: (calib, gate)
     "ar": ([FD + "noto/NotoNaskhArabic-Regular.ttf"], [FD + "noto/NotoSansArabic-Regular.ttf", FD + "noto/NotoKufiArabic-Regular.ttf"]),
@@ -264,7 +265,7 @@ def main():
                 im.save(f"{out}/{pid}.png")
                 truth = {"id": pid, "split": a.split, "seed": seed, "doc_type": doc_type, "lang": lang,
                          "digits": "indic" if indic else "western", "degrade": d, "dpi": dpi, "tables": tables}
-                json.dump(truth, open(f"{out}/{pid}.json", "w"), ensure_ascii=False, indent=1)
+                json.dump(truth, open(f"{out}/{pid}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
                 pages.append(pid)
     json.dump({"split": a.split, "pages": pages}, open(f"{out}/index.json", "w"), indent=1)
     print(f"{a.split}: {len(pages)} pages -> {out}")

@@ -157,14 +157,17 @@ pub fn run_conversion(
 
 /// The worker parsed untrusted bytes and may be compromised: in the parent,
 /// overwrite what we know ourselves (sha256, name, page count), drop anything
-/// only a review may produce (decisions, fixes, user flags), then re-run every
-/// check and recompute the summary, so a forged answer cannot show green.
+/// only a review may produce (decisions, fixes, user flags), give every flag a
+/// fresh id (a forged id could wrap the next id, or make a decision hit the wrong
+/// flag), then re-run every check and recompute the summary, so a forged answer
+/// cannot show green.
 pub fn distrust_worker_answer(doc: &mut Document, sha256: &str, name: Option<String>, images: usize) {
     doc.source.sha256 = sha256.to_string();
     doc.source.name = name;
     doc.source.pages = images as u32;
     doc.flags.retain(|f| f.check != "user");
-    for f in &mut doc.flags {
+    for (i, f) in doc.flags.iter_mut().enumerate() {
+        f.id = format!("f{i}");
         f.status = model::FlagStatus::Open;
     }
     for t in &mut doc.tables {
@@ -229,7 +232,14 @@ pub async fn convert_and_store(
         Ok(Err((code, _detail))) => return Err((StatusCode::UNPROCESSABLE_ENTITY, code)),
         Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".into())),
     };
-    distrust_worker_answer(&mut out.doc, &sha256, name, out.pages.len());
+    // Every check runs again here: not on the async runtime's threads.
+    let hash = sha256.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        distrust_worker_answer(&mut out.doc, &hash, name, out.pages.len());
+        out
+    })
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal".to_string()))?;
     let mut rnd = [0u8; 4];
     getrandom::fill(&mut rnd).expect("OS random numbers");
     let id = format!("{}{}", &sha256[..16], rnd.iter().map(|x| format!("{x:02x}")).collect::<String>());

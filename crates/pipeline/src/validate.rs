@@ -79,8 +79,20 @@ fn carry_suggestion(doc: &Document, f: &mut Flag, old: &Flag) {
 /// - `pipeline` flags (reader problems) and `user` flags (hand edits) always stay.
 pub fn revalidate(doc: &mut Document) {
     let key = |f: &Flag| (f.check.clone(), f.cell.clone(), f.reason.clone());
+    // The next free id. Ids this large never come from counting: renumber instead of wrapping
+    // onto an id that is already in use (a decision would then hit the wrong flag).
+    let highest = doc.flags.iter().filter_map(|f| f.id.strip_prefix('f')?.parse::<u64>().ok()).max();
+    let mut next_id = match highest.map(|m| m.checked_add(1)) {
+        None => 0,
+        Some(Some(n)) => n,
+        Some(None) => {
+            for (i, f) in doc.flags.iter_mut().enumerate() {
+                f.id = format!("f{i}");
+            }
+            doc.flags.len() as u64
+        }
+    };
     let old: HashMap<_, Flag> = doc.flags.iter().map(|f| (key(f), f.clone())).collect();
-    let mut next_id = doc.flags.iter().filter_map(|f| f.id.strip_prefix('f')?.parse::<u32>().ok()).max().map_or(0, |m| m + 1);
     let mut fresh: Vec<Flag> = Vec::new();
     let mut checks: Vec<_> = CHECKS.iter().collect();
     checks.sort_by_key(|c| c.id());
@@ -100,7 +112,7 @@ pub fn revalidate(doc: &mut Document) {
                 }
                 None => {
                     f.id = format!("f{next_id}");
-                    next_id += 1;
+                    next_id = next_id.saturating_add(1);
                 }
             }
             fresh.push(f);
@@ -133,6 +145,23 @@ mod tests {
     use super::*;
     use model::build::{doc, table};
     use model::{Role, Shape};
+
+    #[test]
+    fn the_largest_flag_id_cannot_wrap_onto_another_flag() {
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["1,000"]])]);
+        let mut top = Flag::new("pipeline", "pipe_text_unclear").on_table("t0");
+        top.id = format!("f{}", u64::MAX);
+        let mut low = Flag::new("pipeline", "pipe_no_grid").on_table("t0");
+        low.id = "f0".into();
+        d.flags = vec![top, low];
+        revalidate(&mut d);
+        let mut ids: Vec<&str> = d.flags.iter().map(|f| f.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "ids stay unique");
+        assert!(d.flags.iter().all(|f| f.id != format!("f{}", u64::MAX)));
+    }
 
     #[test]
     fn user_and_pipeline_flags_survive_revalidation() {
