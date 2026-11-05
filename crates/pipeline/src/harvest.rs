@@ -9,7 +9,7 @@
 //! cell's open disagreement flag gets B's reading as a typed suggestion, for the user to
 //! accept or not.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use engine_indic_digits::harvest::{TAG, can_read, page_templates, third_read};
 use image::GrayImage;
@@ -24,7 +24,7 @@ pub(crate) const SUGGESTED_AGAINST: &str = "suggested_against";
 /// A third read below this vote share is not used for a suggestion.
 pub const MIN_SHARE: f32 = 0.8;
 
-fn crop(img: &GrayImage, b: [u32; 4]) -> Option<Crop> {
+pub(crate) fn crop(img: &GrayImage, b: [u32; 4]) -> Option<Crop> {
     let g = model::Gray { w: img.width(), h: img.height(), px: img.as_raw() };
     ocr_common::crop(&g, b)
 }
@@ -42,7 +42,7 @@ fn canon(s: &str) -> String {
         .collect()
 }
 
-fn numeric(role: Role) -> bool {
+pub(crate) fn numeric(role: Role) -> bool {
     role.is_money() || matches!(role, Role::Serial | Role::Date)
 }
 
@@ -52,6 +52,8 @@ pub struct HarvestStats {
     pub pages_with_templates: u32,
     pub third_reads: u32,
     pub suggestions: u32,
+    /// Pages over [`KEEP_BYTES`]: their disagreements stay flagged, without a suggestion.
+    pub pages_skipped: u32,
     pub ms: u64,
 }
 
@@ -79,68 +81,141 @@ fn attach(doc: &mut Document, suggest: &[(String, String)]) -> u32 {
     n
 }
 
+/// Where the harvest gets a cell's pixels from.
+pub(crate) trait PagePixels {
+    fn cell(&self, page: u32, bbox: [u32; 4]) -> Option<Crop>;
+    /// The harvest has finished this page.
+    fn done(&mut self, _page: u32) {}
+    /// Pages whose pixels were not kept.
+    fn skipped(&self) -> u32 {
+        0
+    }
+}
+
+impl PagePixels for &[GrayImage] {
+    fn cell(&self, page: u32, bbox: [u32; 4]) -> Option<Crop> {
+        crop(self.get(page as usize)?, bbox)
+    }
+}
+
+/// At most this many bytes of cell pixels kept for the harvest, however long the document is.
+pub const KEEP_BYTES: usize = 768 * 1024 * 1024;
+
+/// The number cells of the pages that may need a third read, kept after their page images are gone.
+/// Over [`KEEP_BYTES`] a page's cells are not kept: its disagreements stay flagged as they are,
+/// they only get no suggestion.
+#[derive(Default)]
+pub(crate) struct KeptCrops {
+    pages: HashMap<u32, HashMap<[u32; 4], Crop>>,
+    bytes: usize,
+    skipped: u32,
+}
+
+impl KeptCrops {
+    pub(crate) fn add(&mut self, page: u32, crops: HashMap<[u32; 4], Crop>) {
+        let bytes: usize = crops.values().map(|c| c.px.len()).sum();
+        if self.bytes + bytes > KEEP_BYTES {
+            self.skipped += 1;
+            return;
+        }
+        self.bytes += bytes;
+        self.pages.insert(page, crops);
+    }
+}
+
+impl PagePixels for KeptCrops {
+    fn cell(&self, page: u32, bbox: [u32; 4]) -> Option<Crop> {
+        self.pages.get(&page)?.get(&bbox).cloned()
+    }
+    fn done(&mut self, page: u32) {
+        self.pages.remove(&page);
+    }
+    fn skipped(&self) -> u32 {
+        self.skipped
+    }
+}
+
 /// Add third reads and suggestions to `doc` (after `revalidate`). `images[page]` are the
 /// page images the crops refer to.
 pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
+    apply_from(doc, &mut { images })
+}
+
+/// A cell that may teach its page's templates.
+struct Teacher<'a> {
+    bbox: [u32; 4],
+    raw: &'a str,
+}
+
+/// A cell whose readers disagree.
+struct Disputed<'a> {
+    key: String,
+    bbox: [u32; 4],
+    cell: &'a model::Cell,
+}
+
+/// [`apply`] from any source of pixels. Each page is finished before the next one starts, so its
+/// crops are only held for that page.
+pub(crate) fn apply_from(doc: &mut Document, pixels: &mut dyn PagePixels) -> HarvestStats {
     let t0 = std::time::Instant::now();
-    let mut st = HarvestStats::default();
+    let mut st = HarvestStats { pages_skipped: pixels.skipped(), ..Default::default() };
     // Any open flag, error or warning, keeps a cell out of the templates.
     let flagged: BTreeSet<String> = doc.flags.iter().filter(|f| f.is_open()).filter_map(|f| f.cell.clone()).collect();
-    // Templates per page from accepted cells.
-    let mut per_page: BTreeMap<u32, Vec<(Crop, String)>> = BTreeMap::new();
+    // Only a disagreement between the readers can be settled by a third read.
+    let disagree: BTreeSet<String> = doc.flags.iter().filter(|f| is_target(f)).filter_map(|f| f.cell.clone()).collect();
+    // Templates per page come from accepted cells.
+    let mut teachers: BTreeMap<u32, Vec<Teacher<'_>>> = BTreeMap::new();
+    let mut disputed: BTreeMap<u32, Vec<Disputed<'_>>> = BTreeMap::new();
     for t in &doc.tables {
         for r in &t.rows {
             for (c, col) in r.cells.iter().zip(&t.columns) {
+                if !numeric(col.role) || c.fix.is_some() {
+                    continue;
+                }
+                let Some(cr) = &c.crop_ref else { continue };
                 let key = format!("{}/{}/{}", t.id, r.id, c.col);
-                if !numeric(col.role) || flagged.contains(&key) || c.reads.len() < 2 || c.value.is_none() || c.fix.is_some() {
+                if disagree.contains(&key) {
+                    disputed.entry(cr.page).or_default().push(Disputed { key: key.clone(), bbox: cr.bbox, cell: c });
+                }
+                if flagged.contains(&key) || c.reads.len() < 2 || c.value.is_none() {
                     continue;
                 }
                 if c.reads[0].raw != c.reads[1].raw || c.raw.trim().is_empty() {
                     continue;
                 }
-                if let Some(cr) = &c.crop_ref
-                    && let Some(img) = images.get(cr.page as usize)
-                    && let Some(k) = crop(img, cr.bbox)
-                {
-                    per_page.entry(cr.page).or_default().push((k, c.raw.clone()));
-                }
+                teachers.entry(cr.page).or_default().push(Teacher { bbox: cr.bbox, raw: &c.raw });
             }
         }
     }
-    let templates: BTreeMap<u32, _> =
-        per_page.iter().filter_map(|(p, cells)| page_templates(cells.iter().map(|(c, s)| (c, s.as_str()))).map(|t| (*p, t))).collect();
-    st.pages_with_templates = templates.len() as u32;
-    // Only a disagreement between the readers can be settled by a third read.
-    let disagree: BTreeSet<String> = doc.flags.iter().filter(|f| is_target(f)).filter_map(|f| f.cell.clone()).collect();
     let mut suggest: Vec<(String, String)> = Vec::new();
-    for t in &doc.tables {
-        for r in &t.rows {
-            for (c, col) in r.cells.iter().zip(&t.columns) {
-                let key = format!("{}/{}/{}", t.id, r.id, c.col);
-                if !numeric(col.role) || !disagree.contains(&key) || c.fix.is_some() {
-                    continue;
-                }
-                let Some(cr) = c.crop_ref.clone() else { continue };
-                let (Some(tm), Some(img)) = (templates.get(&cr.page), images.get(cr.page as usize)) else { continue };
-                let Some(k) = crop(img, cr.bbox) else { continue };
-                let indic = c.raw.chars().chain(c.reads.iter().flat_map(|x| x.raw.chars())).any(|ch| ('\u{0660}'..='\u{0669}').contains(&ch));
-                let third: Read = third_read(tm, &k, indic);
-                st.third_reads += 1;
-                // Two of three: the third read sides with B against the value in effect. It
-                // must have been able to side with A: a digit reader B always misreads never
-                // reaches the templates (those cells disagree), so the third read would echo
-                // B on every cell holding that digit.
-                if third.p_min >= MIN_SHARE
-                    && can_read(tm, &canon(&c.raw))
-                    && !third.raw.is_empty()
-                    && let Some(b) = c.reads.get(1)
-                    && canon(&third.raw) == canon(&b.raw)
-                    && canon(&third.raw) != canon(&c.raw)
-                {
-                    suggest.push((key, b.raw.clone()));
-                }
+    for (page, cells) in &teachers {
+        let crops: Vec<(Crop, &str)> = cells.iter().filter_map(|t| Some((pixels.cell(*page, t.bbox)?, t.raw))).collect();
+        let Some(tm) = page_templates(crops.iter().map(|(c, s)| (c, *s))) else {
+            pixels.done(*page);
+            continue;
+        };
+        st.pages_with_templates += 1;
+        for d in disputed.get(page).map_or(&[][..], Vec::as_slice) {
+            let Some(k) = pixels.cell(*page, d.bbox) else { continue };
+            let c = d.cell;
+            let indic = c.raw.chars().chain(c.reads.iter().flat_map(|x| x.raw.chars())).any(|ch| ('\u{0660}'..='\u{0669}').contains(&ch));
+            let third: Read = third_read(&tm, &k, indic);
+            st.third_reads += 1;
+            // Two of three: the third read sides with B against the value in effect. It
+            // must have been able to side with A: a digit reader B always misreads never
+            // reaches the templates (those cells disagree), so the third read would echo
+            // B on every cell holding that digit.
+            if third.p_min >= MIN_SHARE
+                && can_read(&tm, &canon(&c.raw))
+                && !third.raw.is_empty()
+                && let Some(b) = c.reads.get(1)
+                && canon(&third.raw) == canon(&b.raw)
+                && canon(&third.raw) != canon(&c.raw)
+            {
+                suggest.push((d.key.clone(), b.raw.clone()));
             }
         }
+        pixels.done(*page);
     }
     st.suggestions = attach(doc, &suggest);
     st.ms = t0.elapsed().as_millis() as u64;
@@ -280,6 +355,42 @@ mod tests {
         let st = apply(&mut d, std::slice::from_ref(&img));
         assert_eq!((st.third_reads, st.suggestions), (1, 0));
         assert_eq!(suggestion(&d), None);
+    }
+
+    fn kept_from(d: &Document, img: &GrayImage) -> HashMap<[u32; 4], Crop> {
+        d.tables[0].rows.iter().filter_map(|r| r.cells[0].crop_ref.as_ref()).filter_map(|c| Some((c.bbox, crop(img, c.bbox)?))).collect()
+    }
+
+    /// Kept cell pixels give the same answer as the whole page.
+    #[test]
+    fn kept_crops_make_the_same_suggestions_as_the_page() {
+        let rows = [CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, ("22", "22", "22"), ("11", "22", "11")];
+        let (mut from_page, img) = page(&rows);
+        let (mut from_kept, _) = page(&rows);
+        let mut kept = KeptCrops::default();
+        kept.add(0, kept_from(&from_kept, &img));
+        let a = apply(&mut from_page, std::slice::from_ref(&img));
+        let b = apply_from(&mut from_kept, &mut kept);
+        assert_eq!((a.pages_with_templates, a.third_reads, a.suggestions), (b.pages_with_templates, b.third_reads, b.suggestions));
+        assert_eq!(b.suggestions, 1);
+        assert_eq!(from_page, from_kept);
+        assert!(kept.pages.is_empty(), "released as the harvest goes");
+    }
+
+    /// Over the budget a page loses its suggestion, nothing else: the flag stays open and the
+    /// value stays as it was.
+    #[test]
+    fn over_the_budget_a_page_keeps_its_flag_and_gets_no_suggestion() {
+        let rows = [CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, ("22", "22", "22"), ("11", "22", "11")];
+        let (mut d, img) = page(&rows);
+        let mut kept = KeptCrops { bytes: KEEP_BYTES - 1, ..Default::default() };
+        kept.add(0, kept_from(&d, &img));
+        assert!(kept.pages.is_empty() && kept.skipped == 1);
+        let before = d.clone();
+        let st = apply_from(&mut d, &mut kept);
+        assert_eq!((st.pages_skipped, st.suggestions), (1, 0));
+        assert_eq!(d, before);
+        assert!(d.flags.iter().any(is_target), "still flagged");
     }
 
     #[test]

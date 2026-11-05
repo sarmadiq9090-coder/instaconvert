@@ -639,201 +639,410 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
     (d, i)
 }
 
-fn convert_base(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>) {
-    let outs: Vec<PageOut> = pages.par_iter().map(|p| process_page(p, opts.mode)).collect();
-    let mut doc = Document::new(opts.source.clone(), opts.mode);
-    let mut images = Vec::new();
-    let mut segments: Vec<PTable> = Vec::new();
-    let mut flags = Vec::new();
-    let mut blocks: Vec<model::Block> = Vec::new();
-    let mut fields: Vec<model::Field> = Vec::new();
-    let mut header_words: Vec<(u32, String, [u32; 4])> = Vec::new();
-    for o in outs {
-        let mut page = o.page;
-        page.words = o.text.words;
-        doc.pages.push(page);
-        images.push(o.image);
-        flags.extend(o.flags);
-        flags.extend(o.text.flags);
-        blocks.extend(o.text.blocks);
-        for f in o.text.fields {
-            if !fields.iter().any(|x: &model::Field| x.key == f.key) {
-                fields.push(f);
-            }
-        }
-        for t in &o.tables {
-            header_words.extend(t.header_words.iter().map(|(s, b)| (t.page, s.clone(), *b)));
-        }
-        segments.extend(o.tables);
-    }
-    // Merge consecutive segments with the same column roles (a statement over several pages).
-    let mut merged: Vec<Vec<PTable>> = Vec::new();
-    for s in segments {
-        match merged.last_mut() {
-            Some(g) if g.last().is_some_and(|l| l.roles == s.roles && l.page < s.page) => g.push(s),
-            _ => merged.push(vec![s]),
+/// Words of table headers and cells (the searchable PDF needs every word with a box), after the
+/// words outside tables.
+fn add_table_words(o: &mut PageOut) {
+    let mut words = std::mem::take(&mut o.text.words);
+    for t in &o.tables {
+        for (text, bbox) in &t.header_words {
+            words.extend(crate::blocks::words_in(&o.image, text, *bbox));
         }
     }
-    let mut readers: Vec<String> = Vec::new();
-    for (ti, group) in merged.into_iter().enumerate() {
-        let roles = group[0].roles.clone();
-        let keys = col_keys(&roles);
-        let headers = group[0].headers.clone();
-        let rtl = group[0].rtl;
-        let last = group.len() - 1;
-        let mut rows = Vec::new();
-        let mut printed_total = None;
-        let mut opening = None;
-        for (si, seg) in group.into_iter().enumerate() {
-            if si == 0 {
-                opening = seg.opening.clone();
+    for t in &o.tables {
+        for (_, cells) in &t.rows {
+            for c in cells.iter().filter(|c| !c.raw.trim().is_empty()) {
+                words.extend(crate::blocks::words_in(&o.image, &c.raw, c.bbox));
             }
-            if si == last {
-                printed_total = seg.total.clone().map(|t| (t, seg.page));
+        }
+    }
+    o.page.words = words;
+}
+
+/// The pixels of a page's number cells, if the harvest could use them: it only answers cells whose
+/// readers disagree, and only with templates from the same page.
+fn crops_to_keep(o: &PageOut) -> Option<HashMap<[u32; 4], ocr_common::Crop>> {
+    let read_twice = || {
+        o.tables
+            .iter()
+            .flat_map(|t| t.rows.iter().flat_map(move |(_, cells)| cells.iter().zip(&t.roles)))
+            .filter(|(c, r)| crate::harvest::numeric(**r) && c.reads.len() >= 2)
+    };
+    if !read_twice().any(|(c, _)| c.reads[1..].iter().any(|r| r.raw != c.reads[0].raw)) {
+        return None;
+    }
+    Some(read_twice().filter_map(|(c, _)| Some((c.bbox, crate::harvest::crop(&o.image, c.bbox)?))).collect())
+}
+
+/// One page's result before it joins the document.
+struct Done<T> {
+    page: Page,
+    tables: Vec<PTable>,
+    flags: Vec<Flag>,
+    text_flags: Vec<Flag>,
+    blocks: Vec<model::Block>,
+    fields: Vec<model::Field>,
+    crops: Option<HashMap<[u32; 4], ocr_common::Crop>>,
+    output: T,
+}
+
+/// Read `pages` in parallel. The page image ends in `finish`, on the same thread, so it is
+/// released as soon as the page is done. A panic while reading a page fails that page.
+fn run_pages<T: Send>(pages: &[PageData], mode: Mode, keep_crops: bool, finish: &(dyn Fn(GrayImage) -> T + Sync)) -> Result<Vec<Done<T>>, PageFailure> {
+    let outs: Vec<Result<Done<T>, PageFailure>> = pages
+        .par_iter()
+        .map(|p| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut o = process_page(p, mode);
+                add_table_words(&mut o);
+                let crops = if keep_crops { crops_to_keep(&o) } else { None };
+                let PageOut { text, page, tables, flags, image } = o;
+                let output = finish(image);
+                Done { page, tables, flags, text_flags: text.flags, blocks: text.blocks, fields: text.fields, crops, output }
+            }))
+            .map_err(|e| PageFailure { page: p.i, detail: panic_text(e.as_ref()) })
+        })
+        .collect();
+    outs.into_iter().collect()
+}
+
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    let m = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown".into());
+    format!("panic: {}", m.chars().take(300).collect::<String>())
+}
+
+/// A page could not be read: the conversion fails, no document is made without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageFailure {
+    /// Page index, from 0.
+    pub page: u32,
+    pub detail: String,
+}
+
+impl std::fmt::Display for PageFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "page {}: {}", self.page + 1, self.detail)
+    }
+}
+
+/// A row of a finished page, as the progress stream shows it: its id in the final document, and
+/// `(column key, raw text)` per cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageRow {
+    pub id: String,
+    pub cells: Vec<(String, String)>,
+}
+
+/// A page that left [`Stream::push`].
+pub struct FinishedPage<T> {
+    pub i: u32,
+    /// What the caller's `finish` made of the page image.
+    pub output: T,
+    /// The columns of the first table with rows on this page.
+    pub columns: Vec<Column>,
+    /// The page's rows, with the ids they have in the final document.
+    pub rows: Vec<PageRow>,
+    /// Cells on this page already in doubt: number readers that disagree, text read unclearly.
+    /// A progress figure only. The document-level checks run at the end, and can add more.
+    pub doubts: u32,
+}
+
+/// The table a following page's segment may continue (same rule as the merge in
+/// [`Collected::finish`]).
+struct OpenTable {
+    roles: Vec<Role>,
+    page: u32,
+    columns: Vec<Column>,
+    rows: usize,
+}
+
+/// What a document keeps of its finished pages: no page images.
+#[derive(Default)]
+struct Collected {
+    pages: Vec<Page>,
+    segments: Vec<PTable>,
+    flags: Vec<Flag>,
+    blocks: Vec<model::Block>,
+    fields: Vec<model::Field>,
+    open: Option<OpenTable>,
+}
+
+impl Collected {
+    /// Add the next page, in page order. Returns its rows under their final ids.
+    fn add<T>(&mut self, d: Done<T>) -> FinishedPage<T> {
+        let i = d.page.i;
+        let doubts = doubts_on(&d.tables);
+        let (mut columns, mut rows): (Option<Vec<Column>>, Vec<PageRow>) = (None, Vec::new());
+        for s in &d.tables {
+            let open = match self.open.take() {
+                Some(o) if o.roles == s.roles && o.page < s.page => o,
+                _ => {
+                    let keys = col_keys(&s.roles);
+                    let columns = s
+                        .roles
+                        .iter()
+                        .zip(&keys)
+                        .zip(&s.headers)
+                        .map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h.clone() })
+                        .collect();
+                    OpenTable { roles: s.roles.clone(), page: s.page, columns, rows: 0 }
+                }
+            };
+            let mut open = OpenTable { page: s.page, ..open };
+            if !s.rows.is_empty() && columns.is_none() {
+                columns = Some(open.columns.clone());
             }
-            blocks.push(model::Block {
-                page: seg.page,
-                kind: model::BlockKind::Table,
-                text: String::new(),
-                bbox: Some(seg.bbox),
-                align: model::BlockAlign::Start,
-                table: Some(format!("t{ti}")),
-                crop_ref: Some(CropRef { page: seg.page, bbox: seg.bbox, sha256: None }),
-            });
-            for (kind, cells) in seg.rows {
-                let id = format!("r{}", rows.len());
-                let cells = cells
-                    .into_iter()
-                    .zip(&keys)
-                    .map(|(c, k)| {
-                        for r in &c.reads {
-                            if !readers.contains(&r.reader) {
-                                readers.push(r.reader.clone());
+            for (_, cells) in &s.rows {
+                let cells = cells.iter().zip(&open.columns).map(|(c, k)| (k.key.clone(), c.raw.clone())).collect();
+                rows.push(PageRow { id: format!("r{}", open.rows), cells });
+                open.rows += 1;
+            }
+            self.open = Some(open);
+        }
+        self.pages.push(d.page);
+        self.flags.extend(d.flags);
+        self.flags.extend(d.text_flags);
+        self.blocks.extend(d.blocks);
+        for f in d.fields {
+            if !self.fields.iter().any(|x: &model::Field| x.key == f.key) {
+                self.fields.push(f);
+            }
+        }
+        self.segments.extend(d.tables);
+        FinishedPage { i, output: d.output, columns: columns.unwrap_or_default(), rows, doubts }
+    }
+
+    /// The document from every page added. Page images are not needed here.
+    fn finish(self, opts: &Options) -> Document {
+        let Collected { pages, segments, mut flags, mut blocks, fields, open: _ } = self;
+        let mut doc = Document::new(opts.source.clone(), opts.mode);
+        doc.pages = pages;
+        // Merge consecutive segments with the same column roles (a statement over several pages).
+        let mut merged: Vec<Vec<PTable>> = Vec::new();
+        for s in segments {
+            match merged.last_mut() {
+                Some(g) if g.last().is_some_and(|l| l.roles == s.roles && l.page < s.page) => g.push(s),
+                _ => merged.push(vec![s]),
+            }
+        }
+        let mut readers: Vec<String> = Vec::new();
+        for (ti, group) in merged.into_iter().enumerate() {
+            let roles = group[0].roles.clone();
+            let keys = col_keys(&roles);
+            let headers = group[0].headers.clone();
+            let rtl = group[0].rtl;
+            let last = group.len() - 1;
+            let mut rows = Vec::new();
+            let mut printed_total = None;
+            let mut opening = None;
+            for (si, seg) in group.into_iter().enumerate() {
+                if si == 0 {
+                    opening = seg.opening.clone();
+                }
+                if si == last {
+                    printed_total = seg.total.clone().map(|t| (t, seg.page));
+                }
+                blocks.push(model::Block {
+                    page: seg.page,
+                    kind: model::BlockKind::Table,
+                    text: String::new(),
+                    bbox: Some(seg.bbox),
+                    align: model::BlockAlign::Start,
+                    table: Some(format!("t{ti}")),
+                    crop_ref: Some(CropRef { page: seg.page, bbox: seg.bbox, sha256: None }),
+                });
+                for (kind, cells) in seg.rows {
+                    let id = format!("r{}", rows.len());
+                    let cells = cells
+                        .into_iter()
+                        .zip(&keys)
+                        .map(|(c, k)| {
+                            for r in &c.reads {
+                                if !readers.contains(&r.reader) {
+                                    readers.push(r.reader.clone());
+                                }
                             }
-                        }
-                        Cell {
-                            col: k.clone(),
-                            raw: c.raw,
-                            value: None,
-                            crop_ref: Some(CropRef { page: seg.page, bbox: c.bbox, sha256: None }),
-                            reads: c.reads,
-                            fix: None,
-                        }
-                    })
-                    .collect();
-                rows.push(Row { id, page: seg.page, kind, cells });
-            }
-        }
-        let columns: Vec<Column> = roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
-        let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
-        let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
-            let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
-            PrintedTotal {
-                minor: a.as_ref().map(|a| a.money.minor_string()),
-                scale: a.as_ref().map_or(0, |a| a.money.scale),
-                raw,
-                col,
-                crop_ref: Some(CropRef { page, bbox, sha256: None }),
-            }
-        };
-        let first_page = rows.first().map_or(0, |r| r.page);
-        let shape = if roles.contains(&Role::Balance) {
-            Shape::Balance
-        } else if printed_total.is_some() {
-            Shape::TotalsOnly
-        } else {
-            Shape::NoTotal
-        };
-        let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone()));
-        if let Some(p) = &printed_total
-            && parse_amount(&p.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| !a.issues.is_empty())
-        {
-            flags.push(Flag::new("pipeline", "pipe_total_issue").on_table(&format!("t{ti}")).arg("raw", &p.raw).crop(p.crop_ref.as_ref()));
-        }
-        let opening_balance = opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned()));
-        let mut table = Table {
-            id: format!("t{ti}"),
-            shape,
-            dir: if rtl { Dir::Rtl } else { Dir::Ltr },
-            mirrored: false,
-            columns,
-            rows,
-            printed_total,
-            opening_balance,
-            ..Default::default()
-        };
-        // Typed values.
-        for (ci, col) in table.columns.clone().iter().enumerate() {
-            let dmy = column_dmy(table.rows.iter().filter_map(|r| r.cells.get(ci)).map(|c| c.raw.as_str()));
-            for r in &mut table.rows {
-                if let Some(c) = r.cells.get_mut(ci) {
-                    c.value = parse_value(col.role, &c.raw, col.cur.as_deref(), dmy);
+                            Cell {
+                                col: k.clone(),
+                                raw: c.raw,
+                                value: None,
+                                crop_ref: Some(CropRef { page: seg.page, bbox: c.bbox, sha256: None }),
+                                reads: c.reads,
+                                fix: None,
+                            }
+                        })
+                        .collect();
+                    rows.push(Row { id, page: seg.page, kind, cells });
                 }
             }
-        }
-        // Text the OCR is unsure of is flagged with its crop, never guessed (warn: it cannot
-        // change a number).
-        for r in &table.rows {
-            for (c, col) in r.cells.iter().zip(&table.columns) {
-                if matches!(col.role, Role::Details | Role::Other)
-                    && let Some(rd) = c.reads.first()
-                    && rd.reader != "text-layer"
-                    && !c.raw.trim().is_empty()
-                    && rd.p_min < TAU_TEXT
-                {
-                    let at = model::CellRef::new(&table.id, &r.id, &c.col);
-                    flags.push(Flag::new("pipeline", "pipe_text_unclear").at(&at).crop(c.crop_ref.as_ref()).arg("raw", &c.raw).warn());
+            let columns: Vec<Column> =
+                roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
+            let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
+            let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
+                let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
+                PrintedTotal {
+                    minor: a.as_ref().map(|a| a.money.minor_string()),
+                    scale: a.as_ref().map_or(0, |a| a.money.scale),
+                    raw,
+                    col,
+                    crop_ref: Some(CropRef { page, bbox, sha256: None }),
+                }
+            };
+            let first_page = rows.first().map_or(0, |r| r.page);
+            let shape = if roles.contains(&Role::Balance) {
+                Shape::Balance
+            } else if printed_total.is_some() {
+                Shape::TotalsOnly
+            } else {
+                Shape::NoTotal
+            };
+            let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone()));
+            if let Some(p) = &printed_total
+                && parse_amount(&p.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| !a.issues.is_empty())
+            {
+                flags.push(Flag::new("pipeline", "pipe_total_issue").on_table(&format!("t{ti}")).arg("raw", &p.raw).crop(p.crop_ref.as_ref()));
+            }
+            let opening_balance = opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned()));
+            let mut table = Table {
+                id: format!("t{ti}"),
+                shape,
+                dir: if rtl { Dir::Rtl } else { Dir::Ltr },
+                mirrored: false,
+                columns,
+                rows,
+                printed_total,
+                opening_balance,
+                ..Default::default()
+            };
+            // Typed values.
+            for (ci, col) in table.columns.clone().iter().enumerate() {
+                let dmy = column_dmy(table.rows.iter().filter_map(|r| r.cells.get(ci)).map(|c| c.raw.as_str()));
+                for r in &mut table.rows {
+                    if let Some(c) = r.cells.get_mut(ci) {
+                        c.value = parse_value(col.role, &c.raw, col.cur.as_deref(), dmy);
+                    }
                 }
             }
-        }
-        doc.tables.push(table);
-    }
-    // Words of table headers and cells (the searchable PDF needs every word with a box).
-    for (page, text, bbox) in &header_words {
-        if let (Some(img), Some(pg)) = (images.get(*page as usize), doc.pages.iter_mut().find(|p| p.i == *page)) {
-            pg.words.extend(crate::blocks::words_in(img, text, *bbox));
-        }
-    }
-    for t in &doc.tables {
-        for r in &t.rows {
-            for c in &r.cells {
-                if let Some(cr) = &c.crop_ref
-                    && !c.raw.trim().is_empty()
-                    && let (Some(img), Some(pg)) = (images.get(cr.page as usize), doc.pages.iter_mut().find(|p| p.i == cr.page))
-                {
-                    pg.words.extend(crate::blocks::words_in(img, &c.raw, cr.bbox));
+            // Text the OCR is unsure of is flagged with its crop, never guessed (warn: it cannot
+            // change a number).
+            for r in &table.rows {
+                for (c, col) in r.cells.iter().zip(&table.columns) {
+                    if matches!(col.role, Role::Details | Role::Other)
+                        && let Some(rd) = c.reads.first()
+                        && rd.reader != "text-layer"
+                        && !c.raw.trim().is_empty()
+                        && rd.p_min < TAU_TEXT
+                    {
+                        let at = model::CellRef::new(&table.id, &r.id, &c.col);
+                        flags.push(Flag::new("pipeline", "pipe_text_unclear").at(&at).crop(c.crop_ref.as_ref()).arg("raw", &c.raw).warn());
+                    }
                 }
+            }
+            doc.tables.push(table);
+        }
+        let rtl = doc.tables.first().map_or_else(
+            || {
+                blocks.iter().filter(|b| b.text.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c))).count() * 2
+                    >= blocks.iter().filter(|b| !b.text.is_empty()).count()
+            },
+            |t| t.dir == Dir::Rtl,
+        );
+        crate::blocks::sort_blocks(&mut blocks, rtl);
+        doc.blocks = blocks;
+        doc.fields = fields;
+        doc.readers = readers.into_iter().map(|id| model::ReaderInfo { id, sha256: None }).collect();
+        if matches!(opts.source.kind, SourceKind::Text) && doc.pages.iter().any(|p| p.text_order.as_ref().is_some_and(|t| t.fallback_ocr)) {
+            doc.source.kind = SourceKind::Scan;
+        }
+        for (i, f) in flags.iter_mut().enumerate() {
+            f.id = format!("p{i}");
+        }
+        doc.flags = flags;
+        revalidate(&mut doc);
+        doc
+    }
+}
+
+/// Cells of a page already known to be in doubt (see [`FinishedPage::doubts`]).
+fn doubts_on(tables: &[PTable]) -> u32 {
+    let digits = |s: &str| -> String { s.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect() };
+    let mut n = 0;
+    for t in tables {
+        for (_, cells) in &t.rows {
+            for (c, role) in cells.iter().zip(&t.roles) {
+                let Some(first) = c.reads.first() else { continue };
+                let doubt = if crate::harvest::numeric(*role) {
+                    c.reads[1..].iter().any(|r| digits(&r.raw) != digits(&first.raw))
+                } else {
+                    first.reader != "text-layer" && !c.raw.trim().is_empty() && first.p_min < TAU_TEXT
+                };
+                n += u32::from(doubt);
             }
         }
     }
-    let rtl = doc.tables.first().map_or_else(
-        || {
-            blocks.iter().filter(|b| b.text.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c))).count() * 2
-                >= blocks.iter().filter(|b| !b.text.is_empty()).count()
-        },
-        |t| t.dir == Dir::Rtl,
-    );
-    crate::blocks::sort_blocks(&mut blocks, rtl);
-    doc.blocks = blocks;
-    doc.fields = fields;
-    doc.readers = readers.into_iter().map(|id| model::ReaderInfo { id, sha256: None }).collect();
-    if matches!(opts.source.kind, SourceKind::Text) && doc.pages.iter().any(|p| p.text_order.as_ref().is_some_and(|t| t.fallback_ocr)) {
-        doc.source.kind = SourceKind::Scan;
-    }
-    for (i, f) in flags.iter_mut().enumerate() {
-        f.id = format!("p{i}");
-    }
-    doc.flags = flags;
-    revalidate(&mut doc);
-    (doc, images)
+    n
 }
 
 /// [`convert`], then method 3 (`harvest`): same-page templates give flagged numbers a
 /// third read and, when it sides with reader B, a suggestion (never applied).
 pub fn convert_with(pages: &[PageData], opts: &Options, harvest: bool) -> (Document, Vec<GrayImage>, crate::harvest::HarvestStats) {
-    let (mut doc, images) = convert_base(pages, opts);
+    let done = run_pages(pages, opts.mode, false, &|image| image).unwrap_or_else(|e| panic!("{e}"));
+    let mut collected = Collected::default();
+    let images: Vec<GrayImage> = done.into_iter().map(|d| collected.add(d).output).collect();
+    let mut doc = collected.finish(opts);
     let st = if harvest { crate::harvest::apply(&mut doc, &images) } else { Default::default() };
     (doc, images, st)
+}
+
+/// A long document, page batches at a time: only the batch being read is in memory. Give it every
+/// page, in order, then [`Stream::finish`]. The document is the one [`convert`] makes from the same
+/// pages, whatever the batches were (`crates/pdf/tests/batches.rs`).
+pub struct Stream {
+    mode: Mode,
+    collected: Collected,
+    kept: crate::harvest::KeptCrops,
+}
+
+impl Stream {
+    pub fn new(mode: Mode) -> Self {
+        Self { mode, collected: Collected::default(), kept: Default::default() }
+    }
+
+    /// Read the next pages. `finish` receives each page's final image, on the page's own thread;
+    /// no image stays here. A failed page fails the whole call: there is no document without it.
+    pub fn push<T: Send>(&mut self, pages: &[PageData], finish: &(dyn Fn(GrayImage) -> T + Sync)) -> Result<Vec<FinishedPage<T>>, PageFailure> {
+        let next = self.collected.pages.len() as u32;
+        if let Some((k, p)) = pages.iter().enumerate().find(|(k, p)| p.i != next + *k as u32) {
+            return Err(PageFailure { page: next + k as u32, detail: format!("page {} came in its place", p.i + 1) });
+        }
+        let done = run_pages(pages, self.mode, true, finish)?;
+        Ok(done
+            .into_iter()
+            .map(|mut d| {
+                if let Some(crops) = d.crops.take() {
+                    self.kept.add(d.page.i, crops);
+                }
+                self.collected.add(d)
+            })
+            .collect())
+    }
+
+    /// How many pages joined the document so far.
+    pub fn pages(&self) -> u32 {
+        self.collected.pages.len() as u32
+    }
+
+    /// The document, with the checks and the harvest run.
+    pub fn finish(self, opts: &Options) -> (Document, crate::harvest::HarvestStats) {
+        let t = std::time::Instant::now();
+        let mut doc = self.collected.finish(opts);
+        let assembled = t.elapsed().as_millis();
+        let mut kept = self.kept;
+        let st = crate::harvest::apply_from(&mut doc, &mut kept);
+        if std::env::var_os("INSTACONVERT_PROFILE").is_some() {
+            eprintln!("profile document: assemble+checks {assembled} ms, harvest {st:?}");
+        }
+        (doc, st)
+    }
 }
 
 #[cfg(test)]

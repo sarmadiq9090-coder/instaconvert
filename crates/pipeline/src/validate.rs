@@ -1,6 +1,6 @@
 //! Typed values from raw text (strict parsers) and re-running the checks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use model::{CHECKS, Calendar, CellRef, Document, Flag, FlagStatus, Role, Value, recompute_summary};
 use numparse::{CurrencyRules, parse_amount, parse_date, parse_int};
@@ -99,13 +99,14 @@ pub fn revalidate(doc: &mut Document) {
     };
     let old: HashMap<_, Flag> = doc.flags.iter().map(|f| (key(f), f.clone())).collect();
     let mut fresh: Vec<Flag> = Vec::new();
+    let mut seen: HashSet<_> = HashSet::new();
     let mut checks: Vec<_> = CHECKS.iter().collect();
     checks.sort_by_key(|c| c.id());
     for c in checks {
         for mut f in c.run(doc) {
             f.check = c.id().to_string();
             let k = key(&f);
-            if fresh.iter().any(|x| key(x) == k) {
+            if seen.contains(&k) {
                 continue;
             }
             match old.get(&k) {
@@ -120,12 +121,14 @@ pub fn revalidate(doc: &mut Document) {
                     next_id = next_id.saturating_add(1);
                 }
             }
+            seen.insert(k);
             fresh.push(f);
         }
     }
     for o in &doc.flags {
-        let still = fresh.iter().any(|f| key(f) == key(o));
-        if !still && (o.check == "pipeline" || o.check == "user" || o.status != FlagStatus::Open) {
+        let k = key(o);
+        if !seen.contains(&k) && (o.check == "pipeline" || o.check == "user" || o.status != FlagStatus::Open) {
+            seen.insert(k);
             fresh.push(o.clone());
         }
     }

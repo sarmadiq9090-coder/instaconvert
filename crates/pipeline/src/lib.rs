@@ -12,7 +12,7 @@ mod roles;
 mod text;
 mod validate;
 
-pub use assemble::{Options, PageData, TAU_TEXT, convert, convert_with};
+pub use assemble::{FinishedPage, Options, PageData, PageFailure, PageRow, Stream, TAU_TEXT, convert, convert_with};
 pub use roles::{Keywords, role_from_header};
 pub use text::cell_text;
 pub use validate::{parse_value, revalidate};
