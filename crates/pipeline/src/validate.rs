@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use model::{CHECKS, Document, Flag, FlagStatus, Role, Value, recompute_summary};
+use model::{CHECKS, Calendar, CellRef, Document, Flag, FlagStatus, Role, Value, recompute_summary};
 use numparse::{CurrencyRules, parse_amount, parse_date, parse_int};
 
 /// Parse `raw` for a column role. `None` = could not parse (the checks flag it).
@@ -32,6 +32,46 @@ pub fn column_dmy<'a>(raws: impl Iterator<Item = &'a str>) -> bool {
     mdy <= dmy
 }
 
+/// `raw` as a typed suggestion for this cell (the args `model::apply_decision` reads), by the
+/// column's strict parser. `None` when it does not parse or has no typed form (a Hijri date:
+/// a suggestion's date is read back as Gregorian).
+pub(crate) fn typed_suggestion(doc: &Document, c: &CellRef, raw: &str) -> Option<Vec<(String, String)>> {
+    let t = doc.table(&c.table)?;
+    let ci = t.columns.iter().position(|x| x.key == c.col)?;
+    let col = &t.columns[ci];
+    let dmy = column_dmy(t.rows.iter().filter_map(|r| r.cells.get(ci)).map(|c| c.raw.as_str()));
+    // A reading the number check would itself question (misplaced separators …) is no suggestion.
+    if col.role.is_money() && !parse_amount(raw.trim(), CurrencyRules::for_code(col.cur.as_deref())).is_ok_and(|a| a.issues.is_empty()) {
+        return None;
+    }
+    match parse_value(col.role, raw, col.cur.as_deref(), dmy)? {
+        Value::Money { minor, scale } => Some(vec![("suggestion_minor".into(), minor), ("suggestion_scale".into(), scale.to_string())]),
+        Value::Date { iso, cal: Calendar::Gregorian } => Some(vec![("suggestion_iso".into(), iso)]),
+        Value::Int { v } => Some(vec![("suggestion_int".into(), v)]),
+        _ => None,
+    }
+}
+
+/// The page-template suggestion of `old` carried to the re-raised flag `f`. Never trusted as
+/// stored (it may come from the worker): it must still be reader B's reading of an unchanged
+/// cell, and its typed value is parsed again here. Dropped when the cell was changed since.
+fn carry_suggestion(doc: &Document, f: &mut Flag, old: &Flag) {
+    use crate::harvest::{SUGGESTED_AGAINST, SUGGESTED_BY};
+    let (None, Some(s), Some(by)) = (&f.suggestion, &old.suggestion, old.args.get(SUGGESTED_BY)) else { return };
+    let Some(cref) = f.cell_ref() else { return };
+    let Some(cell) = doc.cell(&cref) else { return };
+    let current = old.args.get(SUGGESTED_AGAINST).is_some_and(|a| *a == cell.raw) && cell.reads.get(1).is_some_and(|b| b.raw == *s);
+    if !current || (old.status == FlagStatus::Open && cell.fix.is_some()) {
+        return;
+    }
+    if let Some(typed) = typed_suggestion(doc, &cref, s) {
+        f.suggestion = Some(s.clone());
+        f.args.extend(typed);
+        f.args.insert(SUGGESTED_BY.into(), by.clone());
+        f.args.insert(SUGGESTED_AGAINST.into(), cell.raw.clone());
+    }
+}
+
 /// Run every registered check again and merge with the existing flags:
 /// - a flag the checks still raise keeps its id and status (kept stays kept);
 /// - a decided flag (accepted/kept/edited) that is no longer raised stays, as history;
@@ -56,10 +96,7 @@ pub fn revalidate(doc: &mut Document) {
                     f.id = o.id.clone();
                     f.status = o.status.clone();
                     // A suggestion added after the checks (page templates) survives re-runs.
-                    if f.suggestion.is_none() && o.suggestion.is_some() {
-                        f.suggestion = o.suggestion.clone();
-                        f.args.extend(o.args.iter().filter(|(k, _)| k.as_str() == "suggested_by").map(|(k, v)| (k.clone(), v.clone())));
-                    }
+                    carry_suggestion(doc, &mut f, o);
                 }
                 None => {
                     f.id = format!("f{next_id}");

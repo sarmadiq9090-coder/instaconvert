@@ -2,18 +2,23 @@
 //!
 //! Numeric cells that both readers agree on, with a valid strict format and no open flag,
 //! become glyph templates for their page. Each cell that is already flagged is read again
-//! with those templates; that third read is kept in `Cell::reads` (reader
-//! `page-templates@v1`). It never changes a value and never adds or removes a flag: when
-//! it matches reader B against the value in effect (reader A), the open flag on that
-//! cell gets B's reading as a suggestion, for the user to accept or not.
+//! with those templates. The third read is not stored on the cell: `Cell::reads` feeds the
+//! checks (agreement, totals), so keeping it there would raise flags from it alone on the
+//! next re-validation. It never changes a value and never adds or removes a flag: when it
+//! matches reader B against the value in effect (reader A), the cell's open disagreement
+//! flag gets B's reading as a typed suggestion, for the user to accept or not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_indic_digits::harvest::{TAG, page_templates, third_read};
 use image::GrayImage;
-use model::{Document, Read, Role, Severity};
+use model::{Document, Flag, Read, Role, Severity};
 use numparse::digit_value;
 use ocr_common::Crop;
+
+/// Who suggested, and the reading the suggestion replaces (a changed cell drops it).
+pub(crate) const SUGGESTED_BY: &str = "suggested_by";
+pub(crate) const SUGGESTED_AGAINST: &str = "suggested_against";
 
 /// A third read below this vote share is not used for a suggestion.
 pub const MIN_SHARE: f32 = 0.8;
@@ -49,6 +54,30 @@ pub struct HarvestStats {
     pub ms: u64,
 }
 
+/// The flag a third read may answer: an open disagreement between the two readers.
+fn is_target(f: &Flag) -> bool {
+    f.is_open() && f.check == "agreement" && f.reason == "agr_disagree" && f.severity == Severity::Error
+}
+
+/// Put `(cell, raw)` suggestions on their cells' disagreement flags, typed so Accept works.
+/// A reading that does not parse strictly is not offered. Returns how many were attached.
+fn attach(doc: &mut Document, suggest: &[(String, String)]) -> u32 {
+    let mut n = 0;
+    for (key, raw) in suggest {
+        let Some(f) = doc.flags.iter().position(|f| is_target(f) && f.suggestion.is_none() && f.cell.as_deref() == Some(key)) else { continue };
+        let Some(cref) = doc.flags[f].cell_ref() else { continue };
+        let Some(typed) = crate::validate::typed_suggestion(doc, &cref, raw) else { continue };
+        let against = doc.cell(&cref).map(|x| x.raw.clone()).unwrap_or_default();
+        let flag = &mut doc.flags[f];
+        flag.suggestion = Some(raw.clone());
+        flag.args.extend(typed);
+        flag.args.insert(SUGGESTED_BY.into(), TAG.into());
+        flag.args.insert(SUGGESTED_AGAINST.into(), against);
+        n += 1;
+    }
+    n
+}
+
 /// Add third reads and suggestions to `doc` (after `revalidate`). `images[page]` are the
 /// page images the crops refer to.
 pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
@@ -80,12 +109,14 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
     let templates: BTreeMap<u32, _> =
         per_page.iter().filter_map(|(p, cells)| page_templates(cells.iter().map(|(c, s)| (c, s.as_str()))).map(|t| (*p, t))).collect();
     st.pages_with_templates = templates.len() as u32;
+    // Only a disagreement between the readers can be settled by a third read.
+    let disagree: BTreeSet<String> = doc.flags.iter().filter(|f| is_target(f)).filter_map(|f| f.cell.clone()).collect();
     let mut suggest: Vec<(String, String)> = Vec::new();
-    for t in &mut doc.tables {
-        for r in &mut t.rows {
-            for (c, col) in r.cells.iter_mut().zip(&t.columns) {
+    for t in &doc.tables {
+        for r in &t.rows {
+            for (c, col) in r.cells.iter().zip(&t.columns) {
                 let key = format!("{}/{}/{}", t.id, r.id, c.col);
-                if !numeric(col.role) || !flagged.contains(&key) || c.reads.iter().any(|x| x.reader == TAG) {
+                if !numeric(col.role) || !disagree.contains(&key) {
                     continue;
                 }
                 let Some(cr) = c.crop_ref.clone() else { continue };
@@ -104,17 +135,10 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
                 {
                     suggest.push((key, b.raw.clone()));
                 }
-                c.reads.push(third);
             }
         }
     }
-    for f in doc.flags.iter_mut().filter(|f| f.is_open() && f.suggestion.is_none()) {
-        if let Some((_, s)) = f.cell.as_ref().and_then(|c| suggest.iter().find(|(k, _)| k == c)) {
-            f.suggestion = Some(s.clone());
-            f.args.insert("suggested_by".into(), TAG.into());
-        }
-    }
-    st.suggestions = suggest.len() as u32;
+    st.suggestions = attach(doc, &suggest);
     st.ms = t0.elapsed().as_millis() as u64;
     st
 }
@@ -123,7 +147,50 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
 mod tests {
     use super::*;
     use model::build::{doc, table};
-    use model::{Read, Shape};
+    use model::{CellRef, Decision, Read, Shape, Value};
+
+    extern crate check_agreement;
+    extern crate check_numbers;
+
+    fn rd(reader: &str, raw: &str) -> Read {
+        Read { reader: reader.into(), raw: raw.into(), p_min: 0.99, alts: vec![] }
+    }
+
+    /// One flagged cell: A read 350, B read 250, and an unrelated warning on the same cell.
+    fn disagreeing() -> (Document, String) {
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["1,000"], &["350"]]);
+        t.rows[0].cells[0].reads = vec![rd("A", "1,000"), rd("B", "1,000")];
+        t.rows[1].cells[0].reads = vec![rd("A", "350"), rd("B", "250")];
+        let mut d = doc(vec![t]);
+        crate::revalidate(&mut d);
+        let key = "t0/r1/a".to_string();
+        assert!(d.flags.iter().any(|f| f.reason == "agr_disagree" && f.cell.as_deref() == Some(key.as_str())));
+        d.flags.push(Flag::new("outliers", "unrelated_warning").at(&CellRef::new("t0", "r1", "a")).warn());
+        d.flags.last_mut().unwrap().id = "w0".into();
+        (d, key)
+    }
+
+    #[test]
+    fn a_suggestion_goes_on_the_disagreement_only_and_can_be_accepted() {
+        let (mut d, key) = disagreeing();
+        assert_eq!(attach(&mut d, &[(key.clone(), "250".into())]), 1);
+        let w = d.flags.iter().find(|f| f.id == "w0").unwrap();
+        assert!(w.suggestion.is_none(), "not on unrelated warnings");
+        let id = d.flags.iter().find(|f| f.reason == "agr_disagree").unwrap().id.clone();
+        model::apply_decision(&mut d, &id, Decision::Accept).expect("typed, so Accept works");
+        let c = d.cell(&CellRef::new("t0", "r1", "a")).unwrap();
+        let fix = c.fix.as_ref().unwrap();
+        assert_eq!(fix.raw, "250");
+        assert!(matches!(&fix.value, Value::Money { minor, scale: 0 } if minor == "250"));
+        assert_eq!(c.raw, "350", "the original stays");
+    }
+
+    #[test]
+    fn an_unparsable_reading_is_not_offered() {
+        let (mut d, key) = disagreeing();
+        assert_eq!(attach(&mut d, &[(key, "12,3,4".into())]), 0);
+        assert!(d.flags.iter().all(|f| f.suggestion.is_none()));
+    }
 
     #[test]
     fn never_changes_values_or_flags() {
