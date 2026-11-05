@@ -210,6 +210,17 @@ pub fn deny_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
+/// The folder's access list in SDDL form and the worker profile's SID, for `--selftest`.
+pub fn access_list(dir: &Path) -> String {
+    #[cfg(windows)]
+    return win::access_list(dir);
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        String::new()
+    }
+}
+
 /// Let the worker read `dir` (and everything below it), e.g. the models folder.
 pub fn grant_read_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -375,6 +386,42 @@ mod win {
             }
             LocalFree(sd as HLOCAL);
             res
+        }
+    }
+
+    pub fn access_list(path: &Path) -> String {
+        let wpath = wide(path.as_os_str());
+        let sid = appcontainer_sid().ok().and_then(|s| sid_string(s.as_ptr() as PSID)).unwrap_or_default();
+        unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let r = GetNamedSecurityInfoW(
+                wpath.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut sd,
+            );
+            if r != ERROR_SUCCESS {
+                return format!("GetNamedSecurityInfo error {r}");
+            }
+            let mut s: windows_sys::core::PWSTR = std::ptr::null_mut();
+            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut s, std::ptr::null_mut()) != 0;
+            let text = if ok {
+                let mut n = 0;
+                while *s.add(n) != 0 {
+                    n += 1;
+                }
+                let t = String::from_utf16_lossy(std::slice::from_raw_parts(s, n));
+                LocalFree(s as HLOCAL);
+                t
+            } else {
+                err("ConvertSecurityDescriptorToStringSecurityDescriptor")
+            };
+            LocalFree(sd as HLOCAL);
+            format!("profile {sid} acl {text}")
         }
     }
 

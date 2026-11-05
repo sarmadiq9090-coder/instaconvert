@@ -378,7 +378,10 @@ fn selftest() -> i32 {
 
 /// The worker must not connect a socket, read or write a user file, or start a process.
 fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
-    keep_worker_out_of_package_data(data);
+    if platform::store::is_packaged() {
+        say(platform::sandbox::deny_dir(data).is_ok(), "the worker is refused the package's data folder");
+        println!("info data folder {}", platform::sandbox::access_list(data));
+    }
     let exe = worker::worker_exe_in(&exe_dir());
     say(exe.is_file(), &format!("{} next to the app", model::ids::WORKER_EXE));
     let listener = std::net::TcpListener::bind("127.0.0.1:0");
