@@ -355,35 +355,58 @@ const BLOCKS = ["letterhead", "heading", "ref_line", "paragraph", "signature", "
 export const fieldLabel = (k) => (FIELDS.includes(k) ? t(`fld_${k}`) : k);
 const NUMLIKE = /^[-+]?[\d٠-٩][\d٠-٩.,٫٬/\s-]*$/;
 
+const RTL_CH = /[֐-ࣿיִ-﷿ﹰ-﻿]/, LTR_CH = /[A-Za-zÀ-ɏ]/;
+/** The block's base direction: its first strong character. */
+function rtlText(text) {
+  for (const ch of text) { if (RTL_CH.test(ch)) return true; if (LTR_CH.test(ch)) return false; }
+  return true;
+}
+/** Block words in reading order on the scan: line by line (top to bottom), then right to left in
+ *  an RTL block, left to right in an LTR one. Independent of the order the page lists them in. */
+function readingOrder(wi, words, rtl) {
+  const cy = (w) => w.bbox[1] + w.bbox[3] / 2;
+  return [...wi].sort((a, b) => {
+    const A = words[a], B = words[b];
+    if (Math.abs(cy(A) - cy(B)) >= Math.min(A.bbox[3], B.bbox[3]) / 2) return cy(A) - cy(B);
+    return rtl ? B.bbox[0] - A.bbox[0] : A.bbox[0] - B.bbox[0];
+  });
+}
+
 /** Block text with its flagged words (pin + amber, anchoring the card) and fixed words (final
- *  value, original in the tooltip) marked by WORD INDEX: the block's words (by box) pair one to one
- *  with its whitespace tokens. When they do not pair up, nothing is marked inside the text and the
- *  block's flags and fixes go after it. */
+ *  value, original in the tooltip). A word is matched to a whole token of the text by its own
+ *  text AND its occurrence: the k-th "150" on the scan (reading order) is the k-th "150" token.
+ *  Never by position alone, never by substring. A flag whose word is not found gets its pin at
+ *  the end of the block; a fix that is not found is shown there too. */
 function marked(b, bi, flags, ids, cur) {
   const text = b.text || "";
   const words = pageOf(b.page)?.words || [];
-  const wi = index().words.get(bi) || NONE;
+  const wi = (index().words.get(bi) || NONE).filter((i) => words[i]?.bbox);
   const byWord = new Map();
   for (const f of flags) { const tg = targetOf(f); if (tg?.kind === "word" && tg.page === b.page && !byWord.has(tg.i)) byWord.set(tg.i, f); }
   const flagEl = (f, txt) => h("mark", { class: `flagw${cur?.id === f.id ? " cur" : ""}`, "data-anchor": f.id, "data-word": targetOf(f).i, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, h("span", { class: "pin" }, n(ids.get(f.id))), h("bdi", {}, txt));
   const fixedEl = (w) => h("span", { class: "fixedw", title: `${t("rv_original")}: ${w.fix.original}` }, h("bdi", {}, w.fix.raw));
-  const parts = text.split(/(\s+)/);
-  const nTok = parts.filter((x) => x && !/^\s+$/.test(x)).length;
-  const out = [];
-  const placed = new Set();
-  if (wi.length && wi.length === nTok) {
-    let k = 0;
-    for (const tok of parts) {
-      if (!tok || /^\s+$/.test(tok)) { out.push(tok); continue; }
-      const i = wi[k++], f = byWord.get(i), w = words[i];
-      if (f) { out.push(flagEl(f, tok)); placed.add(f.id); } else if (w?.fix) out.push(fixedEl(w)); else out.push(tok);
-    }
-  } else {
-    out.push(text);
-    for (const i of wi) { const w = words[i]; if (w?.fix && !byWord.has(i)) out.push(" ", fixedEl(w)); }
+  // The words worth marking, keyed by "text#occurrence" (occurrence in reading order).
+  const seen = new Map(), want = new Map();
+  for (const i of readingOrder(wi, words, rtlText(text))) {
+    const w = words[i], k = seen.get(w.text) || 0;
+    seen.set(w.text, k + 1);
+    if (byWord.has(i) || w.fix) want.set(`${w.text}#${k}`, i);
   }
-  // A flag not placed in the text gets its pin at the end of its block.
-  for (const f of flags) if (!placed.has(f.id)) out.push(" ", h("button", { class: "pin flagw-pin", "data-anchor": f.id, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, n(ids.get(f.id))));
+  const parts = text.split(/(\s+)/);
+  const tokSeen = new Map(), out = [], used = new Set();
+  for (const tok of parts) {
+    if (!tok || /^\s+$/.test(tok)) { out.push(tok); continue; }
+    const k = tokSeen.get(tok) || 0;
+    tokSeen.set(tok, k + 1);
+    const i = want.get(`${tok}#${k}`);
+    if (i === undefined) { out.push(tok); continue; }
+    used.add(i);
+    const f = byWord.get(i);
+    out.push(f ? flagEl(f, tok) : fixedEl(words[i]));
+  }
+  for (const i of want.values()) if (!used.has(i) && !byWord.has(i)) out.push(" ", fixedEl(words[i]));
+  const inText = (f) => { const tg = targetOf(f); return tg?.kind === "word" && used.has(tg.i) && byWord.get(tg.i) === f; };
+  for (const f of flags) if (!inText(f)) out.push(" ", h("button", { class: "pin flagw-pin", "data-anchor": f.id, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, n(ids.get(f.id))));
   return out;
 }
 
@@ -1098,7 +1121,9 @@ async function acceptAll() {
       const ids = Array.isArray(r.accepted) ? r.accepted.map(String)
         : same.map((f) => f.id).filter((fid) => doc.flags.find((x) => x.id === fid)?.status === "accepted");
       if (ids.length) { undo.push({ flags: ids, action: "accept", target: targetOfId(ids[0]) }); redo.length = 0; }
-      toast(t("rv_accepted_n", { n: n(ids.length) }));
+      // Flags the server skipped (e.g. changed since the count was shown) stay open for review.
+      const skipped = Array.isArray(r.skipped) ? r.skipped.length : 0;
+      toast(skipped ? t("rv_accepted_skipped", { n: n(ids.length), k: n(skipped) }) : t("rv_accepted_n", { n: n(ids.length) }));
       refresh();
       nextFlag(1, true);
     } catch (e) { toast(e.message, true); }
