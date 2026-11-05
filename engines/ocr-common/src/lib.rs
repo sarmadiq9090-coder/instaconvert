@@ -14,6 +14,13 @@ use model::Gray;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 
+/// Model runs in this process (a load-independent measure of work for speed work).
+static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn inference_count() -> u64 {
+    RUNS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
 
 /// Candidate paths of the ONNX Runtime library, in search order:
@@ -133,6 +140,7 @@ impl Pool {
             },
         };
         let r = f(&mut s);
+        RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut g) = self.sessions.lock() {
             g.0.push(s);
         }

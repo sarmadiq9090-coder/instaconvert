@@ -58,6 +58,9 @@ pub(crate) fn typed_suggestion(doc: &Document, c: &CellRef, raw: &str) -> Option
 fn carry_suggestion(doc: &Document, f: &mut Flag, old: &Flag) {
     use crate::harvest::{SUGGESTED_AGAINST, SUGGESTED_BY};
     let (None, Some(s), Some(by)) = (&f.suggestion, &old.suggestion, old.args.get(SUGGESTED_BY)) else { return };
+    if by != engine_indic_digits::harvest::TAG {
+        return;
+    }
     let Some(cref) = f.cell_ref() else { return };
     let Some(cell) = doc.cell(&cref) else { return };
     let current = old.args.get(SUGGESTED_AGAINST).is_some_and(|a| *a == cell.raw) && cell.reads.get(1).is_some_and(|b| b.raw == *s);

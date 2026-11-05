@@ -50,6 +50,43 @@ fn a_suggestion_survives_revalidation_typed_and_never_changes_the_value() {
 }
 
 #[test]
+fn a_decimal_suggestion_is_typed_with_its_scale() {
+    let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["1,000.00"], &["1,350.00"]]);
+    t.rows[1].cells[0].reads = vec![rd("A", "1,350.00"), rd("B", "1,850.00")];
+    let mut d = doc(vec![t]);
+    revalidate(&mut d);
+    let f = d.flags.iter_mut().find(|f| f.reason == "agr_disagree" && f.cell.as_deref() == Some(CELL)).unwrap();
+    f.suggestion = Some("1,850.00".into());
+    f.args.insert("suggested_by".into(), "page-templates@v1".into());
+    f.args.insert("suggested_against".into(), "1,350.00".into());
+    revalidate(&mut d);
+    assert_eq!(flag(&d).args.get("suggestion_minor").map(String::as_str), Some("185000"));
+    assert_eq!(flag(&d).args.get("suggestion_scale").map(String::as_str), Some("2"));
+    let id = flag(&d).id.clone();
+    model::apply_decision(&mut d, &id, Decision::Accept).unwrap();
+    let fix = d.cell(&CellRef::new("t0", "r1", "a")).unwrap().fix.clone().unwrap();
+    assert_eq!(fix.original, "1,350.00");
+    assert_eq!(fix.value.money().unwrap().minor_string(), "185000");
+}
+
+#[test]
+fn a_suggestion_from_anyone_else_is_not_carried() {
+    // Reader B's reading and the right cell, but not made by the page templates.
+    let mut d = suggested("250", "350");
+    let f = d.flags.iter_mut().find(|f| f.cell.as_deref() == Some(CELL)).unwrap();
+    f.args.insert("suggested_by".into(), "somebody-else".into());
+    revalidate(&mut d);
+    assert!(flag(&d).suggestion.is_none());
+    // No author at all.
+    let mut d = suggested("250", "350");
+    let f = d.flags.iter_mut().find(|f| f.cell.as_deref() == Some(CELL)).unwrap();
+    f.args.remove("suggested_by");
+    revalidate(&mut d);
+    assert!(flag(&d).suggestion.is_none());
+    assert!(!flag(&d).args.contains_key("suggestion_minor"));
+}
+
+#[test]
 fn a_forged_suggestion_is_dropped() {
     // Not reader B's reading (a compromised worker): typed args in the flag are not believed.
     let mut d = suggested("999", "350");

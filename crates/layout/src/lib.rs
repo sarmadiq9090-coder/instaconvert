@@ -99,6 +99,74 @@ fn dilate3(m: &[bool], w: usize, h: usize) -> Vec<bool> {
     out
 }
 
+/// 8-connected components of `m` with their pixel count and mean gray level in `g`.
+fn components_ink(m: &[bool], g: &GrayImage, w: usize, h: usize) -> Vec<([usize; 4], usize, f32)> {
+    let px = g.as_raw();
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..w * h {
+        if !m[start] || seen[start] {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1, mut n, mut sum) = (usize::MAX, usize::MAX, 0, 0, 0usize, 0u64);
+        stack.push(start);
+        seen[start] = true;
+        while let Some(p) = stack.pop() {
+            let (x, y) = (p % w, p / w);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+            n += 1;
+            sum += u64::from(px[p]);
+            for dy in y.saturating_sub(1)..(y + 2).min(h) {
+                for dx in x.saturating_sub(1)..(x + 2).min(w) {
+                    let q = dy * w + dx;
+                    if m[q] && !seen[q] {
+                        seen[q] = true;
+                        stack.push(q);
+                    }
+                }
+            }
+        }
+        out.push(([x0, y0, x1 - x0 + 1, y1 - y0 + 1], n, sum as f32 / n as f32));
+    }
+    out
+}
+
+/// Letter-sized light components in a row of at least this many are pale print.
+const PALE_ROW: usize = 3;
+
+/// The light components that are pale print (a grey footer or caption), with the dots among
+/// them. A figure printed there has no other reader to catch its loss, so only lone light
+/// components count as specks.
+fn pale_rows(light: Vec<([u32; 4], u32)>) -> Vec<([u32; 4], u32)> {
+    let cy = |c: &[u32; 4]| c[1] + c[3] / 2;
+    let mut letters: Vec<[u32; 4]> = light.iter().filter(|(c, n)| *n >= 25 && c[3] >= 8).map(|(c, _)| *c).collect();
+    letters.sort_by_key(cy);
+    let mut rows: Vec<[u32; 4]> = Vec::new();
+    let mut i = 0;
+    while i < letters.len() {
+        let (h, y) = (letters[i][3], cy(&letters[i]));
+        let n = letters[i..].iter().take_while(|c| cy(c).abs_diff(y) <= h * 3 / 5).count();
+        let mut band: Vec<[u32; 4]> = letters[i..i + n].iter().filter(|c| c[3] * 2 >= h && c[3] <= h * 2).copied().collect();
+        band.sort_by_key(|c| c[0]);
+        let mut run: Vec<[u32; 4]> = Vec::new();
+        for c in band.into_iter().chain([[u32::MAX / 2, 0, 0, 0]]) {
+            if run.last().is_some_and(|l| c[0] > l[0] + l[2] + h * 3) {
+                if run.len() >= PALE_ROW {
+                    rows.push(pad(run.iter().skip(1).fold(run[0], |a, r| union(a, *r)), h, u32::MAX / 2, u32::MAX / 2));
+                }
+                run.clear();
+            }
+            run.push(c);
+        }
+        i += n;
+    }
+    light.into_iter().filter(|(c, _)| rows.iter().any(|r| c[0] + c[2] > r[0] && c[0] < r[0] + r[2] && cy(c) >= r[1] && cy(c) <= r[1] + r[3])).collect()
+}
+
 /// Bounding boxes of 8-connected components.
 fn components(m: &[bool], w: usize, h: usize) -> Vec<[usize; 4]> {
     let mut seen = vec![false; w * h];
@@ -367,72 +435,124 @@ pub fn page_text(g: &GrayImage, exclude: &[[u32; 4]]) -> (Vec<TextLine>, Vec<Mar
             }
         }
     }
-    let comps: Vec<[u32; 4]> = components(&b, w, h).into_iter().filter(|c| c[2] * c[3] >= 6).map(|c| c.map(|v| v as u32)).collect();
-    let mut hs: Vec<u32> = comps.iter().map(|c| c[3]).filter(|&ch| ch >= 6).collect();
+    // Components with their ink: scan specks are light (paper noise passes the adaptive
+    // threshold), printed text and stamps are dark. Light components are dropped, unless
+    // they stand in a row like print.
+    let (dark, light): (Vec<_>, Vec<_>) =
+        components_ink(&b, g, w, h).into_iter().filter(|(c, n, _)| c[2] * c[3] >= 6 && *n >= 6).partition(|(_, _, mean)| *mean < 150.0);
+    let strip = |v: Vec<([usize; 4], usize, f32)>| v.into_iter().map(|(c, n, _)| (c.map(|x| x as u32), n as u32)).collect::<Vec<_>>();
+    let mut comps = strip(dark);
+    comps.extend(pale_rows(strip(light)));
+    // Text height from letter-sized components (not dots, not specks).
+    let mut hs: Vec<u32> = comps.iter().filter(|(c, n)| *n >= 25 && c[3] >= 8).map(|(c, _)| c[3]).collect();
+    if hs.is_empty() {
+        return (vec![], vec![]);
+    }
     hs.sort_unstable();
-    let med = hs.get(hs.len() / 2).copied().unwrap_or(20).max(6);
+    let med = hs[hs.len() / 2].max(8);
     // Big components: marks (stamps, signatures, logos); page-sized ones are borders.
     let mut marks: Vec<Mark> = Vec::new();
+    let mut seeds: Vec<[u32; 4]> = Vec::new();
     let mut small: Vec<[u32; 4]> = Vec::new();
-    for c in comps {
+    for (c, n) in comps {
         let big = c[3] > med * 4 && c[2] > med * 2;
-        if big && (c[2] as usize) < w * 7 / 10 && (c[3] as usize) < h / 3 {
-            let ink =
-                (c[1]..c[1] + c[3]).flat_map(|yy| (c[0]..c[0] + c[2]).map(move |xx| (xx, yy))).filter(|&(xx, yy)| b[yy as usize * w + xx as usize]).count();
-            let density = ink as f32 / (c[2] * c[3]) as f32;
-            let aspect = c[2] as f32 / c[3] as f32;
-            let kind = if density < 0.12 && aspect > 1.4 {
-                MarkKind::Signature
-            } else if (0.6..=1.7).contains(&aspect) {
-                MarkKind::Stamp
-            } else {
-                MarkKind::Image
-            };
-            marks.push(Mark { kind, bbox: c });
-        } else if !big && c[3] < med * 4 {
+        if big {
+            if (c[2] as usize) < w * 7 / 10 && (c[3] as usize) < h / 3 {
+                let density = n as f32 / (c[2] * c[3]) as f32;
+                let aspect = c[2] as f32 / c[3] as f32;
+                let kind = if density < 0.12 && aspect > 1.4 {
+                    MarkKind::Signature
+                } else if (0.6..=1.7).contains(&aspect) {
+                    MarkKind::Stamp
+                } else {
+                    MarkKind::Image
+                };
+                marks.push(Mark { kind, bbox: c });
+            }
+        } else if n >= 25 && c[3] * 2 >= med {
+            seeds.push(c);
+        } else {
             small.push(c);
         }
     }
-    // Lines: seed with tall components, then attach the rest (dots, diacritics) to the
-    // line whose vertical band (grown by 40%) holds their centre.
-    small.sort_by_key(|c| std::cmp::Reverse(c[3]));
-    let mut bands: Vec<([u32; 4], Vec<[u32; 4]>)> = Vec::new();
-    for c in small {
-        let cy = c[1] + c[3] / 2;
-        let found = bands.iter_mut().find(|(bb, _)| {
-            let grow = bb[3] * 2 / 5;
-            cy + grow >= bb[1] && cy <= bb[1] + bb[3] + grow
-        });
-        match found {
-            Some((bb, v)) => {
-                if c[3] * 2 >= med || (c[1] + c[3] > bb[1] && c[1] < bb[1] + bb[3]) {
-                    *bb = union(*bb, c);
-                }
-                v.push(c);
+    // Lines from letter-sized seeds: a seed joins the line whose mean centre is within
+    // 0.6 × text height (fixed tolerance: a band cannot grow into its neighbours).
+    seeds.sort_by_key(|c| c[1] + c[3] / 2);
+    struct L {
+        cy_sum: u64,
+        n: u64,
+        comps: Vec<[u32; 4]>,
+    }
+    let tol = (med * 3 / 5).max(4) as u64;
+    let mut ls: Vec<L> = Vec::new();
+    for c in seeds {
+        let cy = u64::from(c[1] + c[3] / 2);
+        match ls.iter_mut().rev().take(3).find(|l| (l.cy_sum / l.n).abs_diff(cy) <= tol) {
+            Some(l) => {
+                l.cy_sum += cy;
+                l.n += 1;
+                l.comps.push(c);
             }
-            None if c[3] * 2 >= med => bands.push((c, vec![c])),
-            None => {}
+            None => ls.push(L { cy_sum: cy, n: 1, comps: vec![c] }),
+        }
+    }
+    // The dots of a large title can form a band of their own: inside a wider line's box they
+    // are that line (a separate line would be read as noise words).
+    let boxed = |l: &L| l.comps.iter().skip(1).fold(l.comps[0], |a, c| union(a, *c));
+    ls.sort_by_key(|l| std::cmp::Reverse(boxed(l)[2]));
+    let slack = med / 2;
+    let mut merged: Vec<L> = Vec::new();
+    for l in ls {
+        let b = boxed(&l);
+        let host = merged.iter_mut().find(|m| {
+            let a = boxed(m);
+            b[0] + slack >= a[0] && b[0] + b[2] <= a[0] + a[2] + slack && b[1] + slack >= a[1] && b[1] + b[3] <= a[1] + a[3] + slack
+        });
+        match host {
+            Some(m) => m.comps.extend(l.comps),
+            None => merged.push(l),
+        }
+    }
+    let mut ls = merged;
+    // Dots and marks attach to the nearest line they sit on or next to; others are specks.
+    for c in small {
+        let cy = u64::from(c[1] + c[3] / 2);
+        let near = ls
+            .iter_mut()
+            .filter(|l| {
+                let (x0, x1) = (l.comps.iter().map(|k| k[0]).min().unwrap_or(0), l.comps.iter().map(|k| k[0] + k[2]).max().unwrap_or(0));
+                c[0] + c[2] + med * 2 >= x0 && c[0] <= x1 + med * 2
+            })
+            .min_by_key(|l| (l.cy_sum / l.n).abs_diff(cy));
+        if let Some(l) = near
+            && (l.cy_sum / l.n).abs_diff(cy) <= u64::from(med)
+        {
+            l.comps.push(c);
         }
     }
     let mut lines: Vec<TextLine> = Vec::new();
-    for (_, mut v) in bands {
+    for l in ls {
+        let mut v = l.comps;
         v.sort_by_key(|c| c[0]);
-        let mut chs: Vec<u32> = v.iter().map(|c| c[3]).collect();
+        let mut chs: Vec<u32> = v.iter().map(|c| c[3]).filter(|&ch| ch * 2 >= med).collect();
         chs.sort_unstable();
-        let xh = chs[chs.len() / 2].max(4);
-        let mut segs: Vec<[u32; 4]> = Vec::new();
+        let xh = chs.get(chs.len() / 2).copied().unwrap_or(med).max(4);
+        let mut segs: Vec<([u32; 4], bool)> = Vec::new();
         for c in v {
+            let seed = c[3] * 2 >= med;
             match segs.last_mut() {
-                Some(s) if c[0] <= s[0] + s[2] + xh * 3 => *s = union(*s, c),
-                _ => segs.push(c),
+                Some((s, has)) if c[0] <= s[0] + s[2] + xh * 3 => {
+                    *s = union(*s, c);
+                    *has |= seed;
+                }
+                _ => segs.push((c, seed)),
             }
         }
-        // A line made only of specks is noise.
-        segs.retain(|s| s[3] >= 6 && s[2] >= 4);
+        // A segment needs a letter-sized part (a lone dot is not text).
+        let segs: Vec<[u32; 4]> = segs.into_iter().filter(|(_, has)| *has).map(|(s, _)| pad(s, 3, w as u32, h as u32)).collect();
         if segs.is_empty() {
             continue;
         }
-        let segs: Vec<[u32; 4]> = segs.into_iter().map(|s| pad(s, 3, w as u32, h as u32)).collect();
         let bbox = segs.iter().skip(1).fold(segs[0], |a, s| union(a, *s));
         lines.push(TextLine { bbox, segments: segs, x_height: xh });
     }
@@ -563,6 +683,79 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(lines[0].segments.len(), 2);
         assert_eq!(word_boxes(&g, lines[0].segments[0]).len(), 2);
+    }
+
+    #[test]
+    fn light_specks_are_not_text_and_bands_do_not_run_away() {
+        // Paper with light specks everywhere (scan noise) and one dark title line.
+        let mut g = GrayImage::from_fn(1200, 1600, |x, y| Luma([if (x * 7 + y * 13) % 97 < 2 { 185 } else { 235 }]));
+        for i in 0..12u32 {
+            for x in 300 + i * 40..330 + i * 40 {
+                for y in 100..130 {
+                    g.put_pixel(x, y, Luma([25]));
+                }
+            }
+        }
+        // Isolated light blobs the size of letters: still noise.
+        for (x0, y0) in [(100u32, 800u32), (900, 1200), (500, 1500)] {
+            for x in x0..x0 + 12 {
+                for y in y0..y0 + 14 {
+                    g.put_pixel(x, y, Luma([190]));
+                }
+            }
+        }
+        let (lines, marks) = page_text(&g, &[]);
+        assert!(marks.is_empty(), "{marks:?}");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].bbox[3] < 50, "one line, not a page-high band: {:?}", lines[0].bbox);
+    }
+
+    #[test]
+    fn the_dots_of_a_title_are_not_a_line() {
+        let mut g = GrayImage::from_pixel(1200, 400, Luma([245]));
+        let mut block = |x0: u32, y0: u32, w: u32, h: u32| {
+            for x in x0..x0 + w {
+                for y in y0..y0 + h {
+                    g.put_pixel(x, y, Luma([25]));
+                }
+            }
+        };
+        // Letters, one of them tall, and dots high above the others.
+        for i in 0..14u32 {
+            block(200 + i * 40, 130, 20, 30);
+        }
+        block(240, 112, 20, 48);
+        for i in 0..4u32 {
+            block(320 + i * 90, 108, 16, 16);
+        }
+        let (lines, marks) = page_text(&g, &[]);
+        assert!(marks.is_empty(), "{marks:?}");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+    }
+
+    #[test]
+    fn pale_print_in_a_row_is_text() {
+        // A grey footer on clean paper, among the same specks as above: it must not vanish
+        // (a figure outside the tables has no other reader to catch it).
+        let mut g = GrayImage::from_fn(1200, 1600, |x, y| Luma([if (x * 7 + y * 13) % 97 < 2 { 215 } else { 245 }]));
+        for i in 0..5u32 {
+            for x in 300 + i * 40..318 + i * 40 {
+                for y in 700..730 {
+                    g.put_pixel(x, y, Luma([165]));
+                }
+            }
+        }
+        for (x0, y0) in [(100u32, 300u32), (900, 1200), (500, 1500)] {
+            for x in x0..x0 + 12 {
+                for y in y0..y0 + 14 {
+                    g.put_pixel(x, y, Luma([190]));
+                }
+            }
+        }
+        let (lines, _) = page_text(&g, &[]);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let b = lines[0].bbox;
+        assert!(b[1] < 705 && b[1] + b[3] > 725 && b[2] >= 170, "{b:?}");
     }
 
     #[test]
