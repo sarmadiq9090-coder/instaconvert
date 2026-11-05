@@ -2,9 +2,13 @@
 //! the strict parser refuses or finds odd becomes a flag. Values never change here.
 //!
 //! Column rules on top of each cell:
-//! - "1,234" / "1.234" read either way: the column's other amounts settle the convention
-//!   (else the document's, else a no-decimals currency settles ","); unsettled → flag;
-//!   settled against how the cell was read → flag. Never guessed.
+//! - "1,234" / "1.234": the market's convention ("," groups, "." is decimal) applies
+//!   unless the document shows real evidence against it: a European form ("1.234,56",
+//!   "1.234.567"), a euro-style currency (EUR, TRY…), or a column mixing both. Then the
+//!   column/currency/document decides: mixed → `num_ambiguous_sep` on the cells that
+//!   read both ways; European → `num_sep_convention` on each cell the parser read the
+//!   English way (with the European value as a suggestion). Whole-thousands statements
+//!   ("25,000") get no cell flags. "1.000" in a no-decimals currency is always flagged.
 //! - a cell with a different number of decimals from the rest of its column (the
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
 
@@ -52,36 +56,56 @@ static REASONS: &[Reason] = &[
 
 const MONEY: [Role; 4] = [Role::Amount, Role::Debit, Role::Credit, Role::Balance];
 
+/// Currencies printed with "." for thousands and "," for decimals.
+const EURO_STYLE: &[&str] = &["EUR", "TRY", "BRL", "ARS", "IDR", "VND", "DKK", "CLP", "COP"];
+
 /// (English, European) evidence among these texts; only amounts that parse cleanly
-/// count ("35.13." says nothing about the column).
+/// count ("35.13." says nothing). European counts only for unmistakable forms with a
+/// dot ("1.234,56", "1.234.567"); a lone "35,13" is a per-cell question, not evidence.
 fn evidence<'a>(raws: impl Iterator<Item = &'a str>) -> (usize, usize) {
     // European forms always carry the parser's "ambiguous separator" note; nothing else.
     let clean = |r: &str| parse_amount(r.trim(), CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.iter().all(|i| *i == Issue::AmbiguousSeparator));
     raws.filter(|r| clean(r)).fold((0, 0), |(e, u), r| match separator_use(r) {
         SepUse::English => (e + 1, u),
-        SepUse::European => (e, u + 1),
+        SepUse::European if r.contains('.') => (e, u + 1),
         _ => (e, u),
     })
 }
 
-/// `Some(true)` = European, `Some(false)` = English, `None` = not settled (or conflicting).
-fn settled((e, u): (usize, usize)) -> Option<bool> {
-    match (e, u) {
-        (e, 0) if e > 0 => Some(false),
-        (0, u) if u > 0 => Some(true),
-        _ => None,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Convention {
+    /// "," groups, "." is decimal: the default, or confirmed.
+    English,
+    European,
+    /// Evidence both ways: the cells that read both ways are questions.
+    Mixed,
+}
+
+fn money_raws(t: &Table) -> impl Iterator<Item = &str> {
+    t.rows.iter().flat_map(move |r| t.columns.iter().filter(|c| MONEY.contains(&c.role)).filter_map(move |c| r.cell(&c.key))).map(|c| c.raw.as_str())
+}
+
+/// The column's convention: its own evidence, then a euro-style currency, then the
+/// document's evidence, then the market default (English).
+fn convention(doc: &Document, t: &Table, col: &model::Column) -> Convention {
+    let raws = t.rows.iter().filter_map(|r| r.cell(&col.key)).map(|c| c.raw.as_str());
+    let from = |(e, u): (usize, usize)| match (e, u) {
+        (0, 0) => None,
+        (_, 0) => Some(Convention::English),
+        (0, _) => Some(Convention::European),
+        _ => Some(Convention::Mixed),
+    };
+    let euro_cur = col.cur.as_deref().is_some_and(|c| EURO_STYLE.iter().any(|x| x.eq_ignore_ascii_case(c)));
+    from(evidence(raws))
+        .or(euro_cur.then_some(Convention::European))
+        .or_else(|| from(evidence(doc.tables.iter().flat_map(money_raws))))
+        .unwrap_or(Convention::English)
 }
 
 fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
-    let doc_ev = evidence(
-        doc.tables
-            .iter()
-            .flat_map(|t| t.rows.iter().flat_map(move |r| t.columns.iter().filter(|c| MONEY.contains(&c.role)).filter_map(move |c| r.cell(&c.key))))
-            .map(|c| c.raw.as_str()),
-    );
     for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
         let rules = CurrencyRules::for_code(col.cur.as_deref());
+        let conv = convention(doc, t, col);
         let cells: Vec<_> = t
             .rows
             .iter()
@@ -89,35 +113,42 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             .filter_map(|r| r.cell(&col.key).map(|c| (r, c)))
             .filter(|(_, c)| !c.raw.trim().is_empty())
             .collect();
-        let european = settled(evidence(cells.iter().map(|(_, c)| c.raw.as_str()))).or_else(|| settled(doc_ev));
         let mut scales: Vec<(usize, u8)> = Vec::new();
         for (i, (r, c)) in cells.iter().enumerate() {
             let raw = c.raw.trim();
             let Ok(a) = parse_amount(raw, rules) else { continue };
             let f = |k: &str| Flag::new("numbers", k).at(&model::CellRef::new(&t.id, &r.id, &col.key)).crop(c.crop_ref.as_ref()).arg("raw", raw);
-            match separator_use(raw) {
-                SepUse::Ambiguous(sep) => {
-                    // The parser read ',' as grouping and '.' as a decimal mark. A currency
-                    // with no decimals makes '.' grouping whatever the column says.
-                    let dot_groups = rules.decimals == 0 && sep == '.';
-                    let other_reading = match (european, dot_groups) {
-                        (_, true) | (Some(true), _) => true,
-                        (Some(false), false) => false,
-                        (None, false) if rules.decimals == 0 => false, // "1,234" in IQD: grouping
-                        (None, false) => {
-                            out.push(f("num_ambiguous_sep"));
-                            continue;
-                        }
-                    };
-                    if other_reading {
-                        // ',' as decimal → "1.234"; '.' as grouping → "1234".
-                        let text = if sep == ',' { raw.replace(',', ".") } else { raw.replace('.', "") };
-                        let alt = parse_amount(&text, CurrencyRules { decimals: 6 }).map_or(text, |x| x.money.to_string());
-                        let (ar, en) = if sep == '.' { ("فاصلة آلاف", "groups thousands") } else { ("فاصلة عشرية", "is the decimal mark") };
-                        out.push(f("num_sep_convention").arg("sep", sep).arg("meaning", ar).arg("meaning_en", en).arg("alt", alt).arg("read", a.money));
-                    }
+            let SepUse::Ambiguous(sep) = separator_use(raw) else {
+                scales.push((i, a.money.scale));
+                continue;
+            };
+            // The parser read ',' as grouping and '.' as decimal. A currency with no
+            // decimals makes "." grouping whatever the convention ("1.000" IQD ≠ 1).
+            let other_reading = match conv {
+                _ if rules.decimals == 0 && sep == '.' => true,
+                Convention::English => false,
+                Convention::European => true,
+                Convention::Mixed => {
+                    out.push(f("num_ambiguous_sep"));
+                    continue;
                 }
-                _ => scales.push((i, a.money.scale)),
+            };
+            if other_reading {
+                // ',' as decimal → "1.234"; '.' as grouping → "1234".
+                let text = if sep == ',' { raw.replace(',', ".") } else { raw.replace('.', "") };
+                let Ok(alt) = parse_amount(&text, CurrencyRules { decimals: 6 }).map(|x| x.money) else { continue };
+                let (ar, en) = if sep == '.' { ("فاصلة آلاف", "groups thousands") } else { ("فاصلة عشرية", "is the decimal mark") };
+                out.push(
+                    f("num_sep_convention")
+                        .arg("sep", sep)
+                        .arg("meaning", ar)
+                        .arg("meaning_en", en)
+                        .arg("alt", alt)
+                        .arg("read", a.money)
+                        .suggest(alt.to_string())
+                        .arg("suggestion_minor", alt.minor)
+                        .arg("suggestion_scale", alt.scale),
+                );
             }
         }
         // Decimal places: a clear majority (≥ 75% of ≥ 4 amounts) sets the column's count.
@@ -168,7 +199,9 @@ impl Check for Numbers {
                 Err(AmountError::TooLarge) => out.push(f("num_too_large")),
                 Err(_) => out.push(f("num_unparsed")),
                 Ok(a) => {
-                    for i in a.issues {
+                    // "1.234,56" in a European column is not a question.
+                    let settled_eu = separator_use(raw) == SepUse::European && convention(doc, v.table, v.column) == Convention::European;
+                    for i in a.issues.into_iter().filter(|i| !(settled_eu && *i == Issue::AmbiguousSeparator)) {
                         let key = match i {
                             Issue::MixedScripts => "num_mixed_scripts",
                             Issue::BadGrouping => "num_bad_grouping",
@@ -207,8 +240,6 @@ mod tests {
                 ("t0/r2/amount", "num_bad_grouping"),
                 ("t0/r3/amount", "num_empty"),
                 ("t0/r4/amount", "num_mixed_scripts"),
-                // Nothing in the column says whether "1,000" groups or is a decimal comma.
-                ("t0/r0/amount", "num_ambiguous_sep"),
             ]
         );
     }
@@ -221,18 +252,37 @@ mod tests {
         Numbers.run(&doc(vec![t])).into_iter().map(|f| (f.cell.unwrap_or_default(), f.reason)).collect()
     }
 
+    /// The market default: an Iraqi statement of whole thousands gets no cell flags.
     #[test]
-    fn the_column_settles_one_comma_or_dot_with_three_digits() {
-        // English column (a decimal dot, a multi-comma number): "1,234" groups, fine.
+    fn iraqi_whole_thousands_are_not_flagged() {
+        let amounts = ["25,000", "1,500", "250,000", "75,000", "3,000", "12,000"];
+        assert!(col(&amounts, Some("IQD")).is_empty());
+        assert!(col(&amounts, None).is_empty(), "no currency: same default");
+        assert!(col(&amounts, Some("SAR")).is_empty());
         assert!(col(&["1,234", "35.13", "1,250,000"], Some("USD")).is_empty());
-        // Nothing settles it: flagged, not guessed.
-        assert_eq!(col(&["1,234", "5,678"], Some("USD")), vec![("t0/r0/a".into(), "num_ambiguous_sep".into()), ("t0/r1/a".into(), "num_ambiguous_sep".into())]);
-        // European column: "1.234" was read as 1.234 but means 1234.
-        let f = col(&["1.234", "35,13", "1.250.000"], Some("EUR"));
-        assert!(f.contains(&("t0/r0/a".into(), "num_sep_convention".into())), "{f:?}");
-        // A no-decimals currency: "1,234" groups; "1.000" is not one dinar.
-        assert!(col(&["1,234", "5,678"], Some("IQD")).is_empty());
+        // "1.000" in a no-decimals currency is never one dinar.
         assert_eq!(col(&["1.000"], Some("IQD")), vec![("t0/r0/a".into(), "num_sep_convention".into())]);
+    }
+
+    #[test]
+    fn euro_document_switches_convention() {
+        let rows: Vec<Vec<&str>> = [["1.000,50"], ["2.500"], ["12,75"]].iter().map(|r| r.to_vec()).collect();
+        let rr: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr);
+        t.columns[0].cur = Some("EUR".into());
+        let f = Numbers.run(&doc(vec![t]));
+        // "1.000,50" is plain European: no question. "2.500" was read as 2.5: it is 2500.
+        assert!(f.iter().all(|x| x.cell.as_deref() != Some("t0/r0/a")), "{f:?}");
+        let s = f.iter().find(|x| x.cell.as_deref() == Some("t0/r1/a") && x.reason == "num_sep_convention").unwrap();
+        assert_eq!((s.args["alt"].as_str(), s.suggestion.as_deref()), ("2500", Some("2500")));
+        // Evidence alone (no currency) switches too.
+        assert!(col(&["1.000,50", "2.500"], None).iter().any(|x| x.1 == "num_sep_convention"));
+    }
+
+    #[test]
+    fn a_column_mixing_both_conventions_asks() {
+        let f = col(&["1,234,567.50", "1.234.567", "2,500"], None);
+        assert!(f.contains(&("t0/r2/a".into(), "num_ambiguous_sep".into())), "{f:?}");
     }
 
     #[test]
