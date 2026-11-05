@@ -509,6 +509,16 @@ mod win {
         if !env.iter().any(|(k, _)| k.eq_ignore_ascii_case("SystemRoot")) {
             env.push(("SystemRoot".into(), root.clone()));
         }
+        // Creating an AppContainer process expands the per-user folder variables from the
+        // block we pass; without them CreateProcess fails with ERROR_ENVVAR_NOT_FOUND (203).
+        // These are paths only, no secrets; the container still cannot open them.
+        for k in ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "SystemDrive", "windir", "ProgramData", "TEMP", "TMP"] {
+            if !env.iter().any(|(e, _)| e.eq_ignore_ascii_case(k))
+                && let Some(v) = std::env::var_os(k)
+            {
+                env.push((k.to_string(), v));
+            }
+        }
         env.sort_by_key(|(k, _)| k.to_ascii_uppercase());
         let mut block: Vec<u16> = Vec::new();
         for (k, v) in &env {

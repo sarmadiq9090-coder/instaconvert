@@ -35,9 +35,11 @@ jobs:
       - name: owners
         if: github.event_name == 'pull_request'
         run: cargo xtask owners --base origin/${{ github.base_ref }}
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # The cargo-deny action runs in its own container without our pinned toolchain.
+      - uses: taiki-e/install-action@v2
         with:
-          command: check licenses bans sources
+          tool: cargo-deny@0.18
+      - run: cargo deny check licenses bans sources
       # The Explorer menu DLL is its own workspace (packaging/shell-ext): same licence rules.
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
