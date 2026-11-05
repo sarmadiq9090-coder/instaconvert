@@ -127,22 +127,36 @@ fn profile_role(raws: &[String]) -> Role {
     }
 }
 
+/// Per-stage timings on stderr when `INSTACONVERT_PROFILE` is set (speed work only).
+pub(crate) fn prof(page: u32, stage: &str, t: std::time::Instant) {
+    if std::env::var_os("INSTACONVERT_PROFILE").is_some() {
+        eprintln!("profile page {} {stage}: {} ms", page + 1, t.elapsed().as_millis());
+    }
+}
+
 fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<Flag>, GrayImage) {
     let mut flags = Vec::new();
+    let t = std::time::Instant::now();
     let img = if text_layer {
         p.image.clone()
     } else {
         let a = deskew_angle(&p.image);
         if a.abs() > 0.05 { rotate(&p.image, a) } else { p.image.clone() }
     };
+    prof(p.i, "deskew", t);
+    let t = std::time::Instant::now();
     let grids = detect(&img);
+    prof(p.i, "grid", t);
     if grids.is_empty() {
         flags.push(Flag::new("pipeline", "pipe_no_grid").arg("page", p.i + 1));
     }
     let mut out = Vec::new();
     for g in grids.iter().filter(|g| g.rows() >= 1 && g.cols() >= 1) {
         // Cell boxes: tight ink (None = empty cell).
+        let t = std::time::Instant::now();
         let boxes: Vec<Vec<Option<[u32; 4]>>> = (0..g.rows()).map(|r| (0..g.cols()).map(|c| tight_ink(&img, g.cell(r, c)).or(None)).collect()).collect();
+        prof(p.i, "crops", t);
+        let t = std::time::Instant::now();
         let text_of = |r: usize, c: usize| -> String { cell_text(&p.chars, g.cell(r, c)) };
         // Read a set of (row, col) cells with the given slots.
         let read_cells = |cells: &[(usize, usize)], role: Role, digits: Digits| -> (Vec<Vec<Read>>, Vec<Slot>) {
@@ -185,7 +199,11 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             roles.push(r);
         }
         // Digits: Western unless an Indic reader parses clearly more numeric cells.
+        prof(p.i, "header+roles", t);
+        let t = std::time::Instant::now();
         let digits = if text_layer { Digits::Western } else { detect_digits(&img, p, g, &order, &roles, &boxes, first) };
+        prof(p.i, "digits", t);
+        let t = std::time::Instant::now();
         // Read every column with its readers.
         let mut cols_reads: Vec<Vec<Vec<Read>>> = Vec::new();
         for (li, &c) in order.iter().enumerate() {
@@ -194,6 +212,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             missing.extend(m);
             cols_reads.push(reads);
         }
+        prof(p.i, "read columns", t);
         let mut rows = Vec::new();
         for ri in 0..g.rows() - first {
             let gr = ri + first;
@@ -313,7 +332,13 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
             })
             .count()
     };
-    let (si, sw) = (score(Slot::IndicA, Slot::IndicB, Digits::Indic), score(Slot::NumA, Slot::NumB, Digits::Western));
+    // Western first: when its readers agree on most sampled cells the page is Western and
+    // the Indic readers (CRNN load, template rendering) are never started.
+    let sw = score(Slot::NumA, Slot::NumB, Digits::Western);
+    if !jobs.is_empty() && sw * 4 >= jobs.len() * 3 {
+        return Digits::Western;
+    }
+    let si = score(Slot::IndicA, Slot::IndicB, Digits::Indic);
     if si > sw { Digits::Indic } else { Digits::Western }
 }
 
@@ -352,7 +377,9 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
     }
     let grids: Vec<[u32; 4]> = tables.iter().map(|t| t.bbox).collect();
     let use_layer = text_layer && !text_order.as_ref().is_some_and(|t: &TextOrder| t.fallback_ocr);
+    let t = std::time::Instant::now();
     let text = crate::blocks::page_text_blocks(p.i, p.dpi, &image, if use_layer { &p.chars } else { &[] }, &grids);
+    prof(p.i, "text outside tables", t);
     // A page of prose (a letter) has no table: that is not a problem to flag.
     if text.any_text {
         flags.retain(|f| f.reason != "pipe_no_grid");
