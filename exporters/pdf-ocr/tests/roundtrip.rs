@@ -98,11 +98,14 @@ fn page_words_round_trip() {
     let mut d = doc(vec![]);
     d.pages = vec![Page { i: 0, dpi: 150, width: W, height: H, words, ..Default::default() }];
     let Some(text) = pdftotext(&export(&d, scan(&bars)), "w") else { return };
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    // pdftotext picks the line's base direction itself; both orders show the same line
-    // (number on the left, the Arabic words on the right). Words and digits are intact.
-    assert!(["إيداع نقدي ٥٨٩٬٠٠٠", "٥٨٩٬٠٠٠ إيداع نقدي"].contains(&lines[0]), "{text}");
-    assert_eq!(&lines[1..], &["589,000 IQD", "=HYPERLINK(\"x\")"], "{text}");
+    // Line grouping and base direction differ between pdftotext builds (the Windows runner's
+    // poppler joins these lines), so check what matters: every word comes back intact, digits
+    // and separators unchanged, and nothing extra appears.
+    let mut got: Vec<&str> = text.split_whitespace().collect();
+    let mut want = vec!["إيداع", "نقدي", "٥٨٩٬٠٠٠", "589,000", "IQD", "=HYPERLINK(\"x\")"];
+    got.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(got, want, "{text}");
 }
 
 #[test]
