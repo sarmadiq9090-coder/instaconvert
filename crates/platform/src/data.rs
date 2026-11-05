@@ -1,4 +1,5 @@
 //! `%LOCALAPPDATA%\InstaConvert\` (override: `INSTACONVERT_DATA_DIR`). Never moved or renamed.
+//! The Store (MSIX) build uses the package's `LocalCache` instead ([`crate::store::data_dir`]).
 
 use std::path::PathBuf;
 
@@ -20,7 +21,7 @@ impl Paths {
     pub fn resolve() -> std::io::Result<Self> {
         let root = match std::env::var_os(ids::DATA_ENV) {
             Some(p) if !p.is_empty() => PathBuf::from(p),
-            _ => local_app_data().join(ids::DATA_DIR),
+            _ => crate::store::data_dir().unwrap_or_else(|| local_app_data().join(ids::DATA_DIR)),
         };
         let exports = match std::env::var_os(ids::DATA_ENV) {
             Some(p) if !p.is_empty() => PathBuf::from(p).join("exports"),

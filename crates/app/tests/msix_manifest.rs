@@ -1,0 +1,44 @@
+//! packaging/msix/AppxManifest.xml agrees with the program.
+
+const M: &str = include_str!("../../../packaging/msix/AppxManifest.xml");
+
+fn attr(tag: &str, name: &str) -> Vec<String> {
+    let flat = M.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = Vec::new();
+    let mut rest = flat.as_str();
+    while let Some(i) = rest.find(&format!("<{tag} ")) {
+        let el = &rest[i..];
+        let el = &el[..el.find('>').unwrap()];
+        if let Some(j) = el.find(&format!(" {name}=\"")) {
+            let v = &el[j + name.len() + 3..];
+            out.push(v[..v.find('"').unwrap()].to_string());
+        }
+        rest = &rest[i + 1..];
+    }
+    out
+}
+
+#[test]
+fn manifest_agrees_with_the_program() {
+    assert_eq!(attr("desktop:StartupTask", "TaskId"), [platform::store::STARTUP_TASK_ID]);
+    assert_eq!(attr("desktop:StartupTask", "Enabled"), ["false"], "starting with Windows is off by default");
+    assert_eq!(attr("desktop:ExecutionAlias", "Alias"), [platform::store::EXECUTION_ALIAS]);
+    assert_eq!(attr("Application", "Executable"), [model::ids::EXE]);
+    assert_eq!(attr("com:Class", "Path"), [model::ids::SHELL_DLL]);
+    assert_eq!(attr("rescap:Capability", "Name"), ["runFullTrust"], "no other capability");
+    assert!(!M.contains("Name=\"internetClient"), "the worker sandbox and the app declare no network capability");
+    assert_eq!(attr("TargetDeviceFamily", "MinVersion"), ["10.0.17763.0"]);
+    assert_eq!(attr("Identity", "Name"), ["{{IDENTITY_NAME}}"]);
+    // Every Explorer verb and "Open with" type is one the converter reads, and vice versa.
+    let mut menu: Vec<String> = attr("desktop4:ItemType", "Type").into_iter().map(|t| t.trim_start_matches('.').to_string()).collect();
+    menu.sort();
+    let mut want: Vec<String> = platform::queue::EXTENSIONS.iter().map(|s| s.to_string()).collect();
+    want.sort();
+    assert_eq!(menu, want);
+    assert_eq!(attr("desktop5:ItemType", "Type"), ["Directory"]);
+    for e in platform::queue::EXTENSIONS {
+        assert!(M.contains(&format!("<uap:FileType>.{e}</uap:FileType>")), "{e}");
+    }
+    let clsids = attr("desktop4:Verb", "Clsid").into_iter().chain(attr("desktop5:Verb", "Clsid")).chain(attr("com:Class", "Id")).collect::<Vec<_>>();
+    assert!(clsids.iter().all(|c| c == &clsids[0]) && clsids.len() == 6, "{clsids:?}");
+}

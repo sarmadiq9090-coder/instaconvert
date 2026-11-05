@@ -29,6 +29,7 @@ fn router() -> Router<AppState> {
         .route("/docs/{id}/page/{n}", get(page))
         .route("/docs/{id}/crop/{page}/{x}/{y}/{w}/{h}", get(crop))
         .route("/docs/{id}/decide", post(decide))
+        .route("/docs/{id}/user-edit", post(user_edit))
         .route("/docs/{id}/accept-all", post(accept_all))
         .route("/docs/{id}/export/{fmt}", get(export))
         .route("/docs/{id}/save/{fmt}", post(save))
@@ -42,39 +43,200 @@ pub fn err(code: StatusCode, e: &str) -> Response {
 struct ConvertQ {
     name: Option<String>,
     mode: Option<String>,
+    /// Stream `application/x-ndjson` events (also with `Accept: application/x-ndjson`).
+    stream: Option<String>,
 }
 
 fn file_name_only(n: &str) -> String {
     n.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
+/// A running conversion in `Jobs::convert`. Dropping it (finished, failed, or
+/// the request went away) removes it; if the conversion did not finish, the
+/// worker is killed. Ids are server-generated (random 64-bit), never chosen by
+/// a client, so one job can never collide with or replace another.
+pub struct JobGuard {
+    jobs: Arc<crate::state::Jobs>,
+    pub id: String,
+    pub cancel: worker::Cancel,
+    finished: bool,
+}
+
+impl JobGuard {
+    pub fn new(st: &AppState) -> Self {
+        let cancel = worker::Cancel::default();
+        let mut map = st.jobs.convert.lock().unwrap_or_else(|e| e.into_inner());
+        let id = loop {
+            let mut b = [0u8; 8];
+            getrandom::fill(&mut b).expect("OS random numbers");
+            let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            if !map.contains_key(&id) {
+                break id;
+            }
+        };
+        map.insert(id.clone(), cancel.clone());
+        drop(map);
+        Self { jobs: st.jobs.clone(), id, cancel, finished: false }
+    }
+    pub fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.jobs.convert.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+        if !self.finished {
+            self.cancel.cancel();
+        }
+    }
+}
+
+/// `POST /convert?name=&mode=fast|accurate[&stream=1]` with the file as the body.
+///
+/// Plain: `{id, doc}`. Streaming (`application/x-ndjson`, one JSON per line):
+/// `{ev:"start",pages,job}`, `{ev:"page",i,columns,rows,flags}`…, then
+/// `{ev:"done",id,doc}` or `{ev:"error",error}` (`error`: password, unsupported,
+/// corrupt, too_big, no_pdfium, sandbox, cancelled, internal).
 async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers: HeaderMap, body: Bytes) -> Response {
     if body.is_empty() {
         return err(StatusCode::BAD_REQUEST, "empty");
     }
-    let mode = match q.mode.as_deref() {
+    // The password travels in a header, goes to the worker's stdin, and is dropped.
+    let password = headers.get("x-ic-password").and_then(|v| v.to_str().ok()).map(String::from).filter(|s| !s.is_empty());
+    let stream = matches!(q.stream.as_deref(), Some("1" | "true")) || headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("application/x-ndjson"));
+    if !stream {
+        // If the client goes away, this future is dropped and the JobGuard kills the worker.
+        return match convert_and_store(&st, body.to_vec(), q.name.as_deref(), q.mode.as_deref(), password, None).await {
+            Ok((id, doc)) => Json(json!({ "id": id, "doc": doc })).into_response(),
+            Err((status, code)) => err(status, &code),
+        };
+    }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let (name, mode) = (q.name.clone(), q.mode.clone());
+    tokio::spawn(async move {
+        let fut = convert_and_store(&st, body.to_vec(), name.as_deref(), mode.as_deref(), password, Some(tx.clone()));
+        tokio::pin!(fut);
+        // The client disconnected: drop the conversion (its JobGuard kills the worker).
+        let r = tokio::select! {
+            r = &mut fut => r,
+            _ = tx.closed() => return,
+        };
+        let _ = tx.send(match r {
+            Ok((id, doc)) => json!({ "ev": "done", "id": id, "doc": doc }),
+            Err((_, code)) => json!({ "ev": "error", "error": code }),
+        });
+    });
+    let lines = futures_util::stream::unfold(rx, |mut rx| async move {
+        let v = rx.recv().await?;
+        let mut line = v.to_string();
+        line.push('\n');
+        Some((Ok::<_, std::convert::Infallible>(Bytes::from(line)), rx))
+    });
+    ([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], axum::body::Body::from_stream(lines)).into_response()
+}
+
+/// The sandboxed worker, or (debug builds, tests) this process. Without a worker
+/// exe and without `allow_in_process` the answer is `sandbox`: never parse
+/// untrusted bytes here by accident.
+pub fn run_conversion(
+    exe: Option<&std::path::Path>,
+    allow_in_process: bool,
+    lib: &std::path::Path,
+    bytes: &[u8],
+    req: &worker::Request,
+    on_event: &mut dyn FnMut(worker::Progress),
+    cancel: &worker::Cancel,
+) -> Result<worker::Output, (String, String)> {
+    match exe {
+        Some(exe) => worker::convert_in_child_with(exe, bytes, req, on_event, cancel),
+        None if allow_in_process => worker::convert_bytes_with(bytes, req, lib, on_event),
+        None => Err(("sandbox".to_string(), "no sandboxed worker".to_string())),
+    }
+}
+
+/// The worker parsed untrusted bytes and may be compromised: in the parent,
+/// overwrite what we know ourselves (sha256, name, page count), drop anything
+/// only a review may produce (decisions, fixes, user flags), then re-run every
+/// check and recompute the summary, so a forged answer cannot show green.
+pub fn distrust_worker_answer(doc: &mut Document, sha256: &str, name: Option<String>, images: usize) {
+    doc.source.sha256 = sha256.to_string();
+    doc.source.name = name;
+    doc.source.pages = images as u32;
+    doc.flags.retain(|f| f.check != "user");
+    for f in &mut doc.flags {
+        f.status = model::FlagStatus::Open;
+    }
+    for t in &mut doc.tables {
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                c.fix = None;
+            }
+        }
+    }
+    for f in &mut doc.fields {
+        f.fix = None;
+    }
+    for p in &mut doc.pages {
+        for w in &mut p.words {
+            w.fix = None;
+        }
+    }
+    pipeline::revalidate(doc);
+}
+
+/// Convert `bytes` in the sandboxed worker and keep the result (also used by
+/// the inbox). Progress events go to `events`: only the worker's typed
+/// `start`/`page` events (`start` gets the server's job id for `POST /jobs/{id}/cancel`).
+/// Errors: (HTTP status, code).
+pub async fn convert_and_store(
+    st: &AppState,
+    bytes: Vec<u8>,
+    name: Option<&str>,
+    mode: Option<&str>,
+    password: Option<String>,
+    events: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+) -> Result<(String, Document), (StatusCode, String)> {
+    let mode = match mode {
         Some("accurate") => Mode::Accurate,
         _ => Mode::Fast,
     };
-    // The password travels in a header, goes to the worker's stdin, and is dropped.
-    let password = headers.get("x-ic-password").and_then(|v| v.to_str().ok()).map(String::from).filter(|s| !s.is_empty());
-    let req = worker::Request { name: q.name.as_deref().map(file_name_only), mode, password };
+    let name = name.map(file_name_only);
+    // Our own facts about the input, never the worker's.
+    let sha256 = worker::sha256_hex(&bytes);
+    let req = worker::Request { name: name.clone(), mode, password, probe: None };
     let (exe, lib) = (st.worker_exe.clone(), st.lib_dir.clone());
-    let res = tokio::task::spawn_blocking(move || match exe {
-        Some(exe) => worker::convert_in_child(&exe, &body, &req),
-        None => worker::convert_bytes(&body, &req, &lib),
+    let guard = JobGuard::new(st);
+    let (job, cancel) = (guard.id.clone(), guard.cancel.clone());
+    let res = tokio::task::spawn_blocking(move || {
+        let mut on_event = |ev: worker::Progress| {
+            let mut v = serde_json::to_value(&ev).unwrap_or_default();
+            if matches!(ev, worker::Progress::Start { .. }) {
+                v["job"] = json!(job);
+            }
+            if let Some(tx) = &events
+                && tx.send(v).is_err()
+            {
+                cancel.cancel(); // nobody is listening any more
+            }
+        };
+        run_conversion(exe.as_deref(), crate::IN_PROCESS_ALLOWED, &lib, &bytes, &req, &mut on_event, &cancel)
     })
     .await;
-    let out = match res {
+    guard.finish();
+    let mut out = match res {
         Ok(Ok(o)) => o,
-        Ok(Err((code, _detail))) => return err(StatusCode::UNPROCESSABLE_ENTITY, &code),
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        Ok(Err((code, _detail))) => return Err((StatusCode::UNPROCESSABLE_ENTITY, code)),
+        Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".into())),
     };
-    let id = out.doc.source.sha256[..16].to_string() + &format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % 0xffff);
-    crate::routes::history::record(&st, &id, &out.doc).await;
+    distrust_worker_answer(&mut out.doc, &sha256, name, out.pages.len());
+    let mut rnd = [0u8; 4];
+    getrandom::fill(&mut rnd).expect("OS random numbers");
+    let id = format!("{}{}", &sha256[..16], rnd.iter().map(|x| format!("{x:02x}")).collect::<String>());
+    crate::routes::history::record(st, &id, &out.doc).await;
     let doc = out.doc.clone();
     st.docs.lock().await.insert(id.clone(), Arc::new(RwLock::new(Entry::new(out.doc, out.pages))));
-    Json(json!({ "id": id, "doc": doc })).into_response()
+    Ok((id, doc))
 }
 
 async fn entry(st: &AppState, id: &str) -> Option<Arc<RwLock<Entry>>> {
@@ -121,6 +283,39 @@ struct DecideReq {
     raw: Option<String>,
 }
 
+/// Parse what the user typed for `target` (cell, `field/<key>` or `word/<page>/<i>`).
+/// Fields by key: subtotal/vat/total → money; doc_date/invoice_date → date;
+/// vat_rate → money (a trailing % is allowed); anything else → text.
+pub fn parse_for_target(doc: &Document, target: &model::Target, raw: &str) -> Result<model::Value, &'static str> {
+    use model::{Role, Target};
+    let raw = raw.trim();
+    match target {
+        Target::Cell(cref) => {
+            let t = doc.table(&cref.table).ok_or("no such table")?;
+            let col = t.columns.iter().find(|c| c.key == cref.col).ok_or("no such column")?;
+            pipeline::parse_value(col.role, raw, col.cur.as_deref(), true).ok_or("unparsed")
+        }
+        Target::Field(key) => {
+            // The document's currency: the first money column that names one.
+            let cur = doc.tables.iter().flat_map(|t| t.columns.iter()).find(|c| c.role.is_money() && c.cur.is_some()).and_then(|c| c.cur.clone());
+            let role = match key.as_str() {
+                "subtotal" | "vat" | "total" | "vat_rate" => Role::Amount,
+                "doc_date" | "invoice_date" => Role::Date,
+                _ => Role::Details,
+            };
+            let raw = if key == "vat_rate" { raw.trim_end_matches(['%', '٪']).trim() } else { raw };
+            pipeline::parse_value(role, raw, cur.as_deref(), true).ok_or("unparsed")
+        }
+        Target::Word(..) => {
+            if raw.is_empty() {
+                Err("unparsed")
+            } else {
+                Ok(model::Value::Text { s: raw.to_string() })
+            }
+        }
+    }
+}
+
 /// Apply one decision and re-run every check.
 fn apply(doc: &mut Document, r: &DecideReq) -> Result<(), &'static str> {
     let d = match r.action.as_str() {
@@ -130,22 +325,50 @@ fn apply(doc: &mut Document, r: &DecideReq) -> Result<(), &'static str> {
         "edit" => {
             let raw = r.raw.clone().unwrap_or_default();
             let f = doc.flags.iter().find(|f| f.id == r.flag).ok_or("no such flag")?;
-            let cref = f.cell_ref().ok_or("not a cell")?;
-            let t = doc.table(&cref.table).ok_or("no such table")?;
-            let col = t.columns.iter().find(|c| c.key == cref.col).ok_or("no such column")?;
-            let value = pipeline::parse_value(col.role, &raw, col.cur.as_deref(), true).ok_or("unparsed")?;
+            let target = f.target().ok_or("not a cell")?;
+            let value = parse_for_target(doc, &target, &raw)?;
             Decision::Edit { raw, value }
         }
         _ => return Err("bad action"),
     };
-    model::apply_decision(doc, &r.flag, d).map_err(|e| match e {
+    model::apply_decision(doc, &r.flag, d).map_err(decision_err)?;
+    pipeline::revalidate(doc);
+    Ok(())
+}
+
+fn decision_err(e: model::DecisionError) -> &'static str {
+    match e {
         model::DecisionError::NoSuchFlag => "no such flag",
         model::DecisionError::NoSuggestion => "no suggestion",
         model::DecisionError::NotACell => "not a cell",
         model::DecisionError::NoSuchCell => "no such cell",
-    })?;
-    pipeline::revalidate(doc);
-    Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct UserEditReq {
+    /// `t0/r17/amount`, `field/<key>` or `word/<page>/<i>`.
+    target: String,
+    raw: String,
+}
+
+/// F2 on an unflagged target: `model::user_edit` records a `user` flag (undo = reopen it).
+/// Answers `{flag, doc}`.
+async fn user_edit(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<UserEditReq>) -> Response {
+    let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
+    let mut e = e.write().await;
+    let Some(target) = model::Target::parse(&r.target) else { return err(StatusCode::BAD_REQUEST, "bad target") };
+    let value = match parse_for_target(&e.doc, &target, &r.raw) {
+        Ok(v) => v,
+        Err(m) => return err(StatusCode::BAD_REQUEST, m),
+    };
+    match model::user_edit(&mut e.doc, &r.target, r.raw.clone(), value) {
+        Ok(flag) => {
+            pipeline::revalidate(&mut e.doc);
+            Json(json!({ "flag": flag, "doc": e.doc })).into_response()
+        }
+        Err(m) => err(StatusCode::BAD_REQUEST, decision_err(m)),
+    }
 }
 
 async fn decide(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<DecideReq>) -> Response {
@@ -164,15 +387,22 @@ struct AcceptAll {
 }
 
 /// Ctrl+Shift+Enter: accept every open suggestion of one rule (the UI confirms the count first).
+/// Answers `{accepted: [flag ids], skipped: [{id, reason}], doc}`: only flags that were
+/// really accepted are counted.
 async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<AcceptAll>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
     let mut e = e.write().await;
     let ids: Vec<String> = e.doc.flags.iter().filter(|f| f.is_open() && f.check == r.check && f.reason == r.reason && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
-    for id in &ids {
-        let _ = model::apply_decision(&mut e.doc, id, Decision::Accept);
+    let mut accepted = Vec::new();
+    let mut skipped = Vec::new();
+    for id in ids {
+        match model::apply_decision(&mut e.doc, &id, Decision::Accept) {
+            Ok(()) => accepted.push(id),
+            Err(m) => skipped.push(json!({ "id": id, "reason": decision_err(m) })),
+        }
     }
     pipeline::revalidate(&mut e.doc);
-    Json(json!({ "accepted": ids.len(), "doc": e.doc })).into_response()
+    Json(json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc })).into_response()
 }
 
 #[derive(Deserialize)]

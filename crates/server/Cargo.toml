@@ -22,9 +22,16 @@ serde_json.workspace = true
 linkme.workspace = true
 getrandom.workspace = true
 anyhow.workspace = true
+futures-util = { version = "0.3.34", default-features = false }
+
+[features]
+default = []
+# The portable build's self-updater (routes/update.rs); off in the Store build.
+updater = ["platform/updater"]
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 
 [lints]
 workspace = true

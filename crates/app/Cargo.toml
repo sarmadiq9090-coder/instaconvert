@@ -9,6 +9,15 @@ license.workspace = true
 name = "instaconvert"
 path = "src/main.rs"
 
+[features]
+default = ["updater"]
+# Portable build: the signed self-updater. The Store (MSIX) build is
+# `cargo build -p app --release --no-default-features --features store`.
+updater = ["platform/updater", "server/updater"]
+store = []
+# Debug builds only (CI's portable-updater test): trust the PUBLIC test key.
+test-update-key = ["platform/test-update-key"]
+
 [dependencies]
 model.workspace = true
 platform.workspace = true

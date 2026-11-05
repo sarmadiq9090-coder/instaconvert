@@ -1,0 +1,263 @@
+//! API routes added by the platform module: user-edit, streaming convert,
+//! jobs, inbox, info, update (Store/no-key behaviour). In-process (no worker).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use model::Role;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const PORT: u16 = 9;
+
+fn state(name: &str) -> server::AppState {
+    let root = std::env::temp_dir().join(format!("ic-api-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let p = platform::data::Paths {
+        settings: root.join("settings.json"),
+        history: root.join("history"),
+        crash: root.join("crash"),
+        webview: root.join("webview"),
+        models: root.join("models"),
+        exports: root.join("exports"),
+        root: root.clone(),
+    };
+    for d in [&p.root, &p.history, &p.crash] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    server::AppState::new(p, None, PathBuf::from("."))
+}
+
+async fn call(st: &server::AppState, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let (status, bytes) = call_raw(st, method, uri, body.map(|b| b.to_string().into_bytes()).unwrap_or_default(), "application/json").await;
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn call_raw(st: &server::AppState, method: &str, uri: &str, body: Vec<u8>, ctype: &str) -> (StatusCode, Vec<u8>) {
+    let app = server::app(st.clone(), PORT);
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", format!("127.0.0.1:{PORT}"))
+        .header("x-ic-token", &st.token)
+        .header("content-type", ctype)
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let status = resp.status();
+    (status, resp.into_body().collect().await.unwrap().to_bytes().to_vec())
+}
+
+async fn with_doc(st: &server::AppState) -> String {
+    let t = model::build::table("t0", model::Shape::TotalsOnly, &[("date", Role::Date), ("amount", Role::Amount)], &[&["2026-01-02", "10.00"]]);
+    let mut d = model::build::doc(vec![t]);
+    d.fields.push(model::Field { key: "total".into(), raw: "10.00".into(), ..Default::default() });
+    let id = "doc1".to_string();
+    st.docs.lock().await.insert(id.clone(), Arc::new(tokio::sync::RwLock::new(server::state::Entry::new(d, vec![]))));
+    id
+}
+
+#[tokio::test]
+async fn user_edit_cells_and_fields() {
+    let st = state("edit");
+    let id = with_doc(&st).await;
+    let row = st.docs.lock().await.get(&id).unwrap().read().await.doc.tables[0].rows[0].id.clone();
+    let (s, v) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(json!({ "target": format!("t0/{row}/amount"), "raw": "12.50" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let flag = v["flag"].as_str().unwrap().to_string();
+    let cell = &v["doc"]["tables"][0]["rows"][0]["cells"][1];
+    assert_eq!(cell["fix"]["raw"], "12.50");
+    assert_eq!(cell["fix"]["original"], "10.00");
+
+    let (s, v) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(json!({ "target": "field/total", "raw": "12.50" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["doc"]["fields"][0]["fix"]["value"]["minor"], "1250", "{}", v["doc"]["fields"][0]);
+
+    // A bad amount is refused; unknown targets too.
+    let (s, _) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(json!({ "target": "field/total", "raw": "12,5,0x" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(json!({ "target": "nonsense", "raw": "1" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Undo = reopen the user flag; an edit on that flag goes through the target too.
+    let (s, v) = call(&st, "POST", &format!("/api/app/docs/{id}/decide"), Some(json!({ "flag": flag, "action": "edit", "raw": "13.00" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = call(&st, "POST", &format!("/api/app/docs/{id}/decide"), Some(json!({ "flag": flag, "action": "reopen" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["tables"][0]["rows"][0]["cells"][1]["fix"].is_null());
+}
+
+#[test]
+fn field_parsing_by_key() {
+    let d = model::build::doc(vec![]);
+    let f = |k: &str, raw: &str| server::routes_parse_for_target(&d, &model::Target::Field(k.into()), raw);
+    assert!(matches!(f("vat", "1,500.00"), Ok(model::Value::Money { .. })));
+    assert!(matches!(f("vat_rate", "15%"), Ok(model::Value::Money { .. })));
+    assert!(matches!(f("invoice_date", "2026-03-04"), Ok(model::Value::Date { .. })));
+    assert!(matches!(f("supplier", "Synthetic Co."), Ok(model::Value::Text { .. })));
+    assert!(f("total", "abc").is_err());
+}
+
+#[tokio::test]
+async fn streaming_convert_reports_errors_as_ndjson() {
+    let st = state("stream");
+    let (s, body) = call_raw(&st, "POST", "/api/app/convert?name=x.pdf&stream=1", b"not a pdf or image".to_vec(), "application/octet-stream").await;
+    assert_eq!(s, StatusCode::OK);
+    let lines: Vec<Value> = String::from_utf8(body).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.last().unwrap()["ev"], "error", "{lines:?}");
+    assert_eq!(lines.last().unwrap()["error"], "unsupported");
+    assert!(st.jobs.convert.lock().unwrap().is_empty(), "finished jobs are gone");
+    let (s, _) = call(&st, "POST", "/api/app/jobs/anything/cancel", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn inbox_queues_checked_files() {
+    let st = state("inbox");
+    let f = st.paths.root.join("statement.pdf");
+    std::fs::write(&f, b"%PDF-1.7 synthetic").unwrap();
+    let mut rx = st.events.subscribe();
+    let (ok, bad) = st.enqueue(&[f.display().to_string(), st.paths.root.join("x.exe").display().to_string(), r"\\server\share\a.pdf".into()], None);
+    assert_eq!((ok, bad), (1, 2));
+    let ev = rx.try_recv().unwrap();
+    assert_eq!(ev["type"], "inbox");
+    let (_, v) = call(&st, "GET", "/api/app/inbox", None).await;
+    assert_eq!(v["items"][0]["name"], "statement.pdf");
+    let item = v["items"][0]["id"].as_str().unwrap().to_string();
+    let (s, _) = call(&st, "DELETE", &format!("/api/app/inbox/{item}"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, v) = call(&st, "GET", "/api/app/inbox", None).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn info_update_and_platform() {
+    let st = state("info");
+    let (_, v) = call(&st, "GET", "/api/app/info", None).await;
+    assert!(v["exports_folder"].as_str().unwrap().ends_with("exports"));
+    assert_eq!(v["models"]["known"], false);
+    assert!(v["report_url"].as_str().unwrap().starts_with(model::ids::SUPPORT_URL));
+    let (_, v) = call(&st, "GET", "/api/app/update", None).await;
+    // No release key in this build (packaging/keys/ empty) or a Store build: never enabled.
+    if platform::signed::trusted_keys().is_empty() {
+        assert_eq!(v["enabled"], false, "{v}");
+    }
+    let (_, v) = call(&st, "GET", "/api/app/platform", None).await;
+    assert_eq!(v["packaged"], false);
+    let (s, v) = call(&st, "POST", "/api/app/models/refresh", None).await;
+    if platform::signed::trusted_keys().is_empty() {
+        assert_eq!((s, v["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("no_key")));
+    }
+    // Without the token, nothing.
+    let app = server::app(st.clone(), PORT);
+    let r = app.oneshot(Request::get("/api/app/inbox").header("host", format!("127.0.0.1:{PORT}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn accept_all_reports_what_was_really_accepted() {
+    let st = state("acceptall");
+    let id = with_doc(&st).await;
+    {
+        let docs = st.docs.lock().await;
+        let mut e = docs.get(&id).unwrap().write().await;
+        let row = e.doc.tables[0].rows[0].id.clone();
+        let mut good = model::Flag::new("numbers", "num_test");
+        good.id = "g1".into();
+        good.cell = Some(format!("t0/{row}/amount"));
+        good.suggestion = Some("11.00".into());
+        good.args.insert("suggestion_minor".into(), "1100".into());
+        good.args.insert("suggestion_scale".into(), "2".into());
+        // A suggestion without a typed value cannot be accepted: it must be skipped, not counted.
+        let mut bad = good.clone();
+        bad.id = "b1".into();
+        bad.args.clear();
+        e.doc.flags.push(good);
+        e.doc.flags.push(bad);
+    }
+    let (s, v) = call(&st, "POST", &format!("/api/app/docs/{id}/accept-all"), Some(json!({ "check": "numbers", "reason": "num_test" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["accepted"], json!(["g1"]), "{v}");
+    assert_eq!(v["skipped"][0]["id"], "b1");
+    assert_eq!(v["skipped"][0]["reason"], "no suggestion");
+}
+
+#[test]
+fn no_worker_means_no_conversion_in_release() {
+    // Without a worker exe and without the debug-only in-process mode: `sandbox`, never parsing here.
+    let req = worker::Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+    let r = server::run_conversion(None, false, std::path::Path::new("."), b"%PDF-1.7", &req, &mut |_| {}, &worker::Cancel::default());
+    assert!(matches!(&r, Err((code, _)) if code == "sandbox"), "{:?}", r.err());
+    assert_eq!(server::IN_PROCESS_ALLOWED, cfg!(debug_assertions));
+}
+
+#[test]
+fn job_ids_are_server_made_unique_and_cleaned_up() {
+    let st = state("jobs");
+    let a = server::routes_job_guard(&st);
+    let b = server::routes_job_guard(&st);
+    assert_ne!(a.id, b.id);
+    assert_eq!(a.id.len(), 16);
+    let cancel = b.cancel.clone();
+    assert_eq!(st.jobs.convert.lock().unwrap().len(), 2);
+    a.finish();
+    // Dropped without finishing (the client went away): removed AND cancelled.
+    drop(b);
+    assert!(st.jobs.convert.lock().unwrap().is_empty());
+    assert!(cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn the_page_with_the_token_needs_the_launch_key() {
+    let st = state("key");
+    let (s, body) = call_raw(&st, "GET", "/", vec![], "text/html").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains(&st.token));
+    assert!(text.contains(model::APP_NAME) && text.contains("افتح") && text.contains("Open"), "{text}");
+    let (s, _) = call_raw(&st, "GET", "/?k=wrong", vec![], "text/html").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let app = server::app(st.clone(), PORT);
+    let req = Request::get(format!("/?k={}", st.launch_key)).header("host", format!("127.0.0.1:{PORT}")).body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.headers().get("cache-control").unwrap(), "no-store", "the page with the token is never cached");
+    let (s, body) = call_raw(&st, "GET", &format!("/?k={}", st.launch_key), vec![], "text/html").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains(&st.token));
+    assert!(!server::guard::same_secret("", ""));
+}
+
+#[test]
+fn a_forged_worker_answer_cannot_show_green() {
+    let t = model::build::table("t0", model::Shape::TotalsOnly, &[("date", Role::Date), ("amount", Role::Amount)], &[&["2026-01-02", "10.00"]]);
+    let mut d = model::build::doc(vec![t]);
+    // What a compromised worker might send: a path in the hash, a green summary,
+    // decisions and fixes nobody made.
+    d.source.sha256 = "../../../evil".into();
+    d.source.pages = 99;
+    d.summary.state = model::State::Consistent;
+    d.summary.open = 0;
+    d.tables[0].rows[0].cells[1].fix = Some(model::Fix {
+        original: "10.00".into(),
+        value: model::Value::Money { minor: "999".into(), scale: 2 },
+        raw: "9.99".into(),
+        reason: "x".into(),
+        by: model::FixBy::Accepted,
+    });
+    let mut accepted = model::Flag::new("numbers", "num_test");
+    accepted.status = model::FlagStatus::Accepted;
+    let mut user = model::Flag::new("user", "user_edit");
+    user.status = model::FlagStatus::Edited;
+    d.flags = vec![accepted, user];
+    let ours = "a".repeat(64);
+    server::distrust_worker_answer(&mut d, &ours, Some("x.pdf".into()), 1);
+    assert_eq!(d.source.sha256, ours);
+    assert_eq!(d.source.pages, 1);
+    assert!(d.tables[0].rows[0].cells[1].fix.is_none());
+    assert!(d.flags.iter().all(|f| f.check != "user" && f.status == model::FlagStatus::Open), "{:?}", d.flags);
+    // No printed total: the recomputed state cannot be green.
+    assert_ne!(d.summary.state, model::State::Consistent);
+}

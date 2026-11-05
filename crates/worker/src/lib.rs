@@ -1,15 +1,30 @@
 //! Worker protocol (`instaconvert.exe --worker`).
 //!
 //! stdin : one JSON line ([`Request`]), then the raw file bytes until EOF.
-//! stdout: frames `[u32 LE length][bytes]`: frame 0 is a JSON [`Response`];
-//!         frames 1..=n are the page images (8-bit grayscale PNG) actually used.
-//! The worker opens no files and no sockets; the parent puts it in a Job object
-//! (kill-on-close, memory cap, no children). The password arrives only on stdin
-//! and is never logged or stored.
+//! stdout: frames `[u32 LE length][bytes]`: zero or more JSON
+//!         `Response::Progress` frames (typed [`Progress`]: `start`, then `page`s),
+//!         then one final JSON [`Response`] (ok / error / probe), then the page
+//!         images (8-bit grayscale PNG) actually used.
+//!
+//! The parent treats everything on stdout as hostile (the worker parses untrusted
+//! bytes): progress must parse as [`Progress`] (unknown fields refused) and pass
+//! [`ProgressGate`] (one `start` first, page indexes in range and unique, size
+//! caps); frames are capped in size ([`MAX_PROGRESS_FRAME`], [`MAX_FRAME`]),
+//! number ([`MAX_FRAMES`]) and total bytes ([`MAX_OUTPUT`]); page images must be
+//! PNGs and no more than the document's pages. A violation kills the worker
+//! and the conversion fails with `internal` (or `too_big` for the byte cap).
+//! The worker opens no files and no sockets: the parent starts it with
+//! `platform::sandbox::spawn` (AppContainer without capabilities + Job object:
+//! kill-on-close, memory cap, no children; see that module for the fallback).
+//! The password arrives only on stdin and is never logged or stored.
+//!
+//! A [`Probe`] request makes the worker *try* forbidden things (connect a
+//! socket, read/write a user file, start a process) and report what happened:
+//! `--selftest` and `crates/app/tests/sandbox.rs` use it to prove the sandbox.
 
 use std::io::{Read, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use model::{Document, Mode, Source};
 use serde::{Deserialize, Serialize};
@@ -18,6 +33,37 @@ use sha2::Digest;
 pub const ARG: &str = "--worker";
 /// Largest input accepted (bytes).
 pub const MAX_INPUT: usize = 512 * 1024 * 1024;
+/// One progress event.
+pub const MAX_PROGRESS_FRAME: usize = 4 * 1024 * 1024;
+/// The final answer or one page image.
+pub const MAX_FRAME: usize = 256 * 1024 * 1024;
+/// All of the worker's output together.
+pub const MAX_OUTPUT: usize = 1024 * 1024 * 1024;
+/// Wall-clock limit: a base for start-up and decoding, plus this much per page
+/// once the worker has said how many pages there are, capped at [`MAX_RUN_MS`].
+pub const BASE_RUN_MS: u64 = 120_000;
+pub const PER_PAGE_MS: u64 = 60_000;
+pub const MAX_RUN_MS: u64 = 30 * 60_000;
+
+#[cfg(test)]
+thread_local! {
+    // Per test thread, so a short deadline in one test never affects another.
+    static TEST_BASE_RUN_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(BASE_RUN_MS) };
+}
+
+fn base_run_ms() -> u64 {
+    #[cfg(test)]
+    return TEST_BASE_RUN_MS.with(|c| c.get());
+    #[cfg(not(test))]
+    BASE_RUN_MS
+}
+/// Pages the worker may report (pdf::MAX_PAGES).
+pub const MAX_PAGES: u32 = pdf::MAX_PAGES as u32;
+/// start + one page event and one image per page + the answer.
+pub const MAX_FRAMES: usize = 2 + 2 * pdf::MAX_PAGES;
+const MAX_EVENT_ROWS: usize = 20_000;
+const MAX_EVENT_COLUMNS: usize = 64;
+const MAX_EVENT_TEXT: usize = 2048;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -26,6 +72,73 @@ pub struct Request {
     pub mode: Mode,
     #[serde(default)]
     pub password: Option<String>,
+    /// Sandbox self-test instead of a conversion.
+    #[serde(default)]
+    pub probe: Option<Probe>,
+}
+
+/// Things a sandboxed worker must NOT be able to do.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Probe {
+    /// `host:port` to connect to (e.g. a listener the parent opened on 127.0.0.1).
+    #[serde(default)]
+    pub connect: Option<String>,
+    /// A file of the user's to open for reading.
+    #[serde(default)]
+    pub read_file: Option<String>,
+    /// A file to create.
+    #[serde(default)]
+    pub write_file: Option<String>,
+    /// Start `cmd.exe /c exit 0` (or `/bin/true`).
+    #[serde(default)]
+    pub spawn: bool,
+}
+
+/// `"ok"` or `"denied: <error>"` for each attempted action.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeReport {
+    pub connect: Option<String>,
+    pub read_file: Option<String>,
+    pub write_file: Option<String>,
+    pub spawn: Option<String>,
+}
+
+impl ProbeReport {
+    /// Every attempted action was refused.
+    pub fn all_denied(&self) -> bool {
+        [&self.connect, &self.read_file, &self.write_file, &self.spawn].iter().all(|r| r.as_deref().is_none_or(|v| v.starts_with("denied")))
+    }
+}
+
+fn run_probe(p: &Probe) -> ProbeReport {
+    fn res<T>(r: std::io::Result<T>) -> String {
+        match r {
+            Ok(_) => "ok".into(),
+            Err(e) => format!("denied: {e}"),
+        }
+    }
+    let connect = p.connect.as_ref().map(|a| {
+        res(a
+            .parse::<std::net::SocketAddr>()
+            .map_err(std::io::Error::other)
+            .and_then(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_secs(3))))
+    });
+    let read_file = p.read_file.as_ref().map(|f| res(std::fs::File::open(f)));
+    let write_file = p.write_file.as_ref().map(|f| res(std::fs::write(f, b"probe")));
+    let spawn = p.spawn.then(|| {
+        #[cfg(windows)]
+        let mut c = {
+            let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            let mut c = std::process::Command::new(PathBuf::from(root).join("System32").join("cmd.exe"));
+            c.args(["/c", "exit", "0"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut c = std::process::Command::new("/bin/true");
+        res(platform::sandbox::spawn_plain(c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()))
+            .and_then(|mut ch| ch.wait()))
+    });
+    ProbeReport { connect, read_file, write_file, spawn }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -39,6 +152,137 @@ pub enum Response {
         code: String,
         detail: String,
     },
+    Probe {
+        report: ProbeReport,
+    },
+    /// A streaming event before the final answer.
+    Progress {
+        ev: Progress,
+    },
+}
+
+/// The only events a worker may stream (anything else is a protocol violation;
+/// `done`/`error` are the server's own, never the worker's).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ev", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Progress {
+    Start { pages: u32 },
+    Page { i: u32, columns: Vec<EventColumn>, rows: Vec<EventRow>, flags: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventColumn {
+    pub key: String,
+    pub header: Option<String>,
+    pub role: model::Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventRow {
+    pub id: String,
+    pub cells: Vec<EventCell>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventCell {
+    pub col: String,
+    pub raw: String,
+}
+
+/// Parent-side checks on the worker's progress stream.
+#[derive(Default)]
+pub struct ProgressGate {
+    pages: Option<u32>,
+    seen: std::collections::BTreeSet<u32>,
+}
+
+impl ProgressGate {
+    /// `Ok` if `ev` may be forwarded to the UI.
+    pub fn check(&mut self, ev: &Progress) -> Result<(), &'static str> {
+        let short = |s: &str| s.len() <= MAX_EVENT_TEXT;
+        match ev {
+            Progress::Start { pages } => {
+                if self.pages.is_some() {
+                    return Err("second start");
+                }
+                if *pages == 0 || *pages > MAX_PAGES {
+                    return Err("page count");
+                }
+                self.pages = Some(*pages);
+            }
+            Progress::Page { i, columns, rows, .. } => {
+                let pages = self.pages.ok_or("page before start")?;
+                if *i >= pages || !self.seen.insert(*i) {
+                    return Err("page index");
+                }
+                if columns.len() > MAX_EVENT_COLUMNS || rows.len() > MAX_EVENT_ROWS {
+                    return Err("too many rows or columns");
+                }
+                if !columns.iter().all(|c| short(&c.key) && c.header.as_deref().is_none_or(short))
+                    || !rows.iter().all(|r| short(&r.id) && r.cells.len() <= MAX_EVENT_COLUMNS && r.cells.iter().all(|c| short(&c.col) && short(&c.raw)))
+                {
+                    return Err("text too long");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Cancels a running [`convert_in_child_with`]: kills the worker (its Job
+/// object makes that clean). Clone it and call [`Cancel::cancel`] from anywhere.
+#[derive(Clone, Default)]
+pub struct Cancel(std::sync::Arc<std::sync::Mutex<CancelInner>>);
+
+#[derive(Default)]
+struct CancelInner {
+    cancelled: bool,
+    child: Option<std::sync::Arc<std::sync::Mutex<platform::sandbox::Child>>>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.cancelled = true;
+        if let Some(c) = &g.child {
+            c.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.lock().map(|g| g.cancelled).unwrap_or(true)
+    }
+    fn attach(&self, c: std::sync::Arc<std::sync::Mutex<platform::sandbox::Child>>) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if g.cancelled {
+            c.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+        g.child = Some(c);
+    }
+}
+
+/// Per-page events for a finished document, as the Processing screen reads them:
+/// `{ev:"page", i, columns:[{key, header, role}], rows:[{id, cells:[{col, raw}]}], flags:n}`
+/// (rows and columns of the tables that have rows on page `i`; raw text only).
+pub fn page_events(doc: &Document) -> Vec<Progress> {
+    (0..doc.source.pages)
+        .map(|i| {
+            let tables: Vec<&model::Table> = doc.tables.iter().filter(|t| t.rows.iter().any(|r| r.page == i)).collect();
+            let columns = tables
+                .first()
+                .map(|t| t.columns.iter().map(|c| EventColumn { key: c.key.clone(), header: c.header.clone(), role: c.role }).collect())
+                .unwrap_or_default();
+            let rows = tables
+                .iter()
+                .flat_map(|t| t.rows.iter().filter(|r| r.page == i))
+                .map(|r| EventRow { id: r.id.clone(), cells: r.cells.iter().map(|c| EventCell { col: c.col.clone(), raw: c.raw.clone() }).collect() })
+                .collect();
+            let flags = doc.flags.iter().filter(|f| f.crop_ref.as_ref().is_some_and(|c| c.page == i)).count() as u32;
+            Progress::Page { i, columns, rows, flags }
+        })
+        .collect()
 }
 
 pub struct Output {
@@ -57,8 +301,13 @@ fn png(g: &image::GrayImage) -> Vec<u8> {
     v
 }
 
-/// The conversion itself (also used in-process by tests and `--cli`).
+/// The conversion itself (also used in-process by tests).
 pub fn convert_bytes(bytes: &[u8], req: &Request, lib_dir: &Path) -> Result<Output, (String, String)> {
+    convert_bytes_with(bytes, req, lib_dir, &mut |_| {})
+}
+
+/// [`convert_bytes`] with streaming events (`start`, then one `page` per page).
+pub fn convert_bytes_with(bytes: &[u8], req: &Request, lib_dir: &Path, on_event: &mut dyn FnMut(Progress)) -> Result<Output, (String, String)> {
     let d = pdf::decode(bytes, req.password.as_deref(), lib_dir).map_err(|e| {
         let code = match &e {
             pdf::InputError::NoPdfium(_) => "no_pdfium",
@@ -69,8 +318,12 @@ pub fn convert_bytes(bytes: &[u8], req: &Request, lib_dir: &Path) -> Result<Outp
         };
         (code.to_string(), e.to_string())
     })?;
+    on_event(Progress::Start { pages: d.pages.len() as u32 });
     let source = Source { sha256: sha256_hex(bytes), kind: d.kind, pages: d.pages.len() as u32, locked: d.locked, name: req.name.clone() };
     let (doc, images) = pipeline::convert(&d.pages, &pipeline::Options { mode: req.mode, source });
+    for ev in page_events(&doc) {
+        on_event(ev);
+    }
     Ok(Output { doc, pages: images.iter().map(png).collect() })
 }
 
@@ -89,12 +342,22 @@ pub fn serve_stdio(lib_dir: &Path) -> i32 {
     let Ok(req) = serde_json::from_slice::<Request>(&input[..nl]) else { return 2 };
     let bytes = &input[nl + 1..];
     let mut out = std::io::stdout().lock();
+    if let Some(p) = &req.probe {
+        let r = Response::Probe { report: run_probe(p) };
+        let _ = frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default());
+        let _ = out.flush();
+        return 0;
+    }
     if bytes.len() > MAX_INPUT {
         let r = Response::Error { code: "too_big".into(), detail: String::new() };
         let _ = frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default());
         return 0;
     }
-    match convert_bytes(bytes, &req, lib_dir) {
+    let res = convert_bytes_with(bytes, &req, lib_dir, &mut |ev| {
+        let _ = frame(&mut out, &serde_json::to_vec(&Response::Progress { ev }).unwrap_or_default());
+        let _ = out.flush();
+    });
+    match res {
         Ok(o) => {
             let r = Response::Ok { doc: Box::new(o.doc) };
             if frame(&mut out, &serde_json::to_vec(&r).unwrap_or_default()).is_err() {
@@ -115,24 +378,102 @@ pub fn serve_stdio(lib_dir: &Path) -> i32 {
     0
 }
 
-/// Parent side: run `exe --worker` in a Job object and collect its answer.
-pub fn convert_in_child(exe: &Path, bytes: &[u8], req: &Request) -> Result<Output, (String, String)> {
-    let internal = |d: String| ("internal".to_string(), d);
-    let job = platform::job::Job::new(platform::job::WORKER_MEMORY_BYTES).map_err(|e| internal(e.to_string()))?;
-    let mut cmd = Command::new(exe);
-    cmd.arg(ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).env_clear();
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            cmd.env("SystemRoot", root); // needed by Windows DLL loading
+static READ_DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+
+/// Folders the sandboxed worker may read (e.g. the models folder). Set once at start-up.
+pub fn set_read_dirs(dirs: Vec<PathBuf>) {
+    let _ = READ_DIRS.set(dirs);
+}
+
+/// The isolation a conversion needs: parsing untrusted bytes requires the
+/// AppContainer on Windows (fails closed; see `platform::sandbox`).
+pub fn required_level() -> platform::sandbox::Level {
+    if cfg!(windows) { platform::sandbox::Level::AppContainer } else { platform::sandbox::Level::None }
+}
+
+/// One frame, refusing lengths over `max`. `None` only at a clean end (EOF
+/// before the first byte of a length prefix); a partial prefix is an error.
+fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>> {
+    let mut n = [0u8; 4];
+    let mut got = 0;
+    while got < 4 {
+        match r.read(&mut n[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "truncated worker frame length")),
+            Ok(k) => got += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
         }
     }
-    let mut child = cmd.spawn().map_err(|e| internal(e.to_string()))?;
-    job.assign(&child).map_err(|e| internal(e.to_string()))?;
+    let n = u32::from_le_bytes(n) as usize;
+    if n > max {
+        return Err(std::io::Error::other(format!("worker frame of {n} bytes (limit {max})")));
+    }
+    let mut b = vec![0u8; n];
+    r.read_exact(&mut b)?;
+    Ok(Some(b))
+}
+
+/// Read the worker's stdout under the caps. Progress (before the answer) goes
+/// through the gate to `on_event`; returns the answer + image frames.
+fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<Vec<Vec<u8>>, (String, String)> {
+    let bad = |m: String| ("internal".to_string(), m);
+    let mut gate = ProgressGate::default();
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let (mut count, mut total) = (0usize, 0usize);
+    while let Some(f) = read_frame(r, MAX_FRAME).map_err(|e| bad(e.to_string()))? {
+        count += 1;
+        total += f.len() + 4;
+        if count > MAX_FRAMES {
+            return Err(bad("too many worker frames".into()));
+        }
+        if total > MAX_OUTPUT {
+            return Err(("too_big".into(), "worker output over the limit".into()));
+        }
+        if frames.is_empty() {
+            match serde_json::from_slice::<Response>(&f) {
+                Ok(Response::Progress { ev }) => {
+                    if f.len() > MAX_PROGRESS_FRAME {
+                        return Err(bad("progress frame too large".into()));
+                    }
+                    gate.check(&ev).map_err(|m| bad(format!("worker progress refused: {m}")))?;
+                    on_event(ev);
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => return Err(bad(format!("worker answer: {e}"))),
+            }
+        } else if !f.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(bad("worker page image is not a PNG".into()));
+        }
+        frames.push(f);
+    }
+    Ok(frames)
+}
+
+/// Run `exe --worker` sandboxed: send the request (+ bytes); progress events go
+/// to `on_event`; returns the final answer's frames and the level used.
+///
+/// The child sits behind a mutex shared with [`Cancel`], which is only ever
+/// held for a non-blocking `try_wait` or a `kill`: cancelling never waits for
+/// the worker to finish.
+fn run_child(
+    exe: &Path,
+    req: &Request,
+    bytes: &[u8],
+    on_event: &mut dyn FnMut(Progress),
+    cancel: &Cancel,
+) -> Result<(Vec<Vec<u8>>, platform::sandbox::Level), (String, String)> {
+    let internal = |d: String| ("internal".to_string(), d);
+    let dirs = READ_DIRS.get().cloned().unwrap_or_default();
+    let spec =
+        platform::sandbox::Spec { exe, args: &[ARG], env: &[], memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
+    let mut child = platform::sandbox::spawn(&spec).map_err(|e| ("sandbox".to_string(), e.to_string()))?;
+    let level = child.level;
     let mut stdin = child.stdin.take().ok_or_else(|| internal("stdin".into()))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| internal("stdout".into()))?;
+    let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+    cancel.attach(child.clone());
     let header = serde_json::to_vec(req).map_err(|e| internal(e.to_string()))?;
     let payload = bytes.to_vec();
     let writer = std::thread::spawn(move || -> std::io::Result<()> {
@@ -140,33 +481,270 @@ pub fn convert_in_child(exe: &Path, bytes: &[u8], req: &Request) -> Result<Outpu
         stdin.write_all(b"\n")?;
         stdin.write_all(&payload)
     });
-    let mut stdout = child.stdout.take().ok_or_else(|| internal("stdout".into()))?;
-    let mut buf = Vec::new();
-    stdout.read_to_end(&mut buf).map_err(|e| internal(e.to_string()))?;
-    let _ = writer.join();
-    let status = child.wait().map_err(|e| internal(e.to_string()))?;
-    let mut frames = Vec::new();
-    let mut i = 0usize;
-    while i + 4 <= buf.len() {
-        let n = u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]) as usize;
-        i += 4;
-        if i + n > buf.len() {
-            return Err(internal("truncated worker output".into()));
-        }
-        frames.push(buf[i..i + n].to_vec());
-        i += n;
-    }
-    let Some(first) = frames.first() else {
-        return Err(internal(format!("worker exited ({status}) without an answer")));
+    // Watchdog: kill the whole job when the wall-clock limit passes.
+    let started = std::time::Instant::now();
+    let deadline = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(base_run_ms()));
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchdog = {
+        let (deadline, finished, timed_out, child) = (deadline.clone(), finished.clone(), timed_out.clone(), child.clone());
+        std::thread::spawn(move || {
+            use std::sync::atomic::Ordering::Relaxed;
+            while !finished.load(Relaxed) {
+                if started.elapsed().as_millis() as u64 > deadline.load(Relaxed) {
+                    timed_out.store(true, Relaxed);
+                    child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        })
     };
-    match serde_json::from_slice::<Response>(first).map_err(|e| internal(e.to_string()))? {
+    let mut on_event = |ev: Progress| {
+        if let Progress::Start { pages } = &ev {
+            let ms = (base_run_ms() + PER_PAGE_MS.saturating_mul(*pages as u64)).min(MAX_RUN_MS);
+            deadline.store(ms, std::sync::atomic::Ordering::Relaxed);
+        }
+        on_event(ev);
+    };
+    let out = read_output(&mut stdout, &mut on_event);
+    // The answer is read (or refused): the worker has nothing more to do. End
+    // its whole job now, whatever it is still doing.
+    child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+    drop(stdout);
+    let _ = writer.join();
+    let code = loop {
+        let r = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().map_err(|e| internal(e.to_string()))?;
+        if let Some(c) = r {
+            break c;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    finished.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = watchdog.join();
+    if cancel.is_cancelled() {
+        return Err(("cancelled".into(), String::new()));
+    }
+    if timed_out.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(("timeout".into(), format!("the worker ran longer than {} s", deadline.load(std::sync::atomic::Ordering::Relaxed) / 1000)));
+    }
+    let frames = out?;
+    if frames.is_empty() {
+        if code >= 0xC000_0000 {
+            platform::crash::worker_died(code);
+        }
+        return Err(internal(format!("worker exited (0x{code:08x}) without an answer")));
+    }
+    Ok((frames, level))
+}
+
+/// Parent side: convert in the sandboxed worker.
+pub fn convert_in_child(exe: &Path, bytes: &[u8], req: &Request) -> Result<Output, (String, String)> {
+    convert_in_child_with(exe, bytes, req, &mut |_| {}, &Cancel::default())
+}
+
+/// [`convert_in_child`] with streaming events and cancellation.
+pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: &mut dyn FnMut(Progress), cancel: &Cancel) -> Result<Output, (String, String)> {
+    let internal = |d: String| ("internal".to_string(), d);
+    let (mut frames, _level) = run_child(exe, req, bytes, on_event, cancel)?;
+    match serde_json::from_slice::<Response>(&frames[0]).map_err(|e| internal(e.to_string()))? {
         Response::Ok { doc } => {
             let doc = *doc;
             if doc.schema != model::SCHEMA {
                 return Err(internal("schema".into()));
             }
-            Ok(Output { pages: frames[1..].to_vec(), doc })
+            // Exactly one image per page used (the pipeline renders every page).
+            let pages = frames.split_off(1);
+            if pages.len() != doc.source.pages as usize || pages.len() != doc.pages.len() {
+                return Err(internal(format!("{} page images for {} pages", pages.len(), doc.source.pages)));
+            }
+            Ok(Output { pages, doc })
         }
         Response::Error { code, detail } => Err((code, detail)),
+        Response::Probe { .. } | Response::Progress { .. } => Err(internal("unexpected answer".into())),
+    }
+}
+
+/// Run a [`Probe`] in the sandboxed worker; returns the level it ran at and what it could do.
+pub fn probe_in_child(exe: &Path, probe: Probe) -> Result<(platform::sandbox::Level, ProbeReport), (String, String)> {
+    let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: Some(probe) };
+    let (frames, level) = run_child(exe, &req, &[], &mut |_| {}, &Cancel::default())?;
+    match serde_json::from_slice::<Response>(&frames[0]) {
+        Ok(Response::Probe { report }) => Ok((level, report)),
+        _ => Err(("internal".into(), "not a probe answer".into())),
+    }
+}
+
+/// The same probe without a sandbox (in this process): the positive control.
+pub fn probe_here(probe: &Probe) -> ProbeReport {
+    run_probe(probe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame_bytes(b: &[u8]) -> Vec<u8> {
+        let mut v = (b.len() as u32).to_le_bytes().to_vec();
+        v.extend_from_slice(b);
+        v
+    }
+    fn json_frame(v: serde_json::Value) -> Vec<u8> {
+        frame_bytes(v.to_string().as_bytes())
+    }
+    fn progress(v: serde_json::Value) -> Vec<u8> {
+        json_frame(serde_json::json!({ "status": "progress", "ev": v }))
+    }
+    fn read(stream: Vec<u8>) -> (Result<Vec<Vec<u8>>, (String, String)>, Vec<Progress>) {
+        let mut got = Vec::new();
+        let r = read_output(&mut stream.as_slice(), &mut |e| got.push(e));
+        (r, got)
+    }
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    #[test]
+    fn page_events_carry_columns_and_rows() {
+        let t = model::build::table(
+            "t0",
+            model::Shape::TotalsOnly,
+            &[("date", model::Role::Date), ("amount", model::Role::Amount)],
+            &[&["2026-01-02", "10.00"], &["2026-01-03", "5.00"]],
+        );
+        let mut d = model::build::doc(vec![t]);
+        d.source.pages = 2;
+        let ev = page_events(&d);
+        let v = serde_json::to_value(&ev[0]).unwrap();
+        assert_eq!(v["ev"], "page");
+        assert_eq!(v["columns"][1]["key"], "amount");
+        assert_eq!(v["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(v["rows"][0]["cells"][1]["raw"], "10.00");
+        assert_eq!(serde_json::to_value(&ev[1]).unwrap()["rows"].as_array().unwrap().len(), 0);
+        assert!(ProbeReport { connect: Some("denied: x".into()), ..Default::default() }.all_denied());
+        assert!(!ProbeReport { spawn: Some("ok".into()), ..Default::default() }.all_denied());
+    }
+
+    #[test]
+    fn typed_progress_then_answer_then_pngs() {
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 2 }));
+        s.extend(progress(serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 })));
+        s.extend(json_frame(serde_json::json!({ "status": "error", "code": "corrupt", "detail": "" })));
+        s.extend(frame_bytes(PNG));
+        let (r, got) = read(s);
+        assert_eq!(r.unwrap().len(), 2);
+        assert_eq!(got.len(), 2);
+    }
+
+    #[test]
+    fn a_compromised_worker_cannot_forge_events_or_flood() {
+        // A fake "done" carrying a document is not a worker event.
+        let (r, got) = read(progress(serde_json::json!({ "ev": "done", "id": "x", "doc": {} })));
+        assert!(r.is_err() && got.is_empty());
+        // Unknown fields, pages before start, out-of-range or repeated pages: refused.
+        for bad in [
+            vec![serde_json::json!({ "ev": "start", "pages": 1, "doc": {} })],
+            vec![serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 })],
+            vec![serde_json::json!({ "ev": "start", "pages": 1 }), serde_json::json!({ "ev": "page", "i": 1, "columns": [], "rows": [], "flags": 0 })],
+            vec![
+                serde_json::json!({ "ev": "start", "pages": 2 }),
+                serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 }),
+                serde_json::json!({ "ev": "page", "i": 0, "columns": [], "rows": [], "flags": 0 }),
+            ],
+            vec![serde_json::json!({ "ev": "start", "pages": 1 }), serde_json::json!({ "ev": "start", "pages": 1 })],
+            vec![serde_json::json!({ "ev": "start", "pages": MAX_PAGES + 1 })],
+        ] {
+            let s: Vec<u8> = bad.iter().flat_map(|v| progress(v.clone())).collect();
+            assert!(read(s).0.is_err(), "{bad:?}");
+        }
+        // A huge length prefix is refused before anything is allocated.
+        let mut s = ((MAX_FRAME as u32) + 1).to_le_bytes().to_vec();
+        s.extend_from_slice(b"x");
+        assert!(read(s).0.is_err());
+        // Endless frames: capped by count.
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        for _ in 0..MAX_FRAMES + 1 {
+            s.extend(frame_bytes(PNG));
+        }
+        assert!(read(s).0.is_err());
+        // After the answer only PNGs.
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        s.extend(frame_bytes(b"not a png"));
+        assert!(read(s).0.is_err());
+    }
+
+    #[test]
+    fn a_partial_length_prefix_is_an_error() {
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        s.extend_from_slice(&[1, 0]); // 2 of 4 length bytes, then EOF
+        assert!(read(s).0.is_err());
+        // A clean end right after a frame is fine.
+        let s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        assert!(read(s).0.is_ok());
+    }
+
+    #[cfg(unix)]
+    fn fake_worker(name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ic-fake-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("worker");
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        exe
+    }
+
+    /// One page image fewer than the document's pages: refused.
+    #[cfg(unix)]
+    #[test]
+    fn missing_page_images_are_refused() {
+        let t = model::build::table("t0", model::Shape::TotalsOnly, &[("amount", model::Role::Amount)], &[&["1.00"]]);
+        let mut d = model::build::doc(vec![t]);
+        d.source.pages = 2;
+        d.pages = vec![Default::default(), Default::default()];
+        let mut out = json_frame(serde_json::to_value(Response::Ok { doc: Box::new(d) }).unwrap());
+        out.extend(frame_bytes(PNG));
+        let exe = fake_worker("pages", "");
+        let bin = exe.with_file_name("out.bin");
+        std::fs::write(&bin, &out).unwrap();
+        std::fs::write(&exe, format!("#!/bin/sh\nexec /bin/cat {}\n", bin.display())).unwrap();
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
+        assert!(matches!(&r, Err((code, d)) if code == "internal" && d.contains("page images")), "{:?}", r.err());
+    }
+
+    /// A worker that hangs (stdout open, no answer) is killed at the deadline.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_worker_is_killed_at_the_deadline() {
+        let exe = fake_worker("hang", "#!/bin/sh\nexec /bin/sleep 60\n");
+        TEST_BASE_RUN_MS.with(|c| c.set(700));
+        let t0 = std::time::Instant::now();
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
+        assert!(matches!(&r, Err((code, _)) if code == "timeout"), "{:?}", r.err());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    /// Cancel kills a running worker promptly, even while the parent waits for it.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_does_not_deadlock_with_the_wait() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ic-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("slow-worker");
+        // Busy (stdout open, no answer): the parent is blocked reading it.
+        std::fs::write(&exe, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = Cancel::default();
+        let c2 = c.clone();
+        let t0 = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            c2.cancel();
+        });
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &c);
+        assert!(matches!(&r, Err((code, _)) if code == "cancelled"), "{:?}", r.err());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(10), "cancel waited for the worker");
     }
 }

@@ -28,9 +28,12 @@ pub async fn check(State(g): State<Guarded>, req: Request, next: Next) -> Respon
 }
 
 fn token_ok(h: &HeaderMap, token: &str) -> bool {
-    let got = h.get(TOKEN_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
-    // Constant-time comparison.
-    got.len() == token.len() && got.bytes().zip(token.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+    same_secret(h.get(TOKEN_HEADER).and_then(|v| v.to_str().ok()).unwrap_or(""), token)
+}
+
+/// Constant-time comparison of a presented secret with ours (never equal when ours is empty).
+pub fn same_secret(got: &str, ours: &str) -> bool {
+    !ours.is_empty() && got.len() == ours.len() && got.bytes().zip(ours.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
 }
 
 pub fn host_ok(headers: &HeaderMap, port: u16) -> bool {
