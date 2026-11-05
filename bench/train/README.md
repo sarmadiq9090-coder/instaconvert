@@ -9,6 +9,11 @@ v/bin/pip install onnx onnxruntime pillow numpy python-bidi fonttools && v/bin/p
 bash bench/train/fetch_fonts.sh                     # OFL fonts -> $IC_FONTS, sha256-checked against fonts.json
 v/bin/python bench/train/test_validate.py           # validator == crates/numparse vectors
 
+# base model: official Apache-2.0 export, normalised (opset 17, initializers, `character` metadata)
+curl -LO https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx   # sha256 799113eb…a59110
+curl -LO https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml
+v/bin/python bench/train/normalise_base.py inference.onnx inference.yml /home/user/ic-models/arabic_PP-OCRv5_rec_mobile.onnx  # sha256 95df45d3…1cf1
+
 D=/home/user/ic-models/data/rec
 v/bin/python bench/train/make_rec_data.py $D gate 6000    # gate fonts + gate seeds
 v/bin/python bench/train/make_rec_data.py $D calib 3000   # calib fonts (tau only)

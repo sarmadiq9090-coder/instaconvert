@@ -23,15 +23,32 @@ from synth.order import visual  # noqa: E402
 
 CUT = "p2o.pd_op.pool2d.2.0"       # backbone output (N, 480, 1, T)
 LOGITS = "p2o.pd_op.add.100.0"      # pre-softmax logits (N, T, C)
+RANK = {"x": 4, CUT: 4, LOGITS: 3}
+
+
+def extract(base, out, ins, outs):
+    """onnx.utils.extract_model, minus value_info entries that shape inference left without a shape
+    (the opset-17 rewrite of the official PaddleOCR export has some; the checker rejects them)."""
+    import onnx, onnx.utils
+    e = onnx.utils.Extractor(onnx.load(base))
+    m = e.extract_model(ins, outs)
+    keep = [v for v in m.graph.value_info if v.type.tensor_type.HasField("shape")]
+    del m.graph.value_info[:]; m.graph.value_info.extend(keep)
+    for v in list(m.graph.input) + list(m.graph.output):  # graph I/O must carry a shape: N,C,H,W / N,T,C
+        t = v.type.tensor_type
+        if not t.HasField("shape"):
+            for k in range(RANK[v.name]):
+                t.shape.dim.add().dim_param = f"{v.name}_d{k}"
+    onnx.checker.check_model(m); onnx.save(m, out)
 
 
 def split_model(base, work):
-    import onnx, onnx.utils
+    import onnx
     m = onnx.load(base)
     inp = m.graph.input[0].name
     bb, hd = f"{work}/backbone.onnx", f"{work}/head_logits.onnx"
-    onnx.utils.extract_model(base, bb, [inp], [CUT])
-    onnx.utils.extract_model(base, hd, [CUT], [LOGITS])
+    extract(base, bb, [inp], [CUT])
+    extract(base, hd, [CUT], [LOGITS])
     chars = dict((p.key, p.value) for p in m.metadata_props)["character"]
     return bb, hd, inp, chars, m
 
@@ -40,6 +57,34 @@ def load_img(d, split, rid):
     from PIL import Image
     im = np.asarray(Image.open(f"{d}/{split}/img/{rid}.png").convert("RGB"))[:, :, ::-1]
     return (im.astype(np.float32).transpose(2, 0, 1) / 255.0 - 0.5) / 0.5
+
+
+class Crops:
+    """Batches of padded image tensors for --full, decoded in DataLoader worker processes."""
+    def __init__(self, d, rows):
+        self.d, self.ids = d, [r["id"] for r in rows]
+
+    def __call__(self, idx):
+        ims = [_load_id(self.d, self.ids[i]) for i in idx]
+        x = np.zeros((len(idx), 3, 48, max(320, max(im.shape[2] for im in ims))), np.float32)
+        for j, im in enumerate(ims):
+            x[j, :, :, : im.shape[2]] = im
+        return x
+
+
+def _load_id(d, rid):
+    return load_img(d, "train", rid)
+
+
+def loader(fn, batches, workers):
+    """Iterate fn(b) for b in batches, in order, prefetched by worker processes."""
+    import torch.utils.data as tud
+
+    class DS(tud.Dataset):
+        def __len__(self): return len(batches)
+        def __getitem__(self, k): return fn(batches[k])
+    return tud.DataLoader(DS(), batch_size=None, shuffle=False, num_workers=workers, pin_memory=True,
+                          persistent_workers=False, prefetch_factor=4 if workers else None)
 
 
 def features(bb, inp, d, split, rows, threads):
@@ -115,6 +160,8 @@ def main():
     ap.add_argument("--bs", type=int, default=64); ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--val", type=int, default=1500); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--full", action="store_true", help="unfreeze the backbone (GPU recommended)")
+    ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
+    ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
     a = ap.parse_args()
     import torch, onnx
     from onnx2torch import convert
@@ -132,9 +179,8 @@ def main():
     t0 = time.time()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if a.full:  # end-to-end (backbone unfrozen): images in, meant for a GPU (Kaggle/Colab)
-        import onnx.utils
         from PIL import Image
-        hd = f"{work}/full_logits.onnx"; onnx.utils.extract_model(a.base, hd, [inp], [LOGITS])
+        hd = f"{work}/full_logits.onnx"; extract(a.base, hd, [inp], [LOGITS])
         widths = [Image.open(f"{a.data}/train/img/{r['id']}.png").size[0] for r in rows]
         Tlen = [max(40, math.ceil(w / 8)) for w in widths]
     else:
@@ -173,13 +219,22 @@ def main():
             x[j, :, 0, : Tlen[i]] = feats[i]
         return torch.from_numpy(x).to(dev)
 
+    crops = Crops(a.data, rows) if a.full else None
+
+    def stream(bl):
+        if a.full:
+            for b, x in zip(bl, loader(crops, bl, a.workers)):
+                yield b, x.to(dev, non_blocking=True)
+        else:
+            for b in bl:
+                yield b, batch(b)
+
     def evaluate(ids):
         net.eval(); good = 0; ed = 0; n = 0
         with torch.no_grad():
             srt = sorted(ids, key=lambda i: Tlen[i])
-            for k in range(0, len(srt), 128):
-                b = srt[k:k + 128]
-                am = net(batch(b)).argmax(-1).cpu().numpy()
+            for b, x in stream([srt[k:k + 128] for k in range(0, len(srt), 128)]):
+                am = net(x).argmax(-1).cpu().numpy()
                 for j, i in enumerate(b):
                     seq, prev = [], -1
                     for c in am[j]:
@@ -202,8 +257,7 @@ def main():
         srt = sorted(tr, key=lambda i: Tlen[i] + random.random() * 6)
         bl = [srt[k:k + a.bs] for k in range(0, len(srt), a.bs)]; random.shuffle(bl)
         t1 = time.time(); tot = 0.0
-        for b in bl:
-            x = batch(b)
+        for b, x in stream(bl):
             lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
             tg = torch.tensor(sum((targets[i] for i in b), []))
             loss = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
@@ -219,6 +273,9 @@ def main():
         print(json.dumps(hist[-1]), flush=True)
         if v > best:
             best = v; best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
+        if a.hours and time.time() - t0 > a.hours * 3600:
+            print(f"time budget {a.hours} h reached after epoch {ep + 1}", flush=True)
+            break
     if best_state is None:
         print("no improvement on the train-font slice; not exporting", flush=True)
         return
