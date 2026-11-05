@@ -6,6 +6,7 @@
 use model::Read;
 use ocr_common::Crop;
 
+use crate::VOC;
 use crate::glyphs::{Templates, read_with};
 
 pub const TAG: &str = "page-templates@v1";
@@ -39,7 +40,29 @@ pub fn page_templates<'a>(cells: impl IntoIterator<Item = (&'a Crop, &'a str)>) 
     (n >= MIN_CELLS).then_some(t)
 }
 
+/// Whether `t` has seen every character of `raw` (in Western form), so a read with `t` could
+/// have produced it at all.
+pub fn can_read(t: &Templates, raw: &str) -> bool {
+    raw.chars().all(|ch| VOC.iter().position(|v| *v == ch).is_some_and(|i| t.y.contains(&(i as u8))))
+}
+
 /// The third opinion on one crop, in the page's script.
 pub fn third_read(t: &Templates, c: &Crop, indic: bool) -> Read {
     read_with(t, c, TAG, indic)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_template_set_can_only_read_what_it_has_seen() {
+        let mut t = Templates::default();
+        for ch in ['1', '3', ','] {
+            t.push([0.0; crate::glyphs::D], VOC.iter().position(|v| *v == ch).unwrap() as u8);
+        }
+        assert!(can_read(&t, "1,331"));
+        assert!(!can_read(&t, "1,231"), "no template for 2");
+        assert!(!can_read(&t, "x"));
+    }
 }

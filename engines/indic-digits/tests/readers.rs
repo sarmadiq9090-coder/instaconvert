@@ -16,13 +16,18 @@ fn crop_of(text: &str, size: f32, font: &str) -> Option<Crop> {
     Some(Crop { w: c.width(), h: c.height(), px: c.into_raw() })
 }
 
-const HELD_OUT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+/// The held-out font: the Debian/Ubuntu path, or below `INSTACONVERT_FONT_DIR`.
+fn held_out() -> String {
+    let dir = std::env::var("INSTACONVERT_FONT_DIR").unwrap_or_else(|_| "/usr/share/fonts/truetype".into());
+    format!("{}/dejavu/DejaVuSans.ttf", dir.trim_end_matches(['/', '\\']))
+}
 const SAMPLES: &[&str] = &["1,234.50", "16,035.25", "14/11/2024", "673,000.00", "35.13", "7", "25", "10,146,821.12"];
 
 #[test]
 fn knn_reads_held_out_font() {
     let fonts = engine_indic_digits::template_fonts();
-    if fonts.is_empty() || !std::path::Path::new(HELD_OUT).exists() {
+    let font = held_out();
+    if fonts.is_empty() || !std::path::Path::new(&font).exists() {
         eprintln!("skip: no fonts");
         return;
     }
@@ -30,7 +35,7 @@ fn knn_reads_held_out_font() {
     assert!(t.len() > 1000, "templates: {}", t.len());
     let mut ok = 0;
     for s in SAMPLES {
-        let c = crop_of(s, 40.0, HELD_OUT).unwrap();
+        let c = crop_of(s, 40.0, &font).unwrap();
         let r = read_knn(&t, &c);
         eprintln!("knn {s} -> {} p={:.2}", r.raw, r.p_min);
         ok += usize::from(r.raw == indic_string(s));
@@ -40,13 +45,14 @@ fn knn_reads_held_out_font() {
 
 #[test]
 fn crnn_reads_held_out_font() {
-    if models::present("indic-crnn").is_none() || ocr_common::runtime().is_err() {
-        eprintln!("skip: indic-crnn or onnxruntime not in the cache");
+    let font = held_out();
+    if models::present("indic-crnn").is_none() || ocr_common::runtime().is_err() || !std::path::Path::new(&font).exists() {
+        eprintln!("skip: indic-crnn, onnxruntime or the held-out font not here");
         return;
     }
     let mut ok = 0;
     for s in SAMPLES {
-        let c = crop_of(s, 40.0, HELD_OUT).unwrap();
+        let c = crop_of(s, 40.0, &font).unwrap();
         let r = read_crnn(&c).unwrap();
         eprintln!("crnn {s} -> {} p={:.2}", r.raw, r.p_min);
         ok += usize::from(r.raw == indic_string(s));

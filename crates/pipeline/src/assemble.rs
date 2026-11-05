@@ -332,13 +332,10 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
             })
             .count()
     };
-    // Western first: when its readers agree on most sampled cells the page is Western and
-    // the Indic readers (CRNN load, template rendering) are never started.
-    let sw = score(Slot::NumA, Slot::NumB, Digits::Western);
-    if !jobs.is_empty() && sw * 4 >= jobs.len() * 3 {
-        return Digits::Western;
-    }
-    let si = score(Slot::IndicA, Slot::IndicB, Digits::Indic);
+    // Both scripts are always scored. Skipping the Indic readers when the Western ones agree
+    // would be a silent-error path: on a page of Arabic-Indic digits two Western readers can
+    // agree on the same wrong value, and nothing would ever flag it.
+    let (si, sw) = (score(Slot::IndicA, Slot::IndicB, Digits::Indic), score(Slot::NumA, Slot::NumB, Digits::Western));
     if si > sw { Digits::Indic } else { Digits::Western }
 }
 

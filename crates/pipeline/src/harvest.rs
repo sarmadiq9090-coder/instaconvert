@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine_indic_digits::harvest::{TAG, page_templates, third_read};
+use engine_indic_digits::harvest::{TAG, can_read, page_templates, third_read};
 use image::GrayImage;
 use model::{Document, Flag, Read, Role, Severity};
 use numparse::digit_value;
@@ -125,8 +125,12 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
                 let indic = c.raw.chars().chain(c.reads.iter().flat_map(|x| x.raw.chars())).any(|ch| ('\u{0660}'..='\u{0669}').contains(&ch));
                 let third: Read = third_read(tm, &k, indic);
                 st.third_reads += 1;
-                // Two of three: the third read sides with B against the value in effect.
+                // Two of three: the third read sides with B against the value in effect. It
+                // must have been able to side with A: a digit reader B always misreads never
+                // reaches the templates (those cells disagree), so the third read would echo
+                // B on every cell holding that digit.
                 if third.p_min >= MIN_SHARE
+                    && can_read(tm, &canon(&c.raw))
                     && !third.raw.is_empty()
                     && c.fix.is_none()
                     && let Some(b) = c.reads.get(1)
