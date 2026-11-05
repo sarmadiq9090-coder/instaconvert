@@ -48,6 +48,11 @@ static REASONS: &[Reason] = &[
         en: "In this column “{sep}” {meaning_en}, so “{raw}” means {alt}, not {read}",
     },
     Reason {
+        key: "num_sep_default",
+        ar: "افتُرض أن الفاصلة للآلاف والنقطة للكسور (لا شيء في الملف يخالف ذلك)",
+        en: "Assumed that the comma separates thousands and the dot is the decimal mark (nothing in the file says otherwise)",
+    },
+    Reason {
         key: "num_decimals_differ",
         ar: "عدد المراتب العشرية في «{raw}» ({got}) يخالف بقية العمود ({expected}): هل سقط رقم؟",
         en: "“{raw}” has {got} decimal places but the rest of the column has {expected}: was a digit lost?",
@@ -79,6 +84,8 @@ enum Convention {
     European,
     /// Evidence both ways: the cells that read both ways are questions.
     Mixed,
+    /// No evidence at all: the market default (English), noted once per table.
+    Assumed,
 }
 
 fn money_raws(t: &Table) -> impl Iterator<Item = &str> {
@@ -86,7 +93,7 @@ fn money_raws(t: &Table) -> impl Iterator<Item = &str> {
 }
 
 /// The column's convention: its own evidence, then a euro-style currency, then the
-/// document's evidence, then the market default (English).
+/// document's evidence, then the market default (English, `Assumed`).
 fn convention(doc: &Document, t: &Table, col: &model::Column) -> Convention {
     let raws = t.rows.iter().filter_map(|r| r.cell(&col.key)).map(|c| c.raw.as_str());
     let from = |(e, u): (usize, usize)| match (e, u) {
@@ -99,10 +106,12 @@ fn convention(doc: &Document, t: &Table, col: &model::Column) -> Convention {
     from(evidence(raws))
         .or(euro_cur.then_some(Convention::European))
         .or_else(|| from(evidence(doc.tables.iter().flat_map(money_raws))))
-        .unwrap_or(Convention::English)
+        .unwrap_or(Convention::Assumed)
 }
 
 fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
+    // One info note per table when the default decided a cell that reads both ways.
+    let mut assumed = false;
     for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
         let rules = CurrencyRules::for_code(col.cur.as_deref());
         let conv = convention(doc, t, col);
@@ -127,6 +136,11 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             let other_reading = match conv {
                 _ if rules.decimals == 0 && sep == '.' => true,
                 Convention::English => false,
+                Convention::Assumed => {
+                    // In a no-decimals currency (IQD) "," can only group: nothing assumed.
+                    assumed |= rules.decimals > 0;
+                    false
+                }
                 Convention::European => true,
                 Convention::Mixed => {
                     out.push(f("num_ambiguous_sep"));
@@ -171,6 +185,9 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
                 }
             }
         }
+    }
+    if assumed {
+        out.push(Flag::new("numbers", "num_sep_default").on_table(&t.id).info());
     }
 }
 
@@ -240,6 +257,8 @@ mod tests {
                 ("t0/r2/amount", "num_bad_grouping"),
                 ("t0/r3/amount", "num_empty"),
                 ("t0/r4/amount", "num_mixed_scripts"),
+                // "1,000" was read by the market default: one info note, not a cell flag.
+                ("t0", "num_sep_default"),
             ]
         );
     }
@@ -256,9 +275,16 @@ mod tests {
     #[test]
     fn iraqi_whole_thousands_are_not_flagged() {
         let amounts = ["25,000", "1,500", "250,000", "75,000", "3,000", "12,000"];
+        let note = vec![("t0".to_string(), "num_sep_default".to_string())];
+        // IQD has no decimals: "," can only group, nothing was assumed.
         assert!(col(&amounts, Some("IQD")).is_empty());
-        assert!(col(&amounts, None).is_empty(), "no currency: same default");
-        assert!(col(&amounts, Some("SAR")).is_empty());
+        // Otherwise: no cell flag, one info note for the table (never open).
+        assert_eq!(col(&amounts, None), note, "no currency: same default");
+        assert_eq!(col(&amounts, Some("SAR")), note);
+        let rows: Vec<Vec<&str>> = amounts.iter().map(|a| vec![*a]).collect();
+        let rr: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        let f = Numbers.run(&doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr)]));
+        assert!(f.iter().all(|x| x.severity == model::Severity::Info && !x.is_open()));
         assert!(col(&["1,234", "35.13", "1,250,000"], Some("USD")).is_empty());
         // "1.000" in a no-decimals currency is never one dinar.
         assert_eq!(col(&["1.000"], Some("IQD")), vec![("t0/r0/a".into(), "num_sep_convention".into())]);
