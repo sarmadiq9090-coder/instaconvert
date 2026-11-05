@@ -266,7 +266,7 @@ pub async fn convert_and_store(
     Ok((id, doc))
 }
 
-async fn entry(st: &AppState, id: &str) -> Option<Arc<RwLock<Entry>>> {
+pub(crate) async fn entry(st: &AppState, id: &str) -> Option<Arc<RwLock<Entry>>> {
     st.docs.lock().await.get(id).cloned()
 }
 
@@ -343,6 +343,22 @@ pub fn parse_for_target(doc: &Document, target: &model::Target, raw: &str) -> Re
     }
 }
 
+/// Re-run every check after a decision. A decision never changes a table's columns, so an
+/// open layout flag can stop being raised only because the learned layouts changed (switched
+/// off, forgotten, another one learned). That must not clear it: only the user's decision does.
+fn recheck(doc: &mut Document) {
+    let open: Vec<model::Flag> = doc.flags.iter().filter(|f| f.check == "templates" && f.status == model::FlagStatus::Open).cloned().collect();
+    pipeline::revalidate(doc);
+    let same = |a: &model::Flag, b: &model::Flag| a.check == b.check && a.cell == b.cell && a.reason == b.reason;
+    let gone: Vec<model::Flag> = open.into_iter().filter(|o| !doc.flags.iter().any(|f| same(f, o))).collect();
+    if !gone.is_empty() {
+        doc.flags.extend(gone);
+        // The same order as `revalidate`: errors first. The sort is stable.
+        doc.flags.sort_by_key(|f| f.severity.clone() as u8);
+        model::recompute_summary(doc);
+    }
+}
+
 /// Apply one decision and re-run every check.
 fn apply(doc: &mut Document, r: &DecideReq) -> Result<(), &'static str> {
     let d = match r.action.as_str() {
@@ -359,7 +375,7 @@ fn apply(doc: &mut Document, r: &DecideReq) -> Result<(), &'static str> {
         _ => return Err("bad action"),
     };
     model::apply_decision(doc, &r.flag, d).map_err(decision_err)?;
-    pipeline::revalidate(doc);
+    recheck(doc);
     Ok(())
 }
 
@@ -391,7 +407,7 @@ async fn user_edit(State(st): State<AppState>, Path(id): Path<String>, Json(r): 
     };
     match model::user_edit(&mut e.doc, &r.target, r.raw.clone(), value) {
         Ok(flag) => {
-            pipeline::revalidate(&mut e.doc);
+            recheck(&mut e.doc);
             Json(json!({ "flag": flag, "doc": e.doc })).into_response()
         }
         Err(m) => err(StatusCode::BAD_REQUEST, decision_err(m)),
@@ -428,7 +444,7 @@ async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r):
             Err(m) => skipped.push(json!({ "id": id, "reason": decision_err(m) })),
         }
     }
-    pipeline::revalidate(&mut e.doc);
+    recheck(&mut e.doc);
     Json(json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc })).into_response()
 }
 
