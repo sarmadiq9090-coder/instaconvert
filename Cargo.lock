@@ -2566,6 +2566,14 @@ dependencies = [
 name = "pdf"
 version = "0.1.0"
 dependencies = [
+ "check-agreement",
+ "check-balance",
+ "check-completeness",
+ "check-dates",
+ "check-numbers",
+ "check-serials",
+ "check-totals",
+ "exporter-pdf-ocr",
  "image",
  "model",
  "pdfium-render",
