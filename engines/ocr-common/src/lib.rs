@@ -17,7 +17,7 @@ use ort::session::builder::GraphOptimizationLevel;
 static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
 
 /// Candidate paths of the ONNX Runtime library, in search order:
-/// `ORT_DYLIB_PATH`, next to the executable, then the model cache (`models::dir()`).
+/// `ORT_DYLIB_PATH`, next to the executable, then the model folders (`models::dirs()`).
 pub fn runtime_candidates() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {

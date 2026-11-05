@@ -27,7 +27,7 @@ fn main() -> ExitCode {
             names.push(a);
         }
     }
-    println!("cache: {}", models::dir().display());
+    println!("downloads: {}", models::download_dir().display());
     let mut ok = true;
     for n in names {
         match models::ensure(&n, &models::Curl) {

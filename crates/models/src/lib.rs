@@ -1,6 +1,6 @@
 //! Model files as data: a pinned manifest (name, URL pinned to a revision, sha256, size,
 //! licence) and a downloader that resumes partial files and checks sha256 before a file
-//! is ever used. Models are never committed to git; they live in [`dir()`].
+//! is ever used. Models are never committed to git; they live in [`dirs()`].
 //!
 //! Transport is the system `curl` (Windows 10+ ships `curl.exe` on SChannel; CI runners have
 //! it): no TLS stack is linked, so `deny.toml`'s openssl/ISC rules stay intact. The worker
@@ -26,7 +26,7 @@ pub enum Kind {
 pub struct Spec {
     /// Stable name; engines ask for files by this name.
     pub name: &'static str,
-    /// File name inside [`dir()`].
+    /// File name inside a model folder ([`dirs()`]).
     pub file: &'static str,
     /// Download URL, pinned to a tag/revision (never a moving branch).
     pub url: &'static str,
@@ -135,13 +135,28 @@ pub fn spec(name: &str) -> Option<&'static Spec> {
     MANIFEST.iter().find(|s| s.name == name && s.for_this_os())
 }
 
-/// Model cache: `INSTACONVERT_MODELS_DIR`, else `<data dir>/models`, where the data dir is
-/// `INSTACONVERT_DATA_DIR` or `%LOCALAPPDATA%\InstaConvert` (`$XDG_DATA_HOME` or
-/// `~/.local/share/InstaConvert` elsewhere).
-pub fn dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("INSTACONVERT_MODELS_DIR") {
-        return PathBuf::from(d);
+/// Folders that may hold models, in search order:
+/// 1. `<exe dir>/models` when it exists (the portable zip ships the core pack there);
+/// 2. `INSTACONVERT_MODELS_DIR`;
+/// 3. `<data dir>/models`, where the data dir is `INSTACONVERT_DATA_DIR` or
+///    `%LOCALAPPDATA%\InstaConvert` (`$XDG_DATA_HOME` or `~/.local/share/InstaConvert` elsewhere).
+pub fn dirs() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    dirs_from(exe.as_deref(), std::env::var_os("INSTACONVERT_MODELS_DIR"), data_models_dir())
+}
+
+fn dirs_from(exe_dir: Option<&Path>, env: Option<std::ffi::OsString>, data: PathBuf) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Some(d) = exe_dir.map(|d| d.join("models")).filter(|d| d.is_dir()) {
+        v.push(d);
     }
+    v.extend(env.map(PathBuf::from));
+    v.push(data);
+    v.dedup();
+    v
+}
+
+fn data_models_dir() -> PathBuf {
     let data = std::env::var_os("INSTACONVERT_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| {
         let base = std::env::var_os("LOCALAPPDATA")
             .or_else(|| std::env::var_os("XDG_DATA_HOME"))
@@ -151,6 +166,18 @@ pub fn dir() -> PathBuf {
         base.join("InstaConvert")
     });
     data.join("models")
+}
+
+/// The first model folder ([`dirs`]): `<exe dir>/models` if it exists, else
+/// `INSTACONVERT_MODELS_DIR`, else the data folder.
+pub fn dir() -> PathBuf {
+    dirs().into_iter().next().unwrap_or_else(data_models_dir)
+}
+
+/// Where downloads go: `INSTACONVERT_MODELS_DIR`, else the data folder. Never the exe
+/// folder, which may be read-only (Program Files, MSIX).
+pub fn download_dir() -> PathBuf {
+    std::env::var_os("INSTACONVERT_MODELS_DIR").map(PathBuf::from).unwrap_or_else(data_models_dir)
 }
 
 pub fn sha256_file(p: &Path) -> std::io::Result<String> {
@@ -175,22 +202,26 @@ fn hex(b: &[u8]) -> String {
 static CHECKED: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
 
 /// Path of the cached file if it exists and its sha256 matches. Never downloads.
+/// Searches every folder of [`dirs`] in order; the first file with the right hash wins.
 pub fn present(name: &str) -> Option<PathBuf> {
     let s = spec(name)?;
-    let p = dir().join(s.file);
+    dirs().into_iter().find_map(|d| checked(&d.join(s.file), s.file_sha256()))
+}
+
+fn checked(p: &Path, sha: &str) -> Option<PathBuf> {
     if let Ok(v) = CHECKED.lock()
-        && let Some((_, ok)) = v.iter().find(|(q, _)| *q == p)
+        && let Some((_, ok)) = v.iter().find(|(q, _)| q == p)
     {
-        return ok.then_some(p);
+        return ok.then(|| p.to_path_buf());
     }
     if !p.is_file() {
         return None;
     }
-    let ok = sha256_file(&p).is_ok_and(|h| h == s.file_sha256());
+    let ok = sha256_file(p).is_ok_and(|h| h == sha);
     if let Ok(mut v) = CHECKED.lock() {
-        v.push((p.clone(), ok));
+        v.push((p.to_path_buf(), ok));
     }
-    ok.then_some(p)
+    ok.then(|| p.to_path_buf())
 }
 
 #[derive(Debug)]
@@ -293,13 +324,13 @@ pub fn download(t: &dyn Transport, url: &str, dest: &Path, size: u64, sha256: &s
 }
 
 #[cfg(feature = "fetch")]
-/// Make `name` present in [`dir()`]: download (resuming), check the hash, and extract archive members.
+/// Make `name` present (in [`download_dir()`] unless already found): download (resuming), check the hash, and extract archive members.
 pub fn ensure(name: &str, t: &dyn Transport) -> Result<PathBuf, FetchError> {
     let s = spec(name).ok_or_else(|| FetchError::NoSuchModel(name.into()))?;
     if let Some(p) = present(name) {
         return Ok(p);
     }
-    let d = dir();
+    let d = download_dir();
     let dest = d.join(s.file);
     match s.member {
         None => download(t, s.url, &dest, s.size, s.sha256)?,
@@ -344,8 +375,8 @@ pub fn install_checked(name: &str, src: &Path) -> Result<PathBuf, FetchError> {
     if got != want {
         return Err(FetchError::Integrity { expected: want.into(), got });
     }
-    let dest = dir().join(s.file);
-    std::fs::create_dir_all(dir()).map_err(io)?;
+    let dest = download_dir().join(s.file);
+    std::fs::create_dir_all(download_dir()).map_err(io)?;
     std::fs::copy(src, &dest).map_err(io)?;
     if let Ok(mut v) = CHECKED.lock() {
         v.retain(|(p, _)| *p != dest);
@@ -434,6 +465,23 @@ mod tests {
         let e = download(&t, "u", &dest, data.len() as u64, &"0".repeat(64)).unwrap_err();
         assert!(matches!(e, FetchError::Integrity { .. }));
         assert!(!dest.exists() && !part_path(&dest).exists());
+    }
+
+    #[test]
+    fn exe_models_folder_comes_first_when_it_exists() {
+        let root = std::env::temp_dir().join(format!("ic-models-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (exe, data) = (root.join("app"), root.join("data/models"));
+        std::fs::create_dir_all(&exe).unwrap();
+        let env = Some(std::ffi::OsString::from(root.join("env")));
+        // No <exe>/models: the env override, then the data folder.
+        assert_eq!(dirs_from(Some(&exe), env.clone(), data.clone()), vec![root.join("env"), data.clone()]);
+        assert_eq!(dirs_from(Some(&exe), None, data.clone()), vec![data.clone()]);
+        // The portable zip ships <exe>/models: it is searched first, with no env var set.
+        std::fs::create_dir_all(exe.join("models")).unwrap();
+        assert_eq!(dirs_from(Some(&exe), env, data.clone()), vec![exe.join("models"), root.join("env"), data.clone()]);
+        assert_eq!(dirs_from(Some(&exe), None, data.clone())[0], exe.join("models"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
