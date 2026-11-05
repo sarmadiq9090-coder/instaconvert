@@ -186,21 +186,28 @@ impl Templates {
     /// Render `n` random strings over `fonts` (seeded), keep those whose components match
     /// the label one-to-one.
     pub fn build(fonts: &[PathBuf], n: usize, seed: u64) -> Templates {
+        use rayon::prelude::*;
         let loaded: Vec<FontVec> = fonts.iter().filter_map(load).collect();
         let mut t = Templates::default();
         if loaded.is_empty() {
             return t;
         }
-        let mut r = Rng::new(seed);
-        for _ in 0..n {
-            let s = rand_string(&mut r);
-            let f = &loaded[r.range(0, loaded.len() as i64 - 1) as usize];
-            let size = r.range(22, 48) as f32;
-            let printed: String = s.chars().map(to_indic).collect();
-            let img = degrade(&render(f, size, &printed), &mut r);
-            let c = ocr_common::Crop { w: img.width(), h: img.height(), px: img.into_raw() };
-            debug_assert!(s.chars().all(|ch| VOC.contains(&ch)));
-            t.add_crop(&c, &s);
+        // Each string has its own seed, so the set is the same however many threads run.
+        let crops: Vec<(ocr_common::Crop, String)> = (0..n as u64)
+            .into_par_iter()
+            .map(|i| {
+                let mut r = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(i));
+                let s = rand_string(&mut r);
+                let f = &loaded[r.range(0, loaded.len() as i64 - 1) as usize];
+                let size = r.range(22, 48) as f32;
+                let printed: String = s.chars().map(to_indic).collect();
+                let img = degrade(&render(f, size, &printed), &mut r);
+                debug_assert!(s.chars().all(|ch| VOC.contains(&ch)));
+                (ocr_common::Crop { w: img.width(), h: img.height(), px: img.into_raw() }, s)
+            })
+            .collect();
+        for (c, s) in &crops {
+            t.add_crop(c, s);
         }
         t
     }
