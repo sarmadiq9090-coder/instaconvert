@@ -16,6 +16,9 @@ pub struct WordsAmount {
     /// no currency. More than one = ambiguous ("ريال" alone: SAR, QAR, OMR…): the caller
     /// must decide with the figures' own currency, never by picking the first.
     pub units: Vec<&'static Unit>,
+    /// The text names a currency. With `units` empty: a currency we do not know
+    /// (rupees…), which the caller must flag, never treat as "none named".
+    pub currency_named: bool,
 }
 
 impl WordsAmount {
@@ -42,16 +45,31 @@ fn fold(w: &str) -> String {
         .collect()
 }
 
+/// The forms of a scale word; each allows only some counts before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// ألف، مليون، thousand: any count, or none (= one).
+    Plain,
+    /// ألفا، مليونا (spelled the same once tanween is folded away): with no count it is
+    /// the dual construct (ألفا دينار = 2000); after a count it is the accusative that
+    /// only follows 11–99 (أحد عشر ألفًا).
+    Acc,
+    /// ألفان، ألفين، ألفي: two, by itself only.
+    Dual,
+    /// آلاف، ملايين: after 3–10 only (ثلاثة آلاف، مائة وثلاثة آلاف).
+    Plural,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tok {
     /// 0..=999 pieces that add up.
     Small(u128),
     /// A bare hundred word after a unit ("ثلاث مائة"): multiplies the units before it.
     Hundred,
-    /// ×1000^k; `dual` = "ألفان" (two thousand by itself).
+    /// ×1000^k, in one of its grammatical forms.
     Scale {
         pow: u32,
-        dual: bool,
+        form: Form,
     },
     /// Currency word; `sub` = a subunit (فلس، هللة، cents); `dual` = the word itself means two (ديناران).
     Unit {
@@ -134,27 +152,31 @@ const AR_SMALL: &[(&str, u128)] = &[
     ("تسعمئه", 900),
 ];
 
-const AR_SCALES: &[(&str, u32, bool)] = &[
-    ("الف", 1, false),
-    ("الفا", 1, false),
-    ("الاف", 1, false),
-    ("الفان", 1, true),
-    ("الفين", 1, true),
-    ("مليون", 2, false),
-    ("مليونا", 2, false),
-    ("ملايين", 2, false),
-    ("مليونان", 2, true),
-    ("مليونين", 2, true),
-    ("مليار", 3, false),
-    ("مليارا", 3, false),
-    ("مليارات", 3, false),
-    ("ملياران", 3, true),
-    ("مليارين", 3, true),
-    ("تريليون", 4, false),
-    ("تريليونا", 4, false),
-    ("تريليونات", 4, false),
-    ("تريليونان", 4, true),
-    ("تريليونين", 4, true),
+const AR_SCALES: &[(&str, u32, Form)] = &[
+    ("الف", 1, Form::Plain),
+    ("الفا", 1, Form::Acc),
+    ("الاف", 1, Form::Plural),
+    ("الفان", 1, Form::Dual),
+    ("الفين", 1, Form::Dual),
+    ("الفي", 1, Form::Dual),
+    ("مليون", 2, Form::Plain),
+    ("مليونا", 2, Form::Acc),
+    ("ملايين", 2, Form::Plural),
+    ("مليونان", 2, Form::Dual),
+    ("مليونين", 2, Form::Dual),
+    ("مليوني", 2, Form::Dual),
+    ("مليار", 3, Form::Plain),
+    ("مليارا", 3, Form::Acc),
+    ("مليارات", 3, Form::Plural),
+    ("ملياران", 3, Form::Dual),
+    ("مليارين", 3, Form::Dual),
+    ("ملياري", 3, Form::Dual),
+    ("تريليون", 4, Form::Plain),
+    ("تريليونا", 4, Form::Acc),
+    ("تريليونات", 4, Form::Plural),
+    ("تريليونان", 4, Form::Dual),
+    ("تريليونين", 4, Form::Dual),
+    ("تريليوني", 4, Form::Dual),
 ];
 
 const EN_SMALL: &[(&str, u128)] = &[
@@ -190,7 +212,8 @@ const EN_SMALL: &[(&str, u128)] = &[
 ];
 
 const FILLERS: &[&str] =
-    &["فقط", "لا", "غير", "لاغير", "only", "say", "lt", "rupees", "a", "an", "the", "of", "total", "amount", "المبلغ", "مبلغ", "وقدره", "قدره", "فقط:"];
+    // Never a currency word here: a currency dropped as filler hides a mismatch.
+    &["فقط", "لا", "غير", "لاغير", "only", "say", "a", "an", "the", "of", "total", "amount", "المبلغ", "مبلغ", "وقدره", "قدره", "فقط:"];
 
 /// Currency and subunit words (folded) beyond the catalog's own forms.
 const EXTRA_UNITS: &[&str] = &[
@@ -227,6 +250,22 @@ const EXTRA_UNITS: &[&str] = &[
     "usd",
     "iqd",
     "sar",
+    // Currencies the catalog does not have: named, so "currency unknown", never dropped.
+    "rupee",
+    "rupees",
+    "روبيه",
+    "روبيات",
+    "pound",
+    "pounds",
+    "sterling",
+    "lira",
+    "liras",
+    "ليره",
+    "ليرات",
+    "yen",
+    "yuan",
+    "franc",
+    "francs",
 ];
 const SUB_WORDS: &[&str] = &[
     "فلس",
@@ -326,8 +365,10 @@ fn candidates(major: &[String], sub: &[String]) -> Option<Vec<&'static Unit>> {
             major.iter().all(|w| m.contains(w)) && sub.iter().filter(|w| known_sub(w)).all(|w| s.contains(w))
         })
         .collect();
-    // Only generic words ("dinar", "fils") with nothing in the catalog: unknown currency.
-    if v.is_empty() && !major.iter().chain(sub).any(|w| UNITS.iter().any(|u| names(u, false).contains(w) || names(u, true).contains(w))) {
+    // A word the catalog does not know (rupees): the currency is unknown, not absent.
+    // Every word known but no unit fits them all ("دينار سعودي"): contradictory, None.
+    let known = |w: &String| UNITS.iter().any(|u| names(u, false).contains(w) || names(u, true).contains(w));
+    if v.is_empty() && !major.iter().all(known) {
         return Some(Vec::new());
     }
     (!v.is_empty()).then_some(v)
@@ -350,13 +391,13 @@ fn word_tok(w: &str) -> Option<Tok> {
         return Some(Tok::Small(*v));
     }
     if let Some((_, p, d)) = AR_SCALES.iter().find(|(k, _, _)| *k == w) {
-        return Some(Tok::Scale { pow: *p, dual: *d });
+        return Some(Tok::Scale { pow: *p, form: *d });
     }
     match w {
-        "thousand" => return Some(Tok::Scale { pow: 1, dual: false }),
-        "million" => return Some(Tok::Scale { pow: 2, dual: false }),
-        "billion" => return Some(Tok::Scale { pow: 3, dual: false }),
-        "trillion" => return Some(Tok::Scale { pow: 4, dual: false }),
+        "thousand" => return Some(Tok::Scale { pow: 1, form: Form::Plain }),
+        "million" => return Some(Tok::Scale { pow: 2, form: Form::Plain }),
+        "billion" => return Some(Tok::Scale { pow: 3, form: Form::Plain }),
+        "trillion" => return Some(Tok::Scale { pow: 4, form: Form::Plain }),
         _ => {}
     }
     unit_word(w)
@@ -446,10 +487,11 @@ fn group(t: &[Num], en: bool) -> Option<(u128, usize)> {
 }
 
 /// The value of one run of number tokens, by a strict grammar:
-/// `number := zero | (group? scale)* group?` with scales strictly decreasing and a dual
-/// scale (ألفان) standing alone. Any token left over, a scale out of order ("ألف مليون"),
-/// two units in a row ("five three") or a count before "hundred" that is not 1–9
-/// ("twelve hundred") makes the run ill-formed: `None`, never a guess.
+/// `number := zero | (group? scale)* group?` with scales strictly decreasing, each scale
+/// form taking only its own counts ([`Form`]), and after a scale only smaller parts:
+/// in Arabic each part after a scale starts with «و» («مليون وواحد»; «مليون واحد» and
+/// «مليون ألف» are refused), in English a scale with no count may only come first
+/// ("Million Thousand" is refused). Anything else: `None`, never a guess.
 fn value(toks: &[Tok], en: bool) -> Option<u128> {
     let mut t: Vec<Num> = Vec::new();
     let mut joined = false;
@@ -471,14 +513,26 @@ fn value(toks: &[Tok], en: bool) -> Option<u128> {
     }
     let (mut total, mut i, mut last_pow) = (0u128, 0usize, u32::MAX);
     while i < t.len() {
+        let after_scale = last_pow != u32::MAX;
+        if after_scale && !en && !t[i].1 {
+            return None;
+        }
         let (g, used) = group(&t[i..], en).map_or((None, 0), |(v, n)| (Some(v), n));
         i += used;
         match t.get(i) {
-            Some((Tok::Scale { pow, dual }, _)) => {
-                if *pow >= last_pow || (*dual && g.is_some()) {
+            Some((Tok::Scale { pow, form }, _)) => {
+                if *pow >= last_pow {
                     return None;
                 }
-                let n = if *dual { 2 } else { g.unwrap_or(1) };
+                let n = match (form, g) {
+                    (Form::Plain, Some(g)) => g,
+                    // No count: "ألف" = one thousand, only first (or joined, in Arabic).
+                    (Form::Plain, None) if !after_scale || !en => 1,
+                    (Form::Acc, None) | (Form::Dual, None) => 2,
+                    (Form::Acc, Some(g)) if (11..=99).contains(&(g % 100)) => g,
+                    (Form::Plural, Some(g)) if (3..=10).contains(&(g % 100)) => g,
+                    _ => return None,
+                };
                 total = total.checked_add(n.checked_mul(1000u128.checked_pow(*pow)?)?)?;
                 last_pow = *pow;
                 i += 1;
@@ -560,7 +614,8 @@ pub fn read_words(text: &str) -> Option<WordsAmount> {
     if major.is_none() && minor.is_none() {
         return None;
     }
-    Some(WordsAmount { major: major.unwrap_or(0), minor, units })
+    let currency_named = !major_words.is_empty() || !sub_words.is_empty();
+    Some(WordsAmount { major: major.unwrap_or(0), minor, units, currency_named })
 }
 
 #[cfg(test)]
@@ -588,6 +643,30 @@ mod tests {
         assert_eq!(r("مائة وخمسة"), Some((105, None)));
     }
 
+    /// Dual and construct forms of the scales are two, not one.
+    #[test]
+    fn dual_scales() {
+        for (w, v) in [
+            ("ألفا دينار", 2_000),
+            ("ألفان", 2_000),
+            ("ألفين", 2_000),
+            ("ألفي دينار", 2_000),
+            ("مليونا دينار", 2_000_000),
+            ("مليونان", 2_000_000),
+            ("مليونين", 2_000_000),
+            ("مليوني دينار", 2_000_000),
+            ("مليارا", 2_000_000_000),
+            ("أحد عشر ألفاً", 11_000),
+            ("خمسة وعشرون مليونًا", 25_000_000),
+            ("مائة وثلاثة آلاف", 103_000),
+            ("مليون وألف", 1_001_000),
+            ("مليون وواحد", 1_000_001),
+            ("ألفان وخمسمائة", 2_500),
+        ] {
+            assert_eq!(r(w), Some((v, None)), "{w}");
+        }
+    }
+
     /// Every ill-formed sequence is `None` (flag, never guess).
     #[test]
     fn ill_formed_is_none() {
@@ -608,6 +687,15 @@ mod tests {
             "صفر وخمسة",
             "Thousand Million Dinars",
             "خمسون ألف دينار وخمسة",
+            "مليون واحد",
+            "مليون ألف",
+            "Million Thousand",
+            "One Million Thousand",
+            "ثلاثة ألفا",
+            "خمسون آلاف",
+            "آلاف",
+            "خمسة ألفان",
+            "ثلاثة ألفي",
         ] {
             assert_eq!(r(bad), None, "{bad}");
         }
@@ -623,6 +711,10 @@ mod tests {
         assert!(codes("مائة").is_empty(), "no currency named");
         assert_eq!(codes("خمسون هللة"), vec!["SAR"]);
         assert_eq!(read_words("مائة دينار سعودي"), None, "contradicting currency words");
+        // A currency the catalog does not know is named, not dropped.
+        let w = read_words("One Hundred Rupees Only").unwrap();
+        assert!(w.units.is_empty() && w.currency_named && w.major == 100);
+        assert!(!read_words("مائة").unwrap().currency_named);
     }
 
     #[test]

@@ -37,6 +37,16 @@ static REASONS: &[Reason] = &[
         en: "The amount in words is in {named} but the figures are in {currency}",
     },
     Reason {
+        key: "words_currency_unknown",
+        ar: "المبلغ كتابةً بعملة لا نعرفها («{raw}»)؛ لم نتمكن من مقارنة العملة",
+        en: "The amount in words is in a currency we do not know (“{raw}”); the currency could not be compared",
+    },
+    Reason {
+        key: "words_unchecked",
+        ar: "لم نتمكن من مقارنة المبلغ كتابةً بالرقم: المبلغ رقمًا «{raw}» غير مقروء",
+        en: "The amount in words could not be compared: the figures “{raw}” could not be read",
+    },
+    Reason {
         key: "words_currency_ambiguous",
         ar: "عملة المبلغ كتابةً غير محددة (قد تكون {named})؛ تأكد منها",
         en: "The currency of the amount in words is not clear (it could be {named}); check it",
@@ -63,6 +73,11 @@ fn compare(text: &str, figures: Money, figures_raw: &str, cur: Option<&str>, at:
     let fig_unit = cur.and_then(Unit::find);
     // The currency whose subunit digits apply; `None` with words that name one = unknown.
     let unit: Option<&Unit> = match (w.units.as_slice(), cur) {
+        // A currency word we do not know (rupees…): never "no currency".
+        ([], _) if w.currency_named => {
+            out.push(flag("words_currency_unknown").arg("raw", text));
+            None
+        }
         ([], _) => fig_unit,
         (us, Some(c)) => match us.iter().find(is_fig) {
             Some(u) => Some(*u),
@@ -87,7 +102,7 @@ fn compare(text: &str, figures: Money, figures_raw: &str, cur: Option<&str>, at:
             // figures' own scale. Words naming an unclear currency cannot be placed.
             let d = match unit {
                 Some(u) => u.sub_digits().map(|d| d as u8),
-                None if w.units.is_empty() => Some(figures.scale),
+                None if !w.currency_named => Some(figures.scale),
                 None => return out,
             };
             let Some(d) = d else {
@@ -135,25 +150,33 @@ impl Check for Words {
             // The currency of the column the total belongs to (statements can mix columns).
             let total_col = t.printed_total.as_ref().and_then(|p| p.col.as_deref()).and_then(|k| t.columns.iter().find(|c| c.key == k));
             let col_cur = total_col.or_else(|| t.column(Role::Amount)).and_then(|c| c.cur.as_deref()).or(cur);
+            let unchecked = |raw: &str| Flag::new("words", "words_unchecked").on_table(&t.id).crop(w.crop_ref.as_ref()).arg("raw", raw);
+            // Figures that cannot be read are a flag, never a skipped comparison.
             let (figures, raw) = match &t.printed_total {
-                Some(p) if p.minor.is_some() => match Money::from_parts(p.minor.as_deref().unwrap_or("0"), p.scale) {
-                    Ok(m) => (m, p.raw.clone()),
-                    Err(_) => continue,
+                Some(p) => match p.minor.as_deref().map(|m| Money::from_parts(m, p.scale)) {
+                    Some(Ok(m)) => (m, p.raw.clone()),
+                    _ => {
+                        out.push(unchecked(&p.raw));
+                        continue;
+                    }
                 },
-                // Unreadable printed total: the totals check flags it; nothing to compare.
-                Some(_) => continue,
                 None => match column_sum(t, Role::Amount) {
                     Some(m) => (m, m.to_string()),
-                    None => continue,
+                    None => {
+                        out.push(unchecked(""));
+                        continue;
+                    }
                 },
             };
             let at = Flag::new("words", "").on_table(&t.id);
             out.extend(compare(&w.raw, figures, &raw, col_cur, at, w.crop_ref.as_ref()));
         }
-        if let (Some(w), Some(tot)) = (field(doc, "words"), field(doc, "total"))
-            && let Some(m) = field_money(tot, cur)
-        {
-            out.extend(compare(field_raw(w), m, field_raw(tot), cur, field_flag("words", "", w), w.crop_ref.as_ref()));
+        if let (Some(w), Some(tot)) = (field(doc, "words"), field(doc, "total")) {
+            match field_money(tot, cur) {
+                Some(m) => out.extend(compare(field_raw(w), m, field_raw(tot), cur, field_flag("words", "", w), w.crop_ref.as_ref())),
+                // "100.50" in IQD (no decimals) does not parse cleanly: say so.
+                None => out.push(field_flag("words", "words_unchecked", tot).arg("raw", field_raw(tot))),
+            }
         }
         out
     }
@@ -235,5 +258,16 @@ mod tests {
         // Subunits that do not fit are not carried into the units.
         assert_eq!(invoice("101.50", "مائة ريال سعودي ومائة وخمسون هللة", Some("SAR")), vec!["words_subunit"]);
         assert_eq!(invoice("1,000", "Twelve Hundred Dinars", Some("IQD")), vec!["words_unreadable"]);
+    }
+
+    #[test]
+    fn unknown_currency_and_unreadable_figures_are_flagged() {
+        // "rupees" used to be skipped as filler: the currency was never compared.
+        assert_eq!(invoice("100", "One Hundred Rupees Only", Some("IQD")), vec!["words_currency_unknown"]);
+        // Figures the currency cannot have: the pair used to be skipped silently.
+        assert_eq!(invoice("100.50", "مائة دينار عراقي", Some("IQD")), vec!["words_unchecked"]);
+        let mut t = model::build::table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &[&["1,0O0"]]);
+        t.words = Some(PrintedTotal { raw: "ألف دينار".into(), minor: None, scale: 0, col: None, crop_ref: None });
+        assert_eq!(Words.run(&doc(vec![t])).iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), vec!["words_unchecked"]);
     }
 }

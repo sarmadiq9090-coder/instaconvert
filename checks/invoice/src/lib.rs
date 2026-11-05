@@ -24,6 +24,11 @@ static REASONS: &[Reason] = &[
         en: "Quantity {qty} × price {price} = {expected}, but the line total is “{raw}”",
     },
     Reason {
+        key: "inv_line_unreadable",
+        ar: "تعذّر التحقق من السطر: الكمية «{qty}» أو السعر «{price}» أو المجموع «{raw}» غير مقروء",
+        en: "The line could not be checked: the quantity “{qty}”, price “{price}” or total “{raw}” could not be read",
+    },
+    Reason {
         key: "inv_line_unchecked",
         ar: "تعذّر التحقق من مجموع السطر «{raw}» (الأرقام كبيرة جدًا)",
         en: "Could not check the line total “{raw}” (the numbers are too large)",
@@ -104,10 +109,19 @@ impl Check for Invoice {
             let mut rates: Vec<(Money, String)> = Vec::new();
             for r in t.rows.iter().filter(|r| r.kind == RowKind::Data) {
                 let get = |k: &str| r.cell(k).and_then(|c| cell_money(c, Some("ANY")));
-                let (Some(qv), Some(pv), Some(av)) = (get(&q.key), get(&p.key), get(&a.key)) else { continue };
-                let araw = r.cell(&a.key).map(display_text).unwrap_or("");
+                let text = |k: &str| r.cell(k).map(display_text).unwrap_or("").trim();
+                let araw = text(&a.key);
                 let line =
                     |reason: &str| Flag::new("invoice", reason).at(&CellRef::new(&t.id, &r.id, &a.key)).crop(r.cell(&a.key).and_then(|c| c.crop_ref.as_ref()));
+                let (Some(qv), Some(pv), Some(av)) = (get(&q.key), get(&p.key), get(&a.key)) else {
+                    // A lump-sum line (no quantity and no price) has nothing to multiply.
+                    // Anything else that cannot be read is "not checkable", never skipped.
+                    let (qt, pt) = (text(&q.key), text(&p.key));
+                    if !(qt.is_empty() && pt.is_empty()) {
+                        out.push(line("inv_line_unreadable").arg("qty", qt).arg("price", pt).arg("raw", araw));
+                    }
+                    continue;
+                };
                 // Too big to multiply: say so, never pass it.
                 let Some(expected) = mul(qv, pv) else {
                     out.push(line("inv_line_unchecked").arg("raw", araw).warn());
@@ -248,6 +262,13 @@ mod tests {
         assert!(has("inv_vat_rate", Some("field/vat")));
         assert!(has("inv_no_number", Some("field/invoice_no")));
         assert!(has("inv_bad_date", Some("field/invoice_date")));
+    }
+
+    #[test]
+    fn unreadable_lines_are_flagged_not_skipped() {
+        let r = invoice(&[&["قلم", "1O", "1.04", "10.40", ""], &["ورق", "", "5", "50", ""], &["خدمات", "", "", "50,000", ""]], &[]);
+        let lines: Vec<_> = r.iter().filter(|x| x.0 == "inv_line_unreadable").map(|x| x.1.clone().unwrap()).collect();
+        assert_eq!(lines, vec!["t0/r0/amount", "t0/r1/amount"], "the lump-sum line is not a question");
     }
 
     #[test]

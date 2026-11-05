@@ -71,6 +71,14 @@ pub struct Template {
     /// The reader once had these columns mirrored.
     #[serde(default)]
     pub mirrored: bool,
+    /// When this PC last learned from (used) this layout, Unix seconds; 0 = never
+    /// (bundled, imported). Breaks ties between layouts that fit equally well.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub last_used: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 mod dir_serde {
@@ -118,15 +126,23 @@ pub fn parse_bundled(s: &str) -> Result<Template, String> {
 /// (checks are pure functions of the document, so they read this read-only copy).
 static LEARNED: RwLock<Vec<Template>> = RwLock::new(Vec::new());
 
+/// Tests that install learned templates (a process-wide list) take this first.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn install_learned(ts: Vec<Template>) {
     if let Ok(mut g) = LEARNED.write() {
         *g = ts;
     }
 }
 
-/// Folded, single-spaced text for comparing headers.
+/// Longest header text kept (and compared): a longer one would make the stored layout
+/// fail validation and freeze it.
+pub const MAX_HEADER_CHARS: usize = 80;
+
+/// Folded, single-spaced text for comparing headers, cut to [`MAX_HEADER_CHARS`].
 pub fn norm(s: &str) -> String {
-    fold(s).split_whitespace().collect::<Vec<_>>().join(" ")
+    fold(s).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_HEADER_CHARS).collect::<String>().trim_end().to_string()
 }
 
 /// How well `t` fits `table` by its printed headers: (matched columns, all columns).
@@ -142,15 +158,18 @@ fn header_score(t: &Template, table: &Table) -> Option<(usize, usize)> {
 }
 
 /// The template a table follows: all known headers match a column of it. Learned
-/// templates win over bundled ones (they are this user's own layouts).
+/// templates win over bundled ones (they are this user's own layouts), then the most
+/// recently used, then the smaller id: the same table always gets the same layout.
 pub fn match_table(table: &Table) -> Option<Template> {
     let learned = LEARNED.read().map(|g| g.clone()).unwrap_or_default();
     learned
         .iter()
         .map(|t| (true, t))
         .chain(bundled().iter().map(|t| (false, t)))
-        .filter_map(|(mine, t)| header_score(t, table).filter(|(hit, known)| hit == known).map(|(hit, _)| ((hit, mine), t)))
-        .max_by_key(|(score, _)| *score)
+        .filter_map(|(mine, t)| {
+            header_score(t, table).filter(|(hit, known)| hit == known).map(|(hit, _)| ((hit, mine, t.last_used, std::cmp::Reverse(t.id.clone())), t))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, t)| t.clone())
 }
 
@@ -292,6 +311,7 @@ mod tests {
 
     #[test]
     fn matched_by_headers_with_spelling_variants() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let t = statement(&["المرجع", "التفاصيل", "مدين", "دائن", "الرصيد"], &ROLES);
         assert!(match_table(&t).is_none(), "an unknown header: no match");
         let t = statement(&["التأريخ", "التفاصيل", "مدين", "دائن", "الرصيد"], &ROLES);
@@ -303,6 +323,7 @@ mod tests {
 
     #[test]
     fn a_role_read_wrong_is_flagged() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut roles = ROLES;
         roles.swap(2, 3);
         let f = Templates.run(&doc(vec![statement(&HEADERS, &roles)]));
@@ -311,9 +332,33 @@ mod tests {
 
     #[test]
     fn mirrored_reading_is_flagged() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rev: Vec<&str> = HEADERS.iter().rev().copied().collect();
         let roles: Vec<Role> = ROLES.iter().rev().copied().collect();
         let f = Templates.run(&doc(vec![statement(&rev, &roles)]));
         assert!(f.iter().any(|f| f.reason == "tpl_dir_differs"), "{f:?}");
+    }
+
+    /// Equal fits: the learned layout, then the most recently used, then the smaller id,
+    /// whatever order they were installed in.
+    #[test]
+    fn ties_are_deterministic() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = statement(&HEADERS, &ROLES);
+        let mut a = parse_bundled(BUNDLED.iter().find(|(f, _)| f.starts_with("ar-balance")).unwrap().1).unwrap();
+        a.id = "u-a".into();
+        let mut b = a.clone();
+        b.id = "u-b".into();
+        b.columns[4].role = Role::Amount;
+        for (la, lb, want) in [(10, 20, "u-b"), (20, 10, "u-a"), (5, 5, "u-a")] {
+            a.last_used = la;
+            b.last_used = lb;
+            for order in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+                install_learned(order);
+                assert_eq!(match_table(&t).map(|x| x.id).as_deref(), Some(want));
+            }
+        }
+        install_learned(Vec::new());
+        assert_eq!(match_table(&t).map(|x| x.id).as_deref(), Some("ar-balance-debit-credit"));
     }
 }

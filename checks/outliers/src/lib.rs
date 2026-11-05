@@ -1,7 +1,7 @@
 //! Amounts far larger than the rest of their column: an extra digit or a lost decimal
 //! point ("35.13" read as "3513") makes a value tower over the others. Conservative:
 //! at least 8 amounts; values ≥ 100× the median that stand ≥ 10× above the rest (up to a
-//! tenth of the column, so two misreads in one column are both caught). A warning: a real
+//! tenth of the column, at least two, so two misreads in one column are both caught). A warning: a real
 //! large transfer is kept with one click ("keep the original").
 
 use check_common::cell_money;
@@ -48,10 +48,10 @@ impl Check for Outliers {
                 if median == 0 {
                     continue;
                 }
-                // The top k values (k up to a tenth of the column, at least one) that stand
-                // ≥ 10× above everything below them; the largest such k, so 3513 next to
-                // 35130 is caught too, while two real large transfers in a short column are not.
-                let k = (1..=(n / 10).max(1)).filter(|&k| sorted[n - k] >= 10 * sorted[n - k - 1]).max();
+                // The top k values (k up to a tenth of the column, and at least two even in
+                // a short column) that stand ≥ 10× above everything below them; the largest
+                // such k, so 3513 next to 35130 is caught too.
+                let k = (1..=(n / 10).max(2)).filter(|&k| sorted[n - k] >= 10 * sorted[n - k - 1]).max();
                 let Some(k) = k else { continue };
                 let floor = sorted[n - k].max(100 * median);
                 for (v, a) in vals.iter().filter(|x| x.1 >= floor) {
@@ -100,8 +100,16 @@ mod tests {
     }
 
     #[test]
+    fn two_outliers_in_a_short_column() {
+        // 9 rows: both misreads are caught (the cap used to be one below 20 rows).
+        let f = run(&["35.10", "12.00", "40.25", "3513", "18.75", "22.00", "9.99", "35130", "27.50"]);
+        let at: Vec<_> = f.iter().filter_map(|f| f.cell.as_deref()).collect();
+        assert_eq!(at, vec!["t0/r3/a", "t0/r7/a"]);
+    }
+
+    #[test]
     fn spread_out_statements_are_silent() {
-        assert!(run(&["35", "120", "40,000", "18", "250,000", "22", "9", "300", "27"]).is_empty(), "a big transfer next to another big one");
+        assert!(run(&["35", "120", "4,000", "18", "2,500", "22", "900", "300", "27"]).is_empty(), "spread out, nothing towers");
         assert!(run(&["35", "3513"]).is_empty(), "too few values to judge");
     }
 }

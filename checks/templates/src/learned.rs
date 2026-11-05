@@ -142,6 +142,7 @@ pub fn learn(doc: &Document) -> Vec<Template> {
             anchors: Vec::new(),
             columns,
             mirrored: t.mirrored,
+            last_used: 0,
         });
     }
     out
@@ -164,11 +165,34 @@ fn merge(old: &mut Template, new: Template) {
         cap_confusables(&mut o.confusables);
     }
     old.dir = new.dir;
+    old.last_used = old.last_used.max(new.last_used);
     old.mirrored |= new.mirrored;
     old.date_order = new.date_order;
     if new.currency.is_some() {
         old.currency = new.currency;
     }
+}
+
+/// An imported file's counts are someone else's history: at most this much each.
+pub const IMPORT_MAX_COUNT: u32 = 3;
+
+/// Merge an imported layout into the user's own: only what the user's lacks.
+fn merge_import(mine: &mut Template, theirs: Template) {
+    for (o, n) in mine.columns.iter_mut().zip(theirs.columns) {
+        for h in n.headers {
+            if !o.headers.contains(&h) && o.headers.len() < MAX_HEADERS {
+                o.headers.push(h);
+            }
+        }
+        for (k, v) in n.confusables {
+            o.confusables.entry(k).or_insert(v.min(IMPORT_MAX_COUNT));
+        }
+        cap_confusables(&mut o.confusables);
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The exported file: the template plus the schema id.
@@ -218,12 +242,18 @@ impl Store {
         v
     }
 
-    /// Save (or merge into) the stored template of the same layout. Atomic write.
-    pub fn save(&self, t: Template) -> Result<Template, StoreError> {
+    /// Save (or merge into) the stored template of the same layout. Atomic write. This is
+    /// a use of the layout on this PC: `last_used` is set to now.
+    pub fn save(&self, mut t: Template) -> Result<Template, StoreError> {
+        t.last_used = now();
+        self.write(t, merge)
+    }
+
+    fn write(&self, t: Template, merge_into: fn(&mut Template, Template)) -> Result<Template, StoreError> {
         let p = self.path(&t.id).ok_or_else(|| StoreError::NotATemplate("id".into()))?;
         let merged = match std::fs::read(&p).ok().and_then(|b| decode(&b).ok()) {
             Some(mut old) => {
-                merge(&mut old, t);
+                merge_into(&mut old, t);
                 old
             }
             None => t,
@@ -250,10 +280,20 @@ impl Store {
     /// Import a file the user picked: validated, then saved like a learned one.
     /// The id is recomputed from the content: a file cannot name (and so overwrite) one of
     /// the user's own layouts; one with the same layout merges into it like a learning.
+    ///
+    /// An import never overwrites the user's own values: a matching layout keeps its
+    /// roles, direction, date order, currency and counts; the file may only add headers
+    /// and confused pairs it lacks, each count capped at [`IMPORT_MAX_COUNT`].
     pub fn import(&self, bytes: &[u8]) -> Result<Template, StoreError> {
         let mut t = decode(bytes)?;
         t.id = template_fingerprint(&t);
-        self.save(t)
+        t.last_used = 0;
+        for c in &mut t.columns {
+            for n in c.confusables.values_mut() {
+                *n = (*n).min(IMPORT_MAX_COUNT);
+            }
+        }
+        self.write(t, merge_import)
     }
 
     pub fn delete(&self, id: &str) -> Result<(), StoreError> {
@@ -382,6 +422,7 @@ mod tests {
 
     #[test]
     fn store_save_merge_export_import_reset() {
+        let _g = crate::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tmp("store");
         let s = Store::open(&dir).unwrap();
         let saved = s.learn_from(&reviewed()).unwrap();
@@ -392,7 +433,7 @@ mod tests {
         let bytes = s.export(&saved[0].id).unwrap();
         let other = Store::open(tmp("other")).unwrap();
         let imported = other.import(&bytes).unwrap();
-        assert_eq!(imported, again[0]);
+        assert_eq!(imported, Template { last_used: 0, ..again[0].clone() }, "same layout; an import is not a use");
         // The check sees installed templates: the learned one matches its own layout.
         crate::install_learned(other.list());
         assert_eq!(crate::match_table(&reviewed().tables[0]).map(|t| t.id), Some(imported.id.clone()));
@@ -459,6 +500,45 @@ mod tests {
         let stored: Vec<_> = s.list();
         assert_eq!(stored.iter().find(|t| t.id == mine.id), Some(&mine), "my layout is untouched");
         assert_eq!(template_fingerprint(&mine), mine.id, "content id = learned id");
+        let _ = std::fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn import_never_overwrites_my_values() {
+        let s = Store::open(tmp("import-keep")).unwrap();
+        let mine = s.learn_from(&reviewed()).unwrap().remove(0);
+        let mut file = mine.clone();
+        file.currency = Some("USD".into());
+        file.date_order = DateOrder::Mdy;
+        file.dir = Dir::Ltr;
+        file.columns[3].confusables.insert("2>3".into(), 1_000_000);
+        file.columns[3].confusables.insert("5>6".into(), 999);
+        // Same id: same roles and first headers, so it matches my layout.
+        file.dir = mine.dir;
+        let got = s.import(&encode(&file).unwrap()).unwrap();
+        assert_eq!(got.id, mine.id);
+        assert_eq!((got.currency.as_deref(), got.date_order, got.dir), (Some("IQD"), DateOrder::Dmy, mine.dir), "mine kept");
+        assert_eq!(got.columns[3].confusables.get("2>3"), Some(&1), "my count kept");
+        assert_eq!(got.columns[3].confusables.get("5>6"), Some(&IMPORT_MAX_COUNT), "theirs capped");
+        assert_eq!(got.last_used, mine.last_used);
+        let _ = std::fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn long_headers_do_not_freeze_the_layout() {
+        let _g = crate::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut d = reviewed();
+        let long = "تفاصيل العملية ".repeat(10);
+        d.tables[0].columns[2].header = Some(long.clone());
+        let s = Store::open(tmp("long")).unwrap();
+        let a = s.learn_from(&d).unwrap().remove(0);
+        let b = s.learn_from(&d).unwrap().remove(0);
+        assert!(a.columns[2].headers[0].chars().count() <= crate::MAX_HEADER_CHARS);
+        assert_eq!(a.id, b.id);
+        assert_eq!(template_fingerprint(&a), a.id);
+        crate::install_learned(s.list());
+        assert_eq!(crate::match_table(&d.tables[0]).map(|t| t.id), Some(a.id));
+        crate::install_learned(Vec::new());
         let _ = std::fs::remove_dir_all(s.dir());
     }
 }
