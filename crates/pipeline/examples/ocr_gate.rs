@@ -201,6 +201,13 @@ struct PageResult {
 fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
     let truth: J = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{id}.json"))).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let img = image::open(dir.join(format!("{id}.png"))).map_err(|e| e.to_string())?.to_luma8();
+    // OCR_GATE_TURN=90|180|270: the same pages scanned sideways or upside down.
+    let img = match std::env::var("OCR_GATE_TURN").as_deref() {
+        Ok("90") => image::imageops::rotate90(&img),
+        Ok("180") => image::imageops::rotate180(&img),
+        Ok("270") => image::imageops::rotate270(&img),
+        _ => img,
+    };
     let dpi = truth["dpi"].as_u64().unwrap_or(300) as u32;
     let t0 = std::time::Instant::now();
     let src = Source { sha256: id.to_string(), kind: SourceKind::Scan, pages: 1, locked: false, name: Some(format!("{id}.png")) };

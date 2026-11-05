@@ -23,6 +23,16 @@ pub(crate) static REASONS: &[model::Reason] = &[
         en: "The “{slot}” reader is not available; some cells were not read",
     },
     model::Reason {
+        key: "pipe_page_turned",
+        ar: "الصفحة {page} ممسوحة بزاوية، فأُديرت {turn}° لقراءتها",
+        en: "Page {page} was scanned at an angle, so it was turned {turn}° to read it",
+    },
+    model::Reason {
+        key: "pipe_read_poor",
+        ar: "قُرئ القليل من الصفحة {page} مقارنة بما فيها من كتابة؛ راجعها مع الأصل",
+        en: "Little was read from page {page} compared with the writing on it; check it against the original",
+    },
+    model::Reason {
         key: "pipe_no_grid", ar: "لم يُعثر على جدول مسطّر في الصفحة {page}", en: "No ruled table was found on page {page}"
     },
     model::Reason {
@@ -355,7 +365,106 @@ fn text_order_score(t: &[PTable]) -> f32 {
     if n == 0 { 1.0 } else { ok as f32 / n as f32 }
 }
 
+/// Characters actually read from a page, in its tables and outside them.
+fn read_chars(o: &PageOut) -> usize {
+    let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+    let cells: usize = o.tables.iter().flat_map(|t| &t.rows).flat_map(|(_, cells)| cells).map(|c| visible(&c.raw)).sum();
+    cells + o.text.words.iter().map(|w| visible(&w.text)).sum::<usize>()
+}
+
+/// Far fewer characters read than glyphs on the page: it is sideways, or unreadable.
+fn read_too_little(chars: usize, glyphs: usize) -> bool {
+    glyphs >= MIN_GLYPHS && chars * 4 < glyphs
+}
+const MIN_GLYPHS: usize = 150;
+
+/// Characters read with confidence: a cell whose readers agree, text the readers were sure of.
+/// An upside-down page reads as plenty of characters (0, 1 and 8 survive it; 6 and 9 swap), so
+/// the number of characters alone cannot choose an angle.
+fn confident_chars(o: &PageOut) -> usize {
+    let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+    let digits = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
+    let cells: usize = o
+        .tables
+        .iter()
+        .flat_map(|t| &t.rows)
+        .flat_map(|(_, cells)| cells)
+        .filter(|c| c.reads.first().is_some_and(|r| r.p_min >= SURE) && c.reads.windows(2).all(|w| digits(&w[0].raw) == digits(&w[1].raw)))
+        .map(|c| visible(&c.raw))
+        .sum();
+    let words: usize = o.text.words.iter().map(|w| visible(&w.text)).sum();
+    let unclear = o.text.flags.iter().filter(|f| f.reason == "pipe_text_unclear").count();
+    let lines = text_lines(o).max(1);
+    cells + words * lines.saturating_sub(unclear) / lines
+}
+const SURE: f32 = 0.8;
+
+/// Lines of text outside tables (a block merges several; each was read and flagged on its own).
+fn text_lines(o: &PageOut) -> usize {
+    o.text.blocks.iter().map(|b| b.text.lines().filter(|l| !l.trim().is_empty()).count()).sum()
+}
+
+/// Most of what was read is in doubt: readers disagree or are unsure. The page may be upside down.
+fn mostly_doubtful(o: &PageOut) -> bool {
+    let cells: Vec<&PCell> = o.tables.iter().flat_map(|t| &t.rows).flat_map(|(_, c)| c).filter(|c| !c.raw.trim().is_empty()).collect();
+    let bad = cells.iter().filter(|c| c.reads.first().is_none_or(|r| r.p_min < SURE) || c.reads.windows(2).any(|w| w[0].raw.trim() != w[1].raw.trim())).count();
+    let unclear = o.text.flags.iter().filter(|f| f.reason == "pipe_text_unclear").count();
+    let (doubts, total) = (bad + unclear, cells.len() + text_lines(o));
+    total >= MIN_READS && doubts * 5 >= total * 2
+}
+const MIN_READS: usize = 8;
+
+/// A turn replaces the upright reading only when it is at least twice as sure.
+fn better_turn(upright: usize, turned: &[(u32, usize)]) -> Option<(u32, usize)> {
+    let best = turned.iter().copied().max_by_key(|t| t.1)?;
+    (best.1 >= 20 && best.1 >= upright * 2).then_some(best)
+}
+
+/// Read a page. A scan that yields far less than it holds is tried at the other three angles,
+/// because sideways text reads as fragments that can look like numbers; one that reads mostly in
+/// doubt is tried upside down, where digits still read as digits. Healthy pages pay only for
+/// counting their glyphs. The angles run one after another: they would multiply the peak memory.
 fn process_page(p: &PageData, mode: Mode) -> PageOut {
+    let t0 = std::time::Instant::now();
+    let first = process_upright(p, mode);
+    if !p.chars.is_empty() || model::engine(Slot::Text).is_none() {
+        return first;
+    }
+    let glyphs = layout::glyph_count(&p.image, p.dpi);
+    let angles: &[u32] = if read_too_little(read_chars(&first), glyphs) {
+        &[270, 90, 180]
+    } else if mostly_doubtful(&first) {
+        &[180]
+    } else {
+        return first;
+    };
+    let turn = |deg: u32| -> GrayImage {
+        match deg {
+            90 => image::imageops::rotate90(&p.image),
+            180 => image::imageops::rotate180(&p.image),
+            _ => image::imageops::rotate270(&p.image),
+        }
+    };
+    let upright = confident_chars(&first);
+    let (mut best, mut best_score, mut best_deg) = (first, upright, None);
+    for &deg in angles {
+        let o = process_upright(&PageData { i: p.i, dpi: p.dpi, image: turn(deg), chars: vec![] }, mode);
+        let score = confident_chars(&o);
+        if better_turn(upright, &[(deg, score)]).is_some() && score > best_score {
+            (best, best_score, best_deg) = (o, score, Some(deg));
+        }
+    }
+    if let Some(deg) = best_deg {
+        best.flags.push(Flag::new("pipeline", "pipe_page_turned").arg("page", p.i + 1).arg("turn", deg).info());
+    }
+    if read_too_little(read_chars(&best), glyphs) {
+        best.flags.push(Flag::new("pipeline", "pipe_read_poor").arg("page", p.i + 1).warn());
+    }
+    best.page.ms = t0.elapsed().as_millis() as u64;
+    best
+}
+
+fn process_upright(p: &PageData, mode: Mode) -> PageOut {
     let t0 = std::time::Instant::now();
     let text_layer = !p.chars.is_empty();
     let (mut tables, mut flags, mut image) = page_tables(p, mode, text_layer);
@@ -600,4 +709,26 @@ pub fn convert_with(pages: &[PageData], opts: &Options, harvest: bool) -> (Docum
     let (mut doc, images) = convert_base(pages, opts);
     let st = if harvest { crate::harvest::apply(&mut doc, &images) } else { Default::default() };
     (doc, images, st)
+}
+
+#[cfg(test)]
+mod orientation_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_page_that_read_far_too_little_is_retried() {
+        assert!(!read_too_little(0, MIN_GLYPHS - 1), "almost nothing on the page");
+        assert!(read_too_little(0, MIN_GLYPHS));
+        assert!(read_too_little(100, 1000));
+        assert!(!read_too_little(250, 1000));
+        assert!(!read_too_little(800, 1000));
+    }
+
+    #[test]
+    fn a_turn_must_read_at_least_twice_as_much() {
+        assert_eq!(better_turn(121, &[(270, 2274), (90, 608), (180, 146)]), Some((270, 2274)));
+        assert_eq!(better_turn(100, &[(270, 150), (90, 199), (180, 10)]), None, "not twice as sure");
+        assert_eq!(better_turn(0, &[(270, 5), (90, 3), (180, 0)]), None, "too little to mean anything");
+        assert_eq!(better_turn(10, &[]), None);
+    }
 }

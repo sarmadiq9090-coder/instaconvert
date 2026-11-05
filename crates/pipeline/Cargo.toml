@@ -18,6 +18,7 @@ ocr-common = { path = "../../engines/ocr-common" }
 linkme.workspace = true
 
 [dev-dependencies]
+linkme.workspace = true
 check-numbers = { path = "../../checks/numbers" }
 check-totals = { path = "../../checks/totals" }
 check-serials = { path = "../../checks/serials" }

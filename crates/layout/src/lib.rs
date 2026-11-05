@@ -147,6 +147,17 @@ fn lines_1d(proj: &[usize], thr: f64, min_gap: usize) -> (Vec<u32>, u32) {
     (groups.iter().map(|g| (g.iter().sum::<usize>() / g.len()) as u32).collect(), width)
 }
 
+/// How many glyph-sized blobs of ink a page holds: how much writing is on it, from pixels alone.
+/// Dots and specks are too small to count; ruling lines and pictures are too big.
+pub fn glyph_count(g: &GrayImage, dpi: u32) -> usize {
+    let (w, h) = (g.width() as usize, g.height() as usize);
+    if w == 0 || h == 0 {
+        return 0;
+    }
+    let (min, max) = ((dpi as usize / 60).max(3), (dpi as usize).max(30));
+    components(&binarize(g), w, h).iter().filter(|c| c[2].max(c[3]) >= min && c[2] <= max && c[3] <= max).count()
+}
+
 /// Detect ruled tables. Right-most table first (RTL reading order).
 pub fn detect(g: &GrayImage) -> Vec<Grid> {
     let (w, h) = (g.width() as usize, g.height() as usize);
