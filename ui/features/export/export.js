@@ -95,7 +95,8 @@ export async function openExport(id) {
   const have = available();
   let fmt = have.has(state.settings?.format) ? state.settings.format : FORMATS.find((f) => have.has(f.id))?.id;
   let review = state.settings?.review !== false;
-  const openCount = doc.summary.open;
+  // Unreviewed = open flags that need a decision; info notes never count (model Flag::is_open).
+  const openCount = orderFlags(doc).length;
   try {
     await modal((box, close) => {
       box.classList.add("ex-dlg");
