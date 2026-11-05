@@ -43,12 +43,17 @@ jobs:
       - run: cargo test --workspace
         env:
           PDFIUM_DIR: ${{ runner.temp }}/pdfium
+      - name: models (pinned, sha256-checked)
+        run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
       - run: cargo build --release -p app
       - shell: pwsh
         run: |
           Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
           # The release exe is a GUI-subsystem app: PowerShell does not record its exit code
           # unless we wait for the process explicitly.
+          $env:INSTACONVERT_MODELS_DIR = "${{ github.workspace }}/dist-models"
           $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
           Get-Content selftest.txt
           if ($p.ExitCode -ne 0) { exit 1 }

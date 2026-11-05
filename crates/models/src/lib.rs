@@ -90,8 +90,8 @@ pub static MANIFEST: &[Spec] = &[
     Spec {
         name: "indic-crnn",
         file: "indic_crnn_v1.onnx",
-        // Our own model (engines/indic-digits/train/crnn.py). PENDING: the integrator uploads
-        // this file as a release asset; until then CI seeds the cache from the build artefact.
+        // Our own model (engines/indic-digits/train/crnn.py), published on the `models-v1`
+        // release from the `models-release` branch (download sha256 checked 2026-11-05).
         url: "https://github.com/sarmadiq9090-coder/instaconvert/releases/download/models-v1/indic_crnn_v1.onnx",
         sha256: "f5120093edca3baa3cd81a7cbed1a0acdd45282eae0c3185704aac0c4518e4a7",
         size: 1_449_753,

@@ -63,6 +63,10 @@ jobs:
       - run: cargo test --workspace
         env:
           PDFIUM_DIR: ${{ runner.temp }}/pdfium
+      - name: models (pinned, sha256-checked)
+        run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
       - name: build release exe
         run: cargo build --release -p app
       - name: selftest
@@ -71,6 +75,7 @@ jobs:
           Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
           # The release exe is a GUI-subsystem app: PowerShell does not record its exit code
           # unless we wait for the process explicitly.
+          $env:INSTACONVERT_MODELS_DIR = "${{ github.workspace }}/dist-models"
           $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
           Get-Content selftest.txt
           if ($p.ExitCode -ne 0) { exit 1 }
@@ -82,3 +87,32 @@ jobs:
           name: instaconvert-portable-ci
           path: dist/*.zip
           retention-days: 7
+
+  # Held-out accuracy gate (ENGINEERING §7.4): synthetic scanned pages with held-out fonts,
+  # through the real pipeline and checks. Fails on any silent numeric error, any accuracy
+  # drop or any flag-rate rise against bench/gate/baseline-quick.json.
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: fonts and Python for the corpus generator
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-core fonts-dejavu-core fonts-freefont-ttf fonts-liberation fonts-crosextra-carlito libfribidi0 libraqm0
+          python3 -m pip install --quiet pillow numpy
+      - name: models (pinned, sha256-checked)
+        run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ runner.temp }}/models
+      - name: quick gate
+        run: cargo xtask bench --quick
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ runner.temp }}/models
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accuracy-quick
+          path: target/bench/accuracy-quick.json
+          retention-days: 30
