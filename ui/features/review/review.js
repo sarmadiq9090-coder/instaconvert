@@ -50,14 +50,21 @@ function targetOf(f) {
   return c.split("/").length === 3 ? { kind: "cell", ref: c } : { kind: "table", id: c };
 }
 const isCellFlag = (f) => targetOf(f)?.kind === "cell";
-function flagsAt(ref) { return doc.flags.filter((f) => f.cell === ref); }
-// One index per document version (the server returns a new object after every decision).
-let idx = { doc: null, open: [], byCell: new Map() };
+// One index per document version (the server returns a new object after every decision):
+// review order, flags by target, flag -> page, flag -> block, and each block's words.
+let idx = { doc: null };
+const push = (m, k, v) => (m.get(k) || m.set(k, []).get(k)).push(v);
 function index() {
   if (idx.doc !== doc) {
-    const open = orderFlags(doc), byCell = new Map();
-    for (const f of open) if (f.cell) (byCell.get(f.cell) || byCell.set(f.cell, []).get(f.cell)).push(f);
-    idx = { doc, open, byCell };
+    const { words, wordBlock } = blockWords();
+    idx = { doc, open: orderFlags(doc), byCell: new Map(), page: new Map(), block: new Map(), byBlock: new Map(), words, wordBlock };
+    for (const f of idx.open) {
+      if (f.cell) push(idx.byCell, f.cell, f);
+      idx.page.set(f.id, pageOfFlag(f));
+      const bi = blockOfFlag(f);
+      idx.block.set(f.id, bi);
+      if (bi >= 0) push(idx.byBlock, bi, f);
+    }
   }
   return idx;
 }
@@ -128,15 +135,41 @@ function cropOf(f) {
   if (tg?.kind === "word") { const w = wordOf(f); return f.crop_ref || (w ? { page: tg.page, bbox: w.bbox } : null); }
   return f.crop_ref || fieldOf(f)?.crop_ref || null;
 }
-/** The block that shows a word flag (or a document-level flag with a crop). */
-function blockOf(f) {
+const TEXT_BLOCK = (b) => !["stamp", "image", "table"].includes(b.kind) && b.bbox;
+const inside = (w, b) => { const cx = w[0] + w[2] / 2, cy = w[1] + w[3] / 2; return cx >= b[0] && cx < b[0] + b[2] && cy >= b[1] && cy < b[1] + b[3]; };
+/** Each text block's words (page word indices, in logical order): a word belongs to the first
+ *  block of its page that holds its box's centre. Never matched by text. */
+function blockWords() {
+  const words = new Map(), wordBlock = new Map();
+  (doc.blocks || []).forEach((b, bi) => {
+    if (!TEXT_BLOCK(b)) return;
+    const ws = [];
+    (pageOf(b.page)?.words || []).forEach((w, i) => {
+      const key = `${b.page}/${i}`;
+      if (!wordBlock.has(key) && w.bbox && inside(w.bbox, b.bbox)) { wordBlock.set(key, bi); ws.push(i); }
+    });
+    words.set(bi, ws);
+  });
+  return { words, wordBlock };
+}
+/** The block that shows a word flag (by the word's own box), or a document-level flag with a crop. */
+function blockOfFlag(f) {
   const tg = targetOf(f);
-  if (tg && tg.kind !== "word") return -1;
+  if (tg?.kind === "word") return idx.wordBlock?.get(`${tg.page}/${tg.i}`) ?? -1;
+  if (tg) return -1;
   const cr = cropOf(f);
   if (!cr) return -1;
   return (doc.blocks || []).findIndex((b) => b.page === cr.page && b.bbox && overlap(b.bbox, cr.bbox));
 }
+function blockOf(f) {
+  const ix = index();
+  return ix.block.has(f.id) ? ix.block.get(f.id) : blockOfFlag(f);
+}
 function flagPage(f) {
+  const ix = index();
+  return f?.id && ix.page.has(f.id) ? ix.page.get(f.id) : pageOfFlag(f);
+}
+function pageOfFlag(f) {
   if (isCellFlag(f)) {
     const l = locate(f.cell);
     if (l) { const tb = doc.tables[l.ti], row = dataRows(tb)[l.ri]; return row.cells.find((c) => c.col === tb.columns[l.ci]?.key)?.crop_ref?.page ?? row.page; }
@@ -322,29 +355,35 @@ const BLOCKS = ["letterhead", "heading", "ref_line", "paragraph", "signature", "
 export const fieldLabel = (k) => (FIELDS.includes(k) ? t(`fld_${k}`) : k);
 const NUMLIKE = /^[-+]?[\d٠-٩][\d٠-٩.,٫٬/\s-]*$/;
 
-/** Block text with its flagged words (pin + amber, anchoring the card) and fixed words
- *  (final value, original kept in the tooltip) marked. */
-function marked(text, flags, ids, cur, fixedWords) {
+/** Block text with its flagged words (pin + amber, anchoring the card) and fixed words (final
+ *  value, original in the tooltip) marked by WORD INDEX: the block's words (by box) pair one to one
+ *  with its whitespace tokens. When they do not pair up, nothing is marked inside the text and the
+ *  block's flags and fixes go after it. */
+function marked(b, bi, flags, ids, cur) {
+  const text = b.text || "";
+  const words = pageOf(b.page)?.words || [];
+  const wi = index().words.get(bi) || NONE;
+  const byWord = new Map();
+  for (const f of flags) { const tg = targetOf(f); if (tg?.kind === "word" && tg.page === b.page && !byWord.has(tg.i)) byWord.set(tg.i, f); }
+  const flagEl = (f, txt) => h("mark", { class: `flagw${cur?.id === f.id ? " cur" : ""}`, "data-anchor": f.id, "data-word": targetOf(f).i, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, h("span", { class: "pin" }, n(ids.get(f.id))), h("bdi", {}, txt));
+  const fixedEl = (w) => h("span", { class: "fixedw", title: `${t("rv_original")}: ${w.fix.original}` }, h("bdi", {}, w.fix.raw));
+  const parts = text.split(/(\s+)/);
+  const nTok = parts.filter((x) => x && !/^\s+$/.test(x)).length;
   const out = [];
-  const marks = [
-    ...flags.map((f) => ({ f, w: wordOf(f)?.text || "" })),
-    ...fixedWords.map((w) => ({ fixed: w, w: w.text })),
-  ].filter((m) => m.w && text.includes(m.w));
-  let rest = text;
-  for (;;) {
-    let best = null;
-    for (const m of marks) { const i = rest.indexOf(m.w); if (i >= 0 && (!best || i < best[0])) best = [i, m]; }
-    if (!best) break;
-    const [i, m] = best;
-    out.push(rest.slice(0, i));
-    if (m.f) out.push(h("mark", { class: `flagw${cur?.id === m.f.id ? " cur" : ""}`, "data-anchor": m.f.id, onclick: (e) => { e.stopPropagation(); selectFlag(m.f); } }, h("span", { class: "pin" }, n(ids.get(m.f.id))), h("bdi", {}, m.w)));
-    else out.push(h("span", { class: "fixedw", title: `${t("rv_original")}: ${m.fixed.fix.original}` }, h("bdi", {}, m.fixed.fix.raw)));
-    rest = rest.slice(i + m.w.length);
-    marks.splice(marks.indexOf(m), 1);
+  const placed = new Set();
+  if (wi.length && wi.length === nTok) {
+    let k = 0;
+    for (const tok of parts) {
+      if (!tok || /^\s+$/.test(tok)) { out.push(tok); continue; }
+      const i = wi[k++], f = byWord.get(i), w = words[i];
+      if (f) { out.push(flagEl(f, tok)); placed.add(f.id); } else if (w?.fix) out.push(fixedEl(w)); else out.push(tok);
+    }
+  } else {
+    out.push(text);
+    for (const i of wi) { const w = words[i]; if (w?.fix && !byWord.has(i)) out.push(" ", fixedEl(w)); }
   }
-  out.push(rest);
-  // A flag whose word is not in the text still gets a pin at the end of its block.
-  for (const f of flags) if (!out.some((x) => x?.dataset?.anchor === f.id)) out.push(" ", h("button", { class: "pin flagw-pin", "data-anchor": f.id, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, n(ids.get(f.id))));
+  // A flag not placed in the text gets its pin at the end of its block.
+  for (const f of flags) if (!placed.has(f.id)) out.push(" ", h("button", { class: "pin flagw-pin", "data-anchor": f.id, onclick: (e) => { e.stopPropagation(); selectFlag(f); } }, n(ids.get(f.id))));
   return out;
 }
 
@@ -370,7 +409,7 @@ function renderDoc() {
   }
   (doc.blocks || []).forEach((b, bi) => {
     const kind = BLOCKS.includes(b.kind) ? b.kind : "paragraph";
-    const fl = openFlags().filter((f) => blockOf(f) === bi);
+    const fl = index().byBlock.get(bi) || NONE;
     const el = h("div", { class: `blk ${kind} al-${b.align || "start"}${els.selBlock === bi ? " on" : ""}`, onclick: () => { els.selBlock = bi; for (const x of els.docv.querySelectorAll(".blk.on")) x.classList.remove("on"); el.classList.add("on"); if (b.page !== page) showPage(b.page); else drawBoxes(); } });
     if (kind === "stamp" || kind === "image") {
       const box = h("span", { class: "blk-img", title: t(`blk_${kind}`) }, t(`blk_${kind}`));
@@ -383,8 +422,7 @@ function renderDoc() {
       el.append(h("button", { class: "btn", onclick: () => { paneView = "table"; renderPane(); } }, h("span", { html: icon("table") }), " ", t("rv_open_table", { rows: t("rv_rows", { n: n(tb ? dataRows(tb).length : 0) }) })));
     } else {
       el.setAttribute("dir", "auto");
-      const fixedWords = (pageOf(b.page)?.words || []).filter((w) => w.fix && b.bbox && overlap(w.bbox, b.bbox));
-      el.append(...marked(b.text || "", fl, ids, cur, fixedWords));
+      el.append(...marked(b, bi, fl, ids, cur));
     }
     els.docv.append(el);
   });
@@ -714,7 +752,7 @@ function diffDigits(a, b, el) {
 
 /** Words of the page that fall inside a crop (for a block flag's "original"). */
 function wordsAt(cr) {
-  return (doc.pages[cr?.page]?.words || []).filter((w) => overlap(w.bbox, cr.bbox)).map((w) => w.text);
+  return (pageOf(cr?.page)?.words || []).filter((w) => overlap(w.bbox, cr.bbox)).map((w) => w.text);
 }
 
 function placeFly() {
@@ -806,6 +844,15 @@ async function post(body) {
   return api.post(`/docs/${id}/decide`, body);
 }
 
+/** One server change at a time: a key pressed while one is in flight does nothing. */
+let busy = false;
+async function once(fn) {
+  if (busy) return false;
+  busy = true;
+  try { return await fn(); } finally { busy = false; }
+}
+const targetOfId = (fid) => doc.flags.find((x) => x.id === fid)?.cell ?? null;
+
 /** After a decision, go to the flag that followed it in review order (not "the cell's next flag"). */
 function advanceFrom(order, pos) {
   const open = new Map(openFlags().map((f) => [f.id, f]));
@@ -816,11 +863,13 @@ function advanceFrom(order, pos) {
   if (open.size) goToFlag(openFlags()[0]); else { selFlag = null; placeFly(); renderMatch(); }
 }
 
-async function decide(flag, action, raw) {
+function decide(flag, action, raw) { return once(() => decideNow(flag, action, raw)); }
+async function decideNow(flag, action, raw) {
   const order = openFlags().map((f) => f.id), pos = Math.max(0, order.indexOf(flag));
+  const target = targetOfId(flag);
   try {
     doc = await post({ flag, action, raw });
-    undo.push({ flags: [flag], action, raw });
+    undo.push({ flags: [flag], action, raw, target });
     redo.length = 0;
     selFlag = null;
     refresh();
@@ -850,7 +899,8 @@ async function resync(e) {
   refresh();
 }
 
-async function undoLast() {
+function undoLast() { return once(undoNow); }
+async function undoNow() {
   const last = undo.pop();
   if (!last) return;
   try {
@@ -861,13 +911,37 @@ async function undoLast() {
     return;
   }
   redo.push(last);
-  const loc = locate(doc.flags.find((f) => f.id === last.flags[0])?.cell);
   cardHidden = false;
-  if (loc) { focus = loc; anchor = null; }
   refresh();
-  if (loc) showPage(focusedPage() ?? page);
+  revealUndone(last);
 }
-async function redoLast() {
+/** Ctrl+Z: the undone flag becomes the selected one (card and Enter act on it), in whichever view
+ *  shows it. Undoing a user edit removes its flag: then its target is shown, with nothing selected. */
+function revealUndone(last) {
+  const f = doc.flags.find((x) => x.id === last.flags[0] && x.status === "open");
+  if (f) { goToFlag(f); return; }
+  const target = last.target;
+  const tg = targetOf({ cell: target });
+  if (!tg) return;
+  if (tg.kind === "cell") {
+    const loc = locate(target);
+    if (!loc) return;
+    if (paneView !== "table") { paneView = "table"; renderPane(); }
+    if (filter !== "all" && !visibleRows(loc.ti).includes(loc.ri)) { filter = "all"; paintHeader(); renderGrid(); }
+    setFocus(loc);
+    renderMatch();
+  } else if (tg.kind === "field" || tg.kind === "word") {
+    selFlag = null;
+    docSel = target;
+    if (hasDocView() && paneView !== "doc") { paneView = "doc"; renderPane(); } else renderDoc();
+    const p = tg.kind === "word" ? tg.page : (doc.fields || []).find((x) => x.key === tg.key)?.crop_ref?.page;
+    if (p !== undefined && p !== null && p !== page) showPage(p); else drawBoxes();
+    placeFly();
+    renderMatch();
+  }
+}
+function redoLast() { return once(redoNow); }
+async function redoNow() {
   const r = redo.pop();
   if (!r) return;
   try {
@@ -932,16 +1006,20 @@ function move(dr, dc, extend) {
  *  both keep the original and are undoable (Reopen). */
 function commitEdit(target, raw) {
   const cur = currentFlag();
-  const fl = (cur?.cell === target ? cur : null) || openAt(target)[0] || flagsAt(target).find((x) => x.check !== "user") || flagsAt(target)[0];
+  const fl = (cur?.cell === target ? cur : null) || openAt(target)[0];
+  // Re-editing a decided flag would make its undo wipe the fix accepted before: a user edit
+  // is a flag of its own instead.
   return fl ? decide(fl.id, "edit", raw) : userEdit(target, raw);
 }
 
-async function userEdit(target, raw) {
+function userEdit(target, raw) { return once(() => userEditNow(target, raw)); }
+async function userEditNow(target, raw) {
   try {
+    const before = new Set(doc.flags.map((x) => x.id));
     const r = await api.post(`/docs/${id}/user-edit`, { target, raw });
     doc = r.doc ?? r;
-    const uf = doc.flags.find((x) => x.check === "user" && x.cell === target);
-    if (uf) { undo.push({ flags: [uf.id], action: "edit", raw }); redo.length = 0; }
+    const uf = doc.flags.find((x) => x.check === "user" && x.cell === target && !before.has(x.id));
+    if (uf) { undo.push({ flags: [uf.id], action: "edit", raw, target }); redo.length = 0; }
     refresh();
     return true;
   } catch (e) {
@@ -1011,15 +1089,20 @@ async function acceptAll() {
       h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, t("common_cancel")), h("button", { class: "btn ok", autofocus: true, onclick: () => close(true) }, t("rv_accept"))));
   });
   if (!ok) return;
-  try {
-    const r = await api.post(`/docs/${id}/accept-all`, { check: fl.check, reason: fl.reason });
-    doc = r.doc;
-    undo.push({ flags: same.map((f) => f.id), action: "accept" });
-    redo.length = 0;
-    toast(t("rv_accepted_n", { n: n(r.accepted) }));
-    refresh();
-    nextFlag(1, true);
-  } catch (e) { toast(e.message, true); }
+  await once(async () => {
+    try {
+      const r = await api.post(`/docs/${id}/accept-all`, { check: fl.check, reason: fl.reason });
+      doc = r.doc;
+      // Undo reopens exactly the flags the server accepted: its list, or (older servers that send
+      // a count) the ones it now reports as accepted.
+      const ids = Array.isArray(r.accepted) ? r.accepted.map(String)
+        : same.map((f) => f.id).filter((fid) => doc.flags.find((x) => x.id === fid)?.status === "accepted");
+      if (ids.length) { undo.push({ flags: ids, action: "accept", target: targetOfId(ids[0]) }); redo.length = 0; }
+      toast(t("rv_accepted_n", { n: n(ids.length) }));
+      refresh();
+      nextFlag(1, true);
+    } catch (e) { toast(e.message, true); }
+  });
 }
 
 function copyText(s) {
