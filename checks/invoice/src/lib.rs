@@ -9,7 +9,7 @@
 use check_common::{cell_money, clean_money, column_sum, currency, field, field_flag, field_money, field_raw};
 use linkme::distributed_slice;
 use model::walk::display_text;
-use model::{CHECKS, CellRef, Check, Document, Flag, Money, Reason, Role, RowKind};
+use model::{CHECKS, CellRef, Check, Document, Field, Flag, Money, Reason, Role, RowKind};
 use numparse::parse_date;
 
 pub struct Invoice;
@@ -51,6 +51,16 @@ static REASONS: &[Reason] = &[
         ar: "الضريبة «{raw}» لا تساوي {rate}٪ من المجموع قبل الضريبة = {expected}",
         en: "The VAT “{raw}” is not {rate}% of the subtotal = {expected}",
     },
+    Reason {
+        key: "inv_field_unreadable",
+        ar: "تعذّرت قراءة «{raw}» في الفاتورة؛ لم نتحقق مما يعتمد عليه",
+        en: "Could not read “{raw}” on the invoice; what depends on it was not checked",
+    },
+    Reason {
+        key: "inv_unchecked",
+        ar: "لم نتحقق من «{raw}»: قيمة يعتمد عليها غير مقروءة ({why})",
+        en: "“{raw}” was not checked: a value it depends on could not be read ({why})",
+    },
     Reason { key: "inv_no_number", ar: "لم يُعثر على رقم الفاتورة", en: "The invoice number was not found" },
     Reason { key: "inv_no_date", ar: "لم يُعثر على تاريخ الفاتورة", en: "The invoice date was not found" },
     Reason { key: "inv_bad_date", ar: "تعذّرت قراءة تاريخ الفاتورة «{raw}»", en: "Could not read the invoice date “{raw}”" },
@@ -84,6 +94,22 @@ fn rate_of(raw: &str) -> Option<Money> {
     clean_money(s.trim(), Some("ANY"))
 }
 
+/// The sum of the line totals over every line table.
+#[derive(Debug, Clone, Copy)]
+enum Sum {
+    NoTable,
+    /// Some table's totals could not be added up: nothing after it counts.
+    Unreadable,
+    Value(Money),
+}
+
+/// A money field: not printed, printed but unreadable, or read.
+enum Fld<'a> {
+    Absent,
+    Unreadable(&'a Field),
+    Value(&'a Field, Money),
+}
+
 pub fn is_invoice(doc: &Document) -> bool {
     doc.fields.iter().any(|f| f.key.starts_with("invoice_") || matches!(f.key.as_str(), "subtotal" | "vat" | "vat_rate"))
         || doc.tables.iter().any(|t| t.column(Role::Quantity).is_some() && t.column(Role::UnitPrice).is_some())
@@ -102,7 +128,7 @@ impl Check for Invoice {
             return out;
         }
         let cur = currency(doc);
-        let mut lines_sum: Option<Money> = None;
+        let mut lines_sum = Sum::NoTable;
         for t in &doc.tables {
             let (Some(q), Some(p), Some(a)) = (t.column(Role::Quantity), t.column(Role::UnitPrice), t.column(Role::Amount)) else { continue };
             let tax = t.column(Role::Tax);
@@ -161,48 +187,80 @@ impl Check for Invoice {
                 };
                 out.push(Flag::new("invoice", "inv_vat_lines").on_table(&t.id).arg("rates", list.join("، ")).warn());
             }
+            // An unreadable table poisons the sum for good: a later table never restarts it.
             lines_sum = match (lines_sum, column_sum(t, Role::Amount)) {
-                (None, s) => s,
-                (Some(a), Some(b)) => a.checked_add(b).ok(),
-                (Some(_), None) => None,
+                (Sum::Unreadable, _) | (_, None) => Sum::Unreadable,
+                (Sum::NoTable, Some(b)) => Sum::Value(b),
+                (Sum::Value(a), Some(b)) => a.checked_add(b).map_or(Sum::Unreadable, Sum::Value),
             };
         }
-        let sub = field(doc, "subtotal");
-        let vat = field(doc, "vat");
-        let total = field(doc, "total");
-        let sv = sub.and_then(|f| field_money(f, cur));
-        let vv = vat.and_then(|f| field_money(f, cur));
-        if let (Some(f), Some(s), Some(l)) = (sub, sv, lines_sum)
-            && !s.same_value(l)
-        {
-            out.push(
+        let read = |key: &str| match field(doc, key) {
+            None => Fld::Absent,
+            Some(f) => match field_money(f, cur) {
+                Some(m) => Fld::Value(f, m),
+                None => Fld::Unreadable(f),
+            },
+        };
+        let (sub, vat, total) = (read("subtotal"), read("vat"), read("total"));
+        // A money field we cannot read is a flag of its own…
+        for f in [&sub, &vat, &total] {
+            if let Fld::Unreadable(f) = f {
+                out.push(field_flag("invoice", "inv_field_unreadable", f));
+            }
+        }
+        // …and so is every comparison it (or an unreadable line table) stops.
+        let unchecked = |f: &Field, why: &str| field_flag("invoice", "inv_unchecked", f).arg("why", why);
+        match (&sub, lines_sum) {
+            (Fld::Value(f, s), Sum::Value(l)) if !s.same_value(l) => out.push(
                 field_flag("invoice", "inv_subtotal", f)
                     .arg("expected", numparse::show_like(field_raw(f), l))
                     .impact(s.checked_sub(l).map(|d| d.minor_string()).unwrap_or_default()),
-            );
+            ),
+            (Fld::Value(f, _), Sum::Unreadable) => out.push(unchecked(f, "lines")),
+            _ => {}
         }
-        if let (Some(f), Some(tv)) = (total, total.and_then(|f| field_money(f, cur))) {
+        // The base of the total: the subtotal if printed, else the lines.
+        let base: Result<Option<Money>, &str> = match (&sub, lines_sum) {
+            (Fld::Value(_, s), _) => Ok(Some(*s)),
+            (Fld::Unreadable(_), _) => Err("subtotal"),
+            (Fld::Absent, Sum::Value(l)) => Ok(Some(l)),
+            (Fld::Absent, Sum::Unreadable) => Err("lines"),
+            (Fld::Absent, Sum::NoTable) => Ok(None),
+        };
+        if let Fld::Value(f, tv) = &total {
             // Subtotal + VAT; with no VAT line, the subtotal (or the lines) must be the total.
-            let expected = match (sv.or(lines_sum), vv) {
-                (Some(s), Some(v)) => s.checked_add(v).ok(),
-                (Some(s), None) if vat.is_none() => Some(s),
-                _ => None,
+            let expected = match (base, &vat) {
+                (Err(why), _) => Err(why),
+                (_, Fld::Unreadable(_)) => Err("vat"),
+                (Ok(Some(b)), Fld::Value(_, v)) => Ok(b.checked_add(*v).ok()),
+                (Ok(Some(b)), Fld::Absent) => Ok(Some(b)),
+                (Ok(None), _) => Ok(None),
             };
-            if let Some(e) = expected
-                && !e.same_value(tv)
-            {
-                out.push(
+            match expected {
+                Err(why) => out.push(unchecked(f, why)),
+                Ok(Some(e)) if !e.same_value(*tv) => out.push(
                     field_flag("invoice", "inv_total", f)
                         .arg("expected", numparse::show_like(field_raw(f), e))
                         .impact(tv.checked_sub(e).map(|d| d.minor_string()).unwrap_or_default()),
-                );
+                ),
+                _ => {}
             }
         }
-        if let (Some(f), Some(v), Some(s), Some(rate)) = (vat, vv, sv.or(lines_sum), field(doc, "vat_rate").and_then(|r| rate_of(field_raw(r))))
-            && let Some(e) = mul(s, rate).map(|m| Money::new(m.minor, m.scale + 2)).and_then(|m| round_to(m, v.scale))
-            && (e.checked_sub(v).map_or(true, |d| d.minor.abs() > 1))
+        if let Fld::Value(f, v) = &vat
+            && let Some(rf) = field(doc, "vat_rate")
         {
-            out.push(field_flag("invoice", "inv_vat_rate", f).arg("rate", rate).arg("expected", numparse::show_like(field_raw(f), e)));
+            match (rate_of(field_raw(rf)), base) {
+                (None, _) => out.push(field_flag("invoice", "inv_field_unreadable", rf)),
+                (_, Err(why)) => out.push(unchecked(f, why)),
+                (Some(rate), Ok(Some(s))) => {
+                    if let Some(e) = mul(s, rate).map(|m| Money::new(m.minor, m.scale + 2)).and_then(|m| round_to(m, v.scale))
+                        && e.checked_sub(*v).map_or(true, |d| d.minor.abs() > 1)
+                    {
+                        out.push(field_flag("invoice", "inv_vat_rate", f).arg("rate", rate).arg("expected", numparse::show_like(field_raw(f), e)));
+                    }
+                }
+                (Some(_), Ok(None)) => {}
+            }
         }
         match field(doc, "invoice_no") {
             Some(f) if field_raw(f).chars().any(|c| c.is_ascii_digit() || ('٠'..='٩').contains(&c)) => {}
@@ -262,6 +320,52 @@ mod tests {
         assert!(has("inv_vat_rate", Some("field/vat")));
         assert!(has("inv_no_number", Some("field/invoice_no")));
         assert!(has("inv_bad_date", Some("field/invoice_date")));
+    }
+
+    #[test]
+    fn unreadable_fields_stop_comparisons_with_a_flag() {
+        let lines: &[&[&str]] = &[&["ورق", "10", "5,000", "50,000", ""], &["حبر", "2", "25,000", "50,000", ""]];
+        let base = [("invoice_no", "INV-1"), ("invoice_date", "04/11/2026")];
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut f: Vec<(&str, &str)> = base.to_vec();
+            f.extend_from_slice(extra);
+            invoice(lines, &f)
+        };
+        // VAT unreadable: the total cannot be compared, and says so.
+        let r = with(&[("subtotal", "100,000"), ("vat", "15,0OO"), ("total", "115,000")]);
+        assert!(r.contains(&("inv_field_unreadable".into(), Some("field/vat".into()))), "{r:?}");
+        assert!(r.contains(&("inv_unchecked".into(), Some("field/total".into()))), "{r:?}");
+        // Subtotal unreadable: the total says so too.
+        let r = with(&[("subtotal", "1OO,000"), ("total", "100,000")]);
+        assert!(r.contains(&("inv_field_unreadable".into(), Some("field/subtotal".into()))));
+        assert!(r.contains(&("inv_unchecked".into(), Some("field/total".into()))));
+        // All readable and consistent: nothing.
+        assert!(with(&[("subtotal", "100,000"), ("vat", "15,000"), ("total", "115,000")]).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_table_is_not_forgotten_by_a_later_one() {
+        let ok = table(
+            "t1",
+            Shape::NoTotal,
+            &[("details", Role::Details), ("qty", Role::Quantity), ("price", Role::UnitPrice), ("amount", Role::Amount)],
+            &[&["حبر", "2", "25,000", "50,000"]],
+        );
+        let bad = table(
+            "t0",
+            Shape::NoTotal,
+            &[("details", Role::Details), ("qty", Role::Quantity), ("price", Role::UnitPrice), ("amount", Role::Amount)],
+            &[&["ورق", "10", "5,000", "5O,000"]],
+        );
+        let mut d = doc(vec![bad, ok]);
+        d.fields = [("invoice_no", "INV-1"), ("invoice_date", "04/11/2026"), ("subtotal", "50,000")]
+            .iter()
+            .map(|(k, v)| Field { key: (*k).into(), raw: (*v).into(), ..Default::default() })
+            .collect();
+        let r: Vec<_> = Invoice.run(&d).into_iter().map(|f| (f.reason, f.cell)).collect();
+        // The subtotal equals the later table alone; it used to pass.
+        assert!(r.contains(&("inv_unchecked".into(), Some("field/subtotal".into()))), "{r:?}");
+        assert!(!r.iter().any(|x| x.0 == "inv_subtotal"));
     }
 
     #[test]

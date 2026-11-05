@@ -54,6 +54,9 @@ enum Form {
     /// the dual construct (ألفا دينار = 2000); after a count it is the accusative that
     /// only follows 11–99 (أحد عشر ألفًا).
     Acc,
+    /// ألفاً، مليوناً with tanween written (U+064B, seen on the raw word before folding):
+    /// the accusative singular. Alone it is one (1000); after a count, 11–99 only.
+    AccOne,
     /// ألفان، ألفين، ألفي: two, by itself only.
     Dual,
     /// آلاف، ملايين: after 3–10 only (ثلاثة آلاف، مائة وثلاثة آلاف).
@@ -407,15 +410,22 @@ fn word_tok(w: &str) -> Option<Tok> {
 /// hyphenated tens ("twenty-one").
 fn tokens(word: &str, out: &mut Vec<Tok>) -> Option<()> {
     let w = fold(word.trim_matches(|c: char| matches!(c, '.' | '،' | ',' | ':' | '(' | ')' | '-' | '/' | '«' | '»' | '"')));
+    // Folding drops tanween, which is what tells «ألفاً» (one thousand, accusative) from
+    // «ألفا» (two thousand, construct dual): read it from the raw word.
+    let tanween = word.contains('\u{064B}');
+    let mark = |t: Tok| match t {
+        Tok::Scale { pow, form: Form::Acc } if tanween => Tok::Scale { pow, form: Form::AccOne },
+        t => t,
+    };
     if let Some(t) = word_tok(&w) {
-        out.push(t);
+        out.push(mark(t));
         return Some(());
     }
     if let Some(rest) = w.strip_prefix('و')
         && let Some(t) = word_tok(rest)
     {
         out.push(Tok::And);
-        out.push(t);
+        out.push(mark(t));
         return Some(());
     }
     if w.contains('-') {
@@ -435,7 +445,7 @@ type Num = (Tok, bool);
 /// is a teen/ten/unit, "unit و ten" (خمسة وعشرون), "ten unit" (twenty one), or "unit عشر"
 /// (ثلاثة عشر). English puts the ten first, Arabic the unit first; each only its own
 /// order. Returns (value, tokens used); anything else is not a group.
-fn group(t: &[Num], en: bool) -> Option<(u128, usize)> {
+fn group(t: &[Num], en: bool, after_scale: bool) -> Option<(u128, usize)> {
     let small = |i: usize| match t.get(i) {
         Some((Tok::Small(v), j)) => Some((*v, *j)),
         _ => None,
@@ -445,6 +455,8 @@ fn group(t: &[Num], en: bool) -> Option<(u128, usize)> {
     match (small(0), t.first()) {
         (Some((h, _)), _) if h >= 100 && h % 100 == 0 => (v, i) = (h, 1),
         (Some((d, _)), _) if (1..=9).contains(&d) && hundred_at(1) => (v, i) = (d * 100, 2),
+        // A bare "hundred" after a scale ("One Thousand Hundred") is not English: refused.
+        (_, Some((Tok::Hundred, _))) if en && after_scale => return None,
         (_, Some((Tok::Hundred, _))) => (v, i) = (100, 1),
         _ => {}
     }
@@ -517,7 +529,7 @@ fn value(toks: &[Tok], en: bool) -> Option<u128> {
         if after_scale && !en && !t[i].1 {
             return None;
         }
-        let (g, used) = group(&t[i..], en).map_or((None, 0), |(v, n)| (Some(v), n));
+        let (g, used) = group(&t[i..], en, after_scale).map_or((None, 0), |(v, n)| (Some(v), n));
         i += used;
         match t.get(i) {
             Some((Tok::Scale { pow, form }, _)) => {
@@ -529,7 +541,8 @@ fn value(toks: &[Tok], en: bool) -> Option<u128> {
                     // No count: "ألف" = one thousand, only first (or joined, in Arabic).
                     (Form::Plain, None) if !after_scale || !en => 1,
                     (Form::Acc, None) | (Form::Dual, None) => 2,
-                    (Form::Acc, Some(g)) if (11..=99).contains(&(g % 100)) => g,
+                    (Form::AccOne, None) => 1,
+                    (Form::Acc | Form::AccOne, Some(g)) if (11..=99).contains(&(g % 100)) => g,
                     (Form::Plural, Some(g)) if (3..=10).contains(&(g % 100)) => g,
                     _ => return None,
                 };
@@ -662,6 +675,12 @@ mod tests {
             ("مليون وألف", 1_001_000),
             ("مليون وواحد", 1_000_001),
             ("ألفان وخمسمائة", 2_500),
+            // Tanween written: the accusative singular, one thousand / million.
+            ("ألفاً", 1_000),
+            ("ألفًا", 1_000),
+            ("مليوناً", 1_000_000),
+            ("وقدره ألفاً دينار", 1_000),
+            ("خمسة عشر ألفاً", 15_000),
         ] {
             assert_eq!(r(w), Some((v, None)), "{w}");
         }
@@ -690,6 +709,9 @@ mod tests {
             "مليون واحد",
             "مليون ألف",
             "Million Thousand",
+            "One Thousand Hundred",
+            "One Million Hundred Dinars",
+            "ثلاثة ألفاً",
             "One Million Thousand",
             "ثلاثة ألفا",
             "خمسون آلاف",
