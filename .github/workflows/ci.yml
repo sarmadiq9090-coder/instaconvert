@@ -41,11 +41,7 @@ jobs:
           tool: cargo-deny@0.18
       - run: cargo deny check licenses bans sources
       # The Explorer menu DLL is its own workspace (packaging/shell-ext): same licence rules.
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: packaging/shell-ext/Cargo.toml
-          command: check licenses bans sources
-          command-arguments: --config deny.toml
+      - run: cargo deny --manifest-path packaging/shell-ext/Cargo.toml check --config deny.toml licenses bans sources
 
   linux:
     runs-on: ubuntu-latest
@@ -235,8 +231,8 @@ jobs:
       - name: fonts and Python for the corpus generator
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q fonts-noto-core fonts-dejavu-core fonts-freefont-ttf fonts-liberation fonts-crosextra-carlito libfribidi0 libraqm0
-          python3 -m pip install --quiet pillow numpy
+          sudo apt-get install -y -q fonts-noto-core fonts-dejavu-core fonts-freefont-ttf fonts-liberation fonts-crosextra-carlito libfribidi0 libraqm0 python3-numpy python3-pil
+          python3 -c "import numpy, PIL; from PIL import features; print('raqm', features.check('raqm'))"
       - name: models (pinned, sha256-checked)
         run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
         env:
