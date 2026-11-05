@@ -26,6 +26,8 @@ check-dates = { path = "../../checks/dates" }
 check-numbers = { path = "../../checks/numbers" }
 check-serials = { path = "../../checks/serials" }
 check-totals = { path = "../../checks/totals" }
+engine-indic-digits = { path = "../../engines/indic-digits" }
+engine-ppocr = { path = "../../engines/ppocr" }
 exporter-docx = { path = "../../exporters/docx" }
 exporter-images = { path = "../../exporters/images" }
 exporter-pdf-ocr = { path = "../../exporters/pdf-ocr" }

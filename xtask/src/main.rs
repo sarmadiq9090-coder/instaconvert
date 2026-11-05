@@ -21,7 +21,8 @@ fn main() -> ExitCode {
             owners(&base)
         }
         Some("lint") => lint(),
-        _ => Err("usage: cargo xtask sync [--check] | owners [--base <ref>] | lint".into()),
+        Some("bench") => bench(args.iter().any(|a| a == "--quick"), args.iter().any(|a| a == "--update-baseline")),
+        _ => Err("usage: cargo xtask sync [--check] | owners [--base <ref>] | lint | bench [--quick] [--update-baseline]".into()),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -194,6 +195,42 @@ fn git(args: &[&str]) -> Result<String, String> {
         return Err(String::from_utf8_lossy(&o.stderr).into_owned());
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+// ------------------------------------------------------------------ bench
+
+/// The held-out accuracy gate: generate the synthetic gate split (seeded, held-out fonts),
+/// run every page through the real pipeline and checks, and compare with the committed
+/// baseline (`bench/gate/baseline[-quick].json`). Fails on any silent numeric error, any
+/// accuracy drop or any flag-rate rise. Models must be present (`fetch-models core`, or
+/// `INSTACONVERT_MODELS_DIR`). Raising the baseline needs the owner's approval.
+fn bench(quick: bool, update: bool) -> Result<(), String> {
+    let r = root();
+    let out_dir = r.join("target").join("bench");
+    let corpus = out_dir.join(if quick { "corpus-quick" } else { "corpus" });
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    let mut generate = Command::new(py);
+    generate.arg("-I").arg(r.join("crates/pipeline/bench/gen_scan.py")).arg(&corpus).args(["--split", "gate"]);
+    if quick {
+        generate.arg("--quick");
+    }
+    let st = generate.current_dir(&r).status().map_err(|e| format!("{py}: {e}"))?;
+    if !st.success() {
+        return Err("corpus generation failed".into());
+    }
+    let baseline = r.join("bench/gate").join(if quick { "baseline-quick.json" } else { "baseline.json" });
+    let result = out_dir.join(if quick { "accuracy-quick.json" } else { "accuracy.json" });
+    let mut run = Command::new("cargo");
+    run.args(["run", "--release", "-q", "-p", "pipeline", "--example", "ocr_gate", "--"]).arg(corpus.join("gate")).arg("--out").arg(&result);
+    if baseline.is_file() && !update {
+        run.arg("--baseline").arg(&baseline);
+    }
+    let st = run.current_dir(&r).status().map_err(|e| e.to_string())?;
+    if update {
+        std::fs::copy(&result, &baseline).map_err(|e| e.to_string())?;
+        println!("bench: baseline replaced by {} (commit it only with the owner's approval)", result.display());
+    }
+    if st.success() { Ok(()) } else { Err(format!("accuracy gate failed (details in {})", result.display())) }
 }
 
 // ------------------------------------------------------------------ lint

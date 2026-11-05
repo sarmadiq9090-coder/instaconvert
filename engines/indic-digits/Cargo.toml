@@ -1,0 +1,21 @@
+[package]
+name = "engine-indic-digits"
+description = "Arabic-Indic digit readers: glyph kNN on font templates (A) and a tiny CRNN-CTC (B, ONNX)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+ort.workspace = true
+image.workspace = true
+linkme.workspace = true
+ocr-common = { path = "../ocr-common" }
+ab_glyph = "0.2"
+rayon.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+models = { path = "../../crates/models" }

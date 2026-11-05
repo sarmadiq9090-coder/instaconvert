@@ -1,7 +1,7 @@
 # Workspace members are globs: adding a crate never edits this file.
 [workspace]
 resolver = "3"
-members = ["crates/*", "checks/*", "exporters/*", "xtask"]  # engines/* joins when the first engine lands
+members = ["crates/*", "checks/*", "exporters/*", "engines/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

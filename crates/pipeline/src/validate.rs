@@ -85,3 +85,24 @@ pub fn revalidate(doc: &mut Document) {
     doc.flags = fresh;
     recompute_summary(doc);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::build::{doc, table};
+    use model::{Role, Shape};
+
+    #[test]
+    fn user_and_pipeline_flags_survive_revalidation() {
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["1,000"]])]);
+        let mut u = Flag::new("user", "user_note").on_table("t0");
+        u.id = "f7".into();
+        let mut p = Flag::new("pipeline", "pipe_text_unclear").on_table("t0");
+        p.id = "p0".into();
+        d.flags = vec![u.clone(), p.clone()];
+        revalidate(&mut d);
+        revalidate(&mut d);
+        assert!(d.flags.iter().any(|f| f.check == "user" && f.id == "f7" && f.is_open()));
+        assert!(d.flags.iter().any(|f| f.check == "pipeline" && f.id == "p0"));
+    }
+}

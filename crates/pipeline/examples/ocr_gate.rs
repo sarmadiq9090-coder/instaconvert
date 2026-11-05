@@ -1,0 +1,501 @@
+//! OCR accuracy gate on the synthetic scanned corpus (`bench/gen_scan.py`).
+//!
+//! ```sh
+//! python3 -I crates/pipeline/bench/gen_scan.py <corpus> --split gate [--quick]
+//! cargo run --release -p pipeline --example ocr_gate -- <corpus>/gate [--out accuracy.json] [--baseline old.json]
+//! ```
+//! Every page goes through the real `pipeline::convert` with the PP-OCR and Indic engines
+//! and every check linked. A cell is:
+//! - correct: the printed value, digit for digit (Arabic-Indic and Western compared as digits);
+//! - flagged: an open flag on that cell or on its row;
+//! - silent: wrong and not flagged. The gate fails on ANY silent numeric error, and (with a
+//!   baseline) on any accuracy drop or flag-rate rise in any category or language.
+//!
+//! Text cells are compared after Arabic normalisation (hamza forms, ة/ه, ى/ي, tatweel,
+//! diacritics) for scoring only; the document keeps exactly what was read.
+
+extern crate check_agreement;
+extern crate check_balance;
+extern crate check_completeness;
+extern crate check_dates;
+extern crate check_numbers;
+extern crate check_serials;
+extern crate check_totals;
+extern crate engine_indic_digits;
+extern crate engine_ppocr;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use model::{CellRef, Document, Mode, Role, RowKind, Source, SourceKind};
+use pipeline::{Options, PageData, convert};
+use rayon::prelude::*;
+use serde_json::{Value as J, json};
+
+#[derive(Default, Clone, Copy, Debug)]
+struct Tally {
+    cells: u64,
+    correct: u64,
+    correct_flagged: u64,
+    wrong_flagged: u64,
+    wrong_silent: u64,
+    /// Wrong cells caught only by a flag elsewhere on their row (e.g. a balance break).
+    row_covered: u64,
+    /// Text only: sum of character edit distances and of truth lengths (normalised).
+    edits: u64,
+    chars: u64,
+}
+
+impl Tally {
+    /// `flagged`: a flag on this cell (counts for the flag rate). `covered`: a flag on the
+    /// cell or its row (a wrong value under it is not silent).
+    fn add(&mut self, correct: bool, flagged: bool, covered: bool) {
+        self.cells += 1;
+        if !correct && !flagged && covered {
+            self.wrong_flagged += 1;
+            self.row_covered += 1;
+            return;
+        }
+        match (correct, flagged) {
+            (true, false) => self.correct += 1,
+            (true, true) => {
+                self.correct += 1;
+                self.correct_flagged += 1
+            }
+            (false, true) => self.wrong_flagged += 1,
+            (false, false) => self.wrong_silent += 1,
+        }
+    }
+    fn merge(&mut self, o: &Tally) {
+        self.cells += o.cells;
+        self.correct += o.correct;
+        self.correct_flagged += o.correct_flagged;
+        self.wrong_flagged += o.wrong_flagged;
+        self.wrong_silent += o.wrong_silent;
+        self.row_covered += o.row_covered;
+        self.edits += o.edits;
+        self.chars += o.chars;
+    }
+    fn json(&self) -> J {
+        let n = self.cells.max(1) as f64;
+        let flagged = self.correct_flagged + self.wrong_flagged;
+        let mut v = json!({
+            "cells": self.cells,
+            "correct": self.correct,
+            "accuracy": round4(self.correct as f64 / n),
+            "flagged": flagged,
+            "flag_rate": round4(flagged as f64 / n),
+            "wrong_flagged": self.wrong_flagged,
+            "silent_errors": self.wrong_silent,
+            "wrong_caught_by_row": self.row_covered,
+            // Share of cells accepted (not flagged) that are right.
+            "accepted_correct": round4((self.correct - self.correct_flagged) as f64 / (self.cells - flagged).max(1) as f64),
+        });
+        if self.chars > 0 {
+            v["cer"] = json!(round4(self.edits as f64 / self.chars as f64));
+        }
+        v
+    }
+}
+
+fn round4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+/// Digits and separators in a canonical Western form ("١٬٢٣٤٫٥" → "1,234.5").
+fn canon_num(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'))
+        .map(|c| match c {
+            '\u{0660}'..='\u{0669}' => char::from_u32('0' as u32 + (c as u32 - 0x0660)).unwrap_or(c),
+            '\u{06F0}'..='\u{06F9}' => char::from_u32('0' as u32 + (c as u32 - 0x06F0)).unwrap_or(c),
+            '\u{066C}' => ',',
+            '\u{066B}' => '.',
+            c => c,
+        })
+        .collect()
+}
+
+/// Arabic normalisation FOR COMPARISON ONLY.
+fn norm_text(s: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    for c in s.chars() {
+        let c = match c {
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ؤ' => 'و',
+            'ئ' => 'ي',
+            'ة' => 'ه',
+            'ى' => 'ي',
+            '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}' => continue,
+            c if c.is_whitespace() => ' ',
+            c => c.to_lowercase().next().unwrap_or(c),
+        };
+        if c == ' ' && out.last().is_none_or(|l| *l == ' ') {
+            continue;
+        }
+        out.push(c);
+    }
+    while out.last() == Some(&' ') {
+        out.pop();
+    }
+    out
+}
+
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+fn text_category(s: &str) -> &'static str {
+    let ar = s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+    let latin = s.chars().any(|c| c.is_ascii_alphabetic());
+    match (ar, latin) {
+        (true, true) => "mixed_text",
+        (true, false) => "arabic_text",
+        _ => "english_text",
+    }
+}
+
+fn role_of(key: &str) -> Role {
+    match key {
+        "serial" => Role::Serial,
+        "date" => Role::Date,
+        "details" => Role::Details,
+        "balance" => Role::Balance,
+        _ => Role::Amount,
+    }
+}
+
+struct PageResult {
+    id: String,
+    doc_type: String,
+    lang: String,
+    ms: u64,
+    /// category → tally
+    cats: BTreeMap<String, Tally>,
+    structure_errors: Vec<String>,
+    silent: Vec<String>,
+    /// Text cells: (correct, p_min of the read, "want | got").
+    text_p: Vec<(bool, f32, String)>,
+}
+
+fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
+    let truth: J = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{id}.json"))).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let img = image::open(dir.join(format!("{id}.png"))).map_err(|e| e.to_string())?.to_luma8();
+    let dpi = truth["dpi"].as_u64().unwrap_or(300) as u32;
+    let t0 = std::time::Instant::now();
+    let src = Source { sha256: id.to_string(), kind: SourceKind::Scan, pages: 1, locked: false, name: Some(format!("{id}.png")) };
+    let (doc, _) = convert(&[PageData { i: 0, dpi, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src });
+    let ms = t0.elapsed().as_millis() as u64;
+    let digits = truth["digits"].as_str().unwrap_or("western").to_string();
+    let mut r = PageResult {
+        id: id.into(),
+        doc_type: truth["doc_type"].as_str().unwrap_or("?").into(),
+        lang: truth["lang"].as_str().unwrap_or("?").into(),
+        ms,
+        cats: BTreeMap::new(),
+        structure_errors: vec![],
+        silent: vec![],
+        text_p: vec![],
+    };
+    score_doc(&doc, &truth, &digits, &mut r);
+    Ok(r)
+}
+
+fn flagged_cells(doc: &Document) -> (Vec<CellRef>, Vec<(String, String)>) {
+    let open: Vec<&model::Flag> = doc.flags.iter().filter(|f| f.is_open()).collect();
+    let cells = open.iter().filter_map(|f| f.cell_ref()).collect();
+    let rows = open.iter().filter_map(|f| f.cell_ref()).map(|c| (c.table, c.row)).collect();
+    (cells, rows)
+}
+
+fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
+    let (fcells, frows) = flagged_cells(doc);
+    let ttables = truth["tables"].as_array().cloned().unwrap_or_default();
+    if doc.tables.len() != ttables.len() {
+        r.structure_errors.push(format!("tables: got {} want {}", doc.tables.len(), ttables.len()));
+    }
+    let num_cat = if digits == "indic" { "indic_digits" } else { "western_digits" };
+    for (ti, tt) in ttables.iter().enumerate() {
+        let trows = tt["rows"].as_array().cloned().unwrap_or_default();
+        let keys: Vec<String> = tt["header"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        let Some(pt) = doc.tables.get(ti) else {
+            // Whole table missing: every value is lost; only "silent" if nothing says so.
+            let flagged = doc.flags.iter().any(|f| f.is_open());
+            for row in &trows {
+                for k in &keys {
+                    if row.get(k).and_then(J::as_str).is_some_and(|v| !v.is_empty()) {
+                        let cat = if k == "details" { text_category(row[k].as_str().unwrap_or("")) } else { num_cat };
+                        r.cats.entry(cat.into()).or_default().add(false, flagged, flagged);
+                    }
+                }
+            }
+            continue;
+        };
+        let data: Vec<&model::Row> = pt.rows.iter().filter(|x| x.kind == RowKind::Data).collect();
+        if data.len() != trows.len() {
+            r.structure_errors.push(format!("t{ti}: rows got {} want {}", data.len(), trows.len()));
+        }
+        // Truth column → predicted column key (by role, in order of appearance).
+        let mut used: Vec<String> = Vec::new();
+        let colmap: BTreeMap<String, Option<String>> = keys
+            .iter()
+            .map(|k| {
+                let header = tt["header"][k].as_str().unwrap_or("");
+                let role = pipeline::role_from_header(header).unwrap_or_else(|| role_of(k));
+                let c = pt.columns.iter().find(|c| c.role == role && !used.contains(&c.key)).map(|c| c.key.clone());
+                if let Some(c) = &c {
+                    used.push(c.clone());
+                } else {
+                    r.structure_errors.push(format!("t{ti}: no {role:?} column"));
+                }
+                (k.clone(), c)
+            })
+            .collect();
+        for (ri, trow) in trows.iter().enumerate() {
+            let prow = data.get(ri);
+            for k in &keys {
+                let Some(want) = trow.get(k).and_then(J::as_str) else { continue };
+                if want.is_empty() {
+                    continue;
+                }
+                let pcol = colmap.get(k).cloned().flatten();
+                let cell = prow.and_then(|p| pcol.as_ref().and_then(|c| p.cell(c)));
+                let got = cell.map(|c| c.raw.as_str()).unwrap_or("");
+                let (flagged, covered) = match (prow, &pcol) {
+                    (Some(p), Some(c)) => {
+                        let on_cell = fcells.iter().any(|f| f.table == pt.id && f.row == p.id && &f.col == c);
+                        (on_cell, on_cell || frows.iter().any(|(t, rr)| *t == pt.id && *rr == p.id))
+                    }
+                    // A lost row or column: covered only by a table-level flag.
+                    _ => {
+                        let t = doc.flags.iter().any(|f| f.is_open() && f.cell.as_deref().is_some_and(|c| c == pt.id || c.starts_with(&format!("{}/", pt.id))));
+                        (t, t)
+                    }
+                };
+                if k == "details" {
+                    let cat = text_category(want);
+                    let (a, b) = (norm_text(got), norm_text(want));
+                    let t = r.cats.entry(cat.into()).or_default();
+                    t.add(a == b, flagged, covered);
+                    let p = cell.and_then(|c| c.reads.first()).map_or(0.0, |x| x.p_min);
+                    r.text_p.push((a == b, p, format!("{want} | {got}")));
+                    t.edits += levenshtein(&a, &b) as u64;
+                    t.chars += b.len() as u64;
+                } else {
+                    // Money by value (341,000.0 = 341,000.00); dates and serials digit for digit.
+                    let money = |x: &str| numparse::parse_amount(x, numparse::CurrencyRules { decimals: 6 }).ok().map(|a| a.money);
+                    let ok = canon_num(got) == canon_num(want) || (role_of(k).is_money() && money(got).zip(money(want)).is_some_and(|(a, b)| a.same_value(b)));
+                    r.cats.entry(num_cat.into()).or_default().add(ok, flagged, covered);
+                    r.cats.entry(format!("{num_cat}/{k}")).or_default().add(ok, flagged, covered);
+                    if !ok && !covered {
+                        r.silent.push(format!("{} t{ti} r{ri} {k}: want {want:?} got {got:?}", r.id));
+                    }
+                }
+            }
+        }
+        // Printed total.
+        if let Some(want) = tt["total"]["amount"].as_str() {
+            let got = pt.printed_total.as_ref().map(|p| p.raw.as_str()).unwrap_or("");
+            let ok = canon_num(got) == canon_num(want);
+            let flagged = doc.flags.iter().any(|f| f.is_open() && f.cell.as_deref() == Some(pt.id.as_str()));
+            r.cats.entry(num_cat.into()).or_default().add(ok, flagged, flagged);
+            r.cats.entry(format!("{num_cat}/total")).or_default().add(ok, flagged, flagged);
+            if !ok && !flagged {
+                r.silent.push(format!("{} t{ti} total: want {want:?} got {got:?}", r.id));
+            }
+        }
+    }
+}
+
+const TAUS: [f64; 7] = [0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95];
+
+fn load_baseline(p: &Path) -> Option<J> {
+    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+}
+
+/// Regressions of `now` against `base` in every group (categories, languages, doc types).
+fn regressions(now: &J, base: &J) -> Vec<String> {
+    let mut out = Vec::new();
+    for group in ["categories", "languages", "doc_types"] {
+        let Some(b) = base[group].as_object() else { continue };
+        for (k, bv) in b {
+            let nv = &now[group][k];
+            let (na, ba) = (nv["accuracy"].as_f64().unwrap_or(0.0), bv["accuracy"].as_f64().unwrap_or(0.0));
+            let (nf, bf) = (nv["flag_rate"].as_f64().unwrap_or(1.0), bv["flag_rate"].as_f64().unwrap_or(1.0));
+            if na + 1e-9 < ba {
+                out.push(format!("{group}/{k}: accuracy {ba} -> {na}"));
+            }
+            if nf > bf + 1e-9 {
+                out.push(format!("{group}/{k}: flag rate {bf} -> {nf}"));
+            }
+            if let (Some(nc), Some(bc)) = (nv["cer"].as_f64(), bv["cer"].as_f64())
+                && nc > bc + 1e-9
+            {
+                out.push(format!("{group}/{k}: CER {bc} -> {nc}"));
+            }
+        }
+    }
+    out
+}
+
+/// Print one page's tables (raw + every read) and flags, for debugging readers.
+fn dump(dir: &Path, id: &str) -> ExitCode {
+    let img = match image::open(dir.join(format!("{id}.png"))) {
+        Ok(i) => i.to_luma8(),
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let src = Source { sha256: id.into(), kind: SourceKind::Scan, pages: 1, locked: false, name: None };
+    let (doc, imgs) = convert(&[PageData { i: 0, dpi: 300, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src });
+    if let Some(p) = std::env::var_os("DUMP_PAGE")
+        && let Some(i) = imgs.first()
+    {
+        let _ = i.save(p);
+    }
+    for t in &doc.tables {
+        println!("== {} {:?} cols {:?}", t.id, t.shape, t.columns.iter().map(|c| (c.key.as_str(), c.header.as_deref().unwrap_or(""))).collect::<Vec<_>>());
+        for r in &t.rows {
+            let cells: Vec<String> = r
+                .cells
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{}={:?} {:?} [{}]",
+                        c.col,
+                        c.raw,
+                        c.crop_ref.as_ref().map(|r| r.bbox).unwrap_or_default(),
+                        c.reads.iter().map(|x| format!("{}:{:?}@{:.2}", &x.reader[..6.min(x.reader.len())], x.raw, x.p_min)).collect::<Vec<_>>().join(" ")
+                    )
+                })
+                .collect();
+            println!("{} {:?} {}", r.id, r.kind, cells.join(" | "));
+        }
+        println!("total {:?}", t.printed_total.as_ref().map(|p| &p.raw));
+    }
+    for f in &doc.flags {
+        println!("flag {} {} {:?} {:?}", f.check, f.reason, f.cell, f.args);
+    }
+    ExitCode::SUCCESS
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let mut dir: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut baseline: Option<PathBuf> = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--out" => out = args.next().map(PathBuf::from),
+            "--baseline" => baseline = args.next().map(PathBuf::from),
+            "--dump" => {
+                let (Some(d), Some(id)) = (dir.clone(), args.next()) else { return ExitCode::from(2) };
+                return dump(&d, &id);
+            }
+            _ => dir = Some(PathBuf::from(a)),
+        }
+    }
+    let Some(dir) = dir else {
+        eprintln!("usage: ocr_gate <corpus/split> [--out accuracy.json] [--baseline old.json]");
+        return ExitCode::from(2);
+    };
+    let index: J = match std::fs::read_to_string(dir.join("index.json")).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+        Some(j) => j,
+        None => {
+            eprintln!("{}: no index.json (run gen_scan.py)", dir.display());
+            return ExitCode::from(2);
+        }
+    };
+    let ids: Vec<String> = index["pages"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let missing: Vec<&str> = [model::Slot::NumA, model::Slot::NumB, model::Slot::Text, model::Slot::IndicA, model::Slot::IndicB]
+        .iter()
+        .filter(|s| model::engine(**s).is_none())
+        .map(|_| "x")
+        .collect();
+    if !missing.is_empty() {
+        eprintln!("engines unavailable ({} slots): fetch models first (fetch-models core) and set INSTACONVERT_MODELS_DIR", missing.len());
+        return ExitCode::from(3);
+    }
+    let t0 = std::time::Instant::now();
+    let results: Vec<Result<PageResult, String>> = ids.par_iter().map(|id| score_page(&dir, id)).collect();
+    let mut cats: BTreeMap<String, Tally> = BTreeMap::new();
+    let mut langs: BTreeMap<String, Tally> = BTreeMap::new();
+    let mut types: BTreeMap<String, Tally> = BTreeMap::new();
+    let mut silent: Vec<String> = Vec::new();
+    let mut structure: Vec<String> = Vec::new();
+    let mut ms: Vec<u64> = Vec::new();
+    let mut errors = Vec::new();
+    let mut text_p: Vec<(bool, f32, String)> = Vec::new();
+    for r in results {
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+        };
+        ms.push(r.ms);
+        for (k, t) in &r.cats {
+            cats.entry(k.clone()).or_default().merge(t);
+            if !k.contains('/') {
+                // Numbers and text of a page count for its language (ar pages carry mixed text too).
+                langs.entry(r.lang.clone()).or_default().merge(t);
+                types.entry(r.doc_type.clone()).or_default().merge(t);
+            }
+        }
+        silent.extend(r.silent);
+        text_p.extend(r.text_p);
+        structure.extend(r.structure_errors.into_iter().map(|e| format!("{}: {e}", r.id)));
+    }
+    ms.sort_unstable();
+    let numeric_silent: u64 = cats.iter().filter(|(k, _)| k.ends_with("_digits")).map(|(_, t)| t.wrong_silent).sum();
+    let mut report = json!({
+        "measured": true,
+        "source": "crates/pipeline/examples/ocr_gate.rs on crates/pipeline/bench/gen_scan.py (synthetic only)",
+        "split": index["split"],
+        "pages": ms.len(),
+        "page_errors": errors,
+        "categories": cats.iter().map(|(k, t)| (k.clone(), t.json())).collect::<serde_json::Map<_, _>>(),
+        "languages": langs.iter().map(|(k, t)| (k.clone(), t.json())).collect::<serde_json::Map<_, _>>(),
+        "doc_types": types.iter().map(|(k, t)| (k.clone(), t.json())).collect::<serde_json::Map<_, _>>(),
+        "silent_numeric_errors": numeric_silent,
+        "silent_examples": silent.iter().take(30).collect::<Vec<_>>(),
+        "structure_errors": structure,
+        // For choosing pipeline::TAU_TEXT on the calib split: p_min of wrong text reads.
+        "text_wrong": text_p.iter().filter(|t| !t.0).map(|t| json!({"p": round4(f64::from(t.1)), "cell": t.2})).collect::<Vec<_>>(),
+        "text_right_p_below": TAUS.iter().map(|&th| json!({"tau": th, "right_flagged": text_p.iter().filter(|t| t.0 && f64::from(t.1) < th).count(), "wrong_unflagged": text_p.iter().filter(|t| !t.0 && f64::from(t.1) >= th).count()})).collect::<Vec<_>>(),
+        "ms_per_page": { "median": ms.get(ms.len() / 2), "max": ms.last(), "machine": "shared 4-core CI/VM, upper bound" },
+        "wall_s": t0.elapsed().as_secs_f64().round(),
+    });
+    let mut fail: Vec<String> = Vec::new();
+    if numeric_silent > 0 {
+        fail.push(format!("{numeric_silent} silent numeric errors"));
+    }
+    if !report["page_errors"].as_array().is_none_or(Vec::is_empty) {
+        fail.push("pages failed to load".into());
+    }
+    if let Some(b) = baseline.as_deref().and_then(load_baseline) {
+        fail.extend(regressions(&report, &b));
+    }
+    report["pass"] = json!(fail.is_empty());
+    report["failures"] = json!(fail);
+    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+    println!("{text}");
+    if let Some(o) = out
+        && let Err(e) = std::fs::write(&o, &text)
+    {
+        eprintln!("{}: {e}", o.display());
+        return ExitCode::FAILURE;
+    }
+    if fail.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

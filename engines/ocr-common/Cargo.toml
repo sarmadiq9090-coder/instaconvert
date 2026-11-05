@@ -1,0 +1,19 @@
+[package]
+name = "ocr-common"
+description = "Shared helpers for ONNX readers: runtime loading, session pool, crops, CTC decoding with alternatives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[package.metadata.instaconvert]
+# Library helper for engines/*: `cargo xtask sync` skips crates that say this.
+registers = false
+
+[dependencies]
+model.workspace = true
+models = { path = "../../crates/models" }
+ort.workspace = true
+image.workspace = true
+
+[lints]
+workspace = true

@@ -12,7 +12,7 @@ use numparse::{CurrencyRules, parse_amount};
 use rayon::prelude::*;
 
 use crate::read;
-use crate::roles::{Keywords, has_keyword, role_from_header};
+use crate::roles::{Keywords, has_keyword, near_keyword, role_from_header};
 use crate::text::cell_text;
 use crate::validate::{column_dmy, parse_value, revalidate};
 
@@ -30,11 +30,24 @@ pub(crate) static REASONS: &[model::Reason] = &[
         ar: "طبقة النص في الصفحة {page} غير سليمة؛ قُرئت الصفحة بالتعرف الضوئي",
         en: "The text layer on page {page} is broken; the page was read with OCR",
     },
+    model::Reason {
+        key: "pipe_text_unclear", ar: "النص «{raw}» غير واضح؛ قارنه بالأصل", en: "The text “{raw}” is unclear; compare it with the original"
+    },
+    model::Reason {
+        key: "pipe_text_stamp",
+        ar: "نص تحت ختم في الصفحة {page}: «{raw}»؛ لم يُخمَّن، قارنه بالأصل",
+        en: "Text under a stamp on page {page}: “{raw}”; not guessed, compare it with the original",
+    },
     model::Reason { key: "pipe_total_issue", ar: "المجموع المطبوع «{raw}» غير واضح", en: "The printed total “{raw}” is unclear" },
 ];
 
 #[linkme::distributed_slice(model::REASONS)]
 static PIPE_REASONS: &[model::Reason] = REASONS;
+
+/// Below this minimum character probability an OCR'd text cell is flagged.
+/// Calibrated on the synthetic calib split (ocr_gate `text_right_p_below`, 2026-11-05):
+/// 0.90 flags 25 of ~270 right cells and catches 4 of 7 wrong ones (dot confusions).
+pub const TAU_TEXT: f32 = 0.90;
 
 /// One page as delivered by the PDF/image stage.
 pub struct PageData {
@@ -59,6 +72,8 @@ struct PCell {
 
 struct PTable {
     page: u32,
+    /// Grid box on the page (for the table block).
+    bbox: [u32; 4],
     rtl: bool,
     roles: Vec<Role>,
     headers: Vec<Option<String>>,
@@ -69,6 +84,7 @@ struct PTable {
 }
 
 struct PageOut {
+    text: crate::blocks::PageText,
     page: Page,
     tables: Vec<PTable>,
     flags: Vec<Flag>,
@@ -209,12 +225,33 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                 *kind = RowKind::Subtotal;
             }
         }
-        if let Some((kind, cells)) = rows.iter_mut().rev().find(|(k, c)| *k == RowKind::Data && c.iter().any(|x| !x.raw.is_empty())) {
+        let amount_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money()));
+        if let Some(last) = rows.iter().rposition(|(k, c)| *k == RowKind::Data && c.iter().any(|x| !x.raw.is_empty())) {
+            let cells = &rows[last].1;
             let l: String = cells.iter().zip(&roles).filter(|(_, r)| !r.is_money()).map(|(c, _)| c.raw.as_str()).collect::<Vec<_>>().join(" ");
-            if has_keyword(&l, Keywords::TOTAL) {
+            // A total row: its label (tolerating one OCR slip), or, with no serial and no
+            // date, an amount that is exactly the sum of the rows above it.
+            let sums_up = || -> bool {
+                let Some(ai) = amount_col else { return false };
+                let ids_empty = cells.iter().zip(&roles).filter(|(_, r)| matches!(r, Role::Serial | Role::Date)).all(|(c, _)| c.raw.trim().is_empty());
+                let parse = |s: &str| parse_amount(s, CurrencyRules { decimals: 6 }).ok().filter(|a| a.issues.is_empty()).map(|a| a.money);
+                let Some(want) = parse(&cells[ai].raw) else { return false };
+                let mut sum = model::Money::default();
+                for (k, c) in &rows[..last] {
+                    if *k != RowKind::Data || c[ai].raw.trim().is_empty() {
+                        continue;
+                    }
+                    match parse(&c[ai].raw).and_then(|m| sum.checked_add(m).ok()) {
+                        Some(s) => sum = s,
+                        None => return false,
+                    }
+                }
+                ids_empty && last > 1 && sum.same_value(want)
+            };
+            if near_keyword(&l, Keywords::TOTAL) || sums_up() {
+                let (kind, cells) = &mut rows[last];
                 *kind = RowKind::Subtotal;
-                let i = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money()));
-                total = i.map(|i| (cells[i].raw.clone(), cells[i].bbox));
+                total = amount_col.map(|i| (cells[i].raw.clone(), cells[i].bbox));
             }
         }
         // Drop trailing fully empty rows (ruled but unused lines on the form).
@@ -228,7 +265,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         }
         let headers = if has_header { order.iter().map(|&c| Some(htext[c].clone()).filter(|s| !s.is_empty())).collect() } else { vec![None; order.len()] };
         let _ = mode;
-        out.push(PTable { page: p.i, rtl, roles, headers, rows, total, opening });
+        out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, rows, total, opening });
     }
     (out, flags, img)
 }
@@ -249,11 +286,27 @@ fn detect_digits(img: &GrayImage, p: &PageData, g: &Grid, order: &[usize], roles
             }
         }
     }
-    let score = |slot: Slot, d: Digits| -> usize {
-        let r = read::run(&[slot], p.i, p.dpi, img, &jobs, d);
-        r.by_cell.iter().filter(|v| v.first().is_some_and(|x| parse_amount(&x.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.is_empty()))).count()
+    // A script wins when its two readers agree on the digits of more cells. Two independent
+    // readers rarely agree on digits of the wrong script; parse success is not used because a
+    // misread separator must not hide the script (it is flagged later).
+    let digits_of = |s: &str| -> String { s.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect() };
+    let score = |a: Slot, b: Slot, d: Digits| -> usize {
+        let ra = read::run(&[a], p.i, p.dpi, img, &jobs, d);
+        let rb = read::run(&[b], p.i, p.dpi, img, &jobs, d);
+        ra.by_cell
+            .iter()
+            .zip(&rb.by_cell)
+            .filter(|(x, y)| match (x.first(), y.first()) {
+                (Some(x), Some(y)) => {
+                    let dx = digits_of(&x.raw);
+                    !dx.is_empty() && dx == digits_of(&y.raw)
+                }
+                _ => false,
+            })
+            .count()
     };
-    if score(Slot::IndicA, Digits::Indic) > score(Slot::NumA, Digits::Western) { Digits::Indic } else { Digits::Western }
+    let (si, sw) = (score(Slot::IndicA, Slot::IndicB, Digits::Indic), score(Slot::NumA, Slot::NumB, Digits::Western));
+    if si > sw { Digits::Indic } else { Digits::Western }
 }
 
 /// Text-layer quality: share of non-empty numeric cells that parse strictly.
@@ -289,8 +342,15 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
         }
         text_order = Some(TextOrder { score, fallback_ocr: fallback });
     }
+    let grids: Vec<[u32; 4]> = tables.iter().map(|t| t.bbox).collect();
+    let use_layer = text_layer && !text_order.as_ref().is_some_and(|t: &TextOrder| t.fallback_ocr);
+    let text = crate::blocks::page_text_blocks(p.i, p.dpi, &image, if use_layer { &p.chars } else { &[] }, &grids);
+    // A page of prose (a letter) has no table: that is not a problem to flag.
+    if text.any_text {
+        flags.retain(|f| f.reason != "pipe_no_grid");
+    }
     let page = Page { i: p.i, dpi: p.dpi, width: image.width(), height: image.height(), text_order, ms: t0.elapsed().as_millis() as u64, ..Default::default() };
-    PageOut { page, tables, flags, image }
+    PageOut { text, page, tables, flags, image }
 }
 
 fn col_keys(roles: &[Role]) -> Vec<String> {
@@ -314,10 +374,21 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
     let mut images = Vec::new();
     let mut segments: Vec<PTable> = Vec::new();
     let mut flags = Vec::new();
+    let mut blocks: Vec<model::Block> = Vec::new();
+    let mut fields: Vec<model::Field> = Vec::new();
     for o in outs {
-        doc.pages.push(o.page);
+        let mut page = o.page;
+        page.words = o.text.words;
+        doc.pages.push(page);
         images.push(o.image);
         flags.extend(o.flags);
+        flags.extend(o.text.flags);
+        blocks.extend(o.text.blocks);
+        for f in o.text.fields {
+            if !fields.iter().any(|x: &model::Field| x.key == f.key) {
+                fields.push(f);
+            }
+        }
         segments.extend(o.tables);
     }
     // Merge consecutive segments with the same column roles (a statement over several pages).
@@ -345,6 +416,15 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
             if si == last {
                 printed_total = seg.total.clone().map(|t| (t, seg.page));
             }
+            blocks.push(model::Block {
+                page: seg.page,
+                kind: model::BlockKind::Table,
+                text: String::new(),
+                bbox: Some(seg.bbox),
+                align: model::BlockAlign::Start,
+                table: Some(format!("t{ti}")),
+                crop_ref: Some(CropRef { page: seg.page, bbox: seg.bbox, sha256: None }),
+            });
             for (kind, cells) in seg.rows {
                 let id = format!("r{}", rows.len());
                 let cells = cells
@@ -416,8 +496,46 @@ pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>)
                 }
             }
         }
+        // Text the OCR is unsure of is flagged with its crop, never guessed (warn: it cannot
+        // change a number).
+        for r in &table.rows {
+            for (c, col) in r.cells.iter().zip(&table.columns) {
+                if matches!(col.role, Role::Details | Role::Other)
+                    && let Some(rd) = c.reads.first()
+                    && rd.reader != "text-layer"
+                    && !c.raw.trim().is_empty()
+                    && rd.p_min < TAU_TEXT
+                {
+                    let at = model::CellRef::new(&table.id, &r.id, &c.col);
+                    flags.push(Flag::new("pipeline", "pipe_text_unclear").at(&at).crop(c.crop_ref.as_ref()).arg("raw", &c.raw).warn());
+                }
+            }
+        }
         doc.tables.push(table);
     }
+    // Words of table cells (the searchable PDF needs every word with a box).
+    for t in &doc.tables {
+        for r in &t.rows {
+            for c in &r.cells {
+                if let Some(cr) = &c.crop_ref
+                    && !c.raw.trim().is_empty()
+                    && let (Some(img), Some(pg)) = (images.get(cr.page as usize), doc.pages.iter_mut().find(|p| p.i == cr.page))
+                {
+                    pg.words.extend(crate::blocks::words_in(img, &c.raw, cr.bbox));
+                }
+            }
+        }
+    }
+    let rtl = doc.tables.first().map_or_else(
+        || {
+            blocks.iter().filter(|b| b.text.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c))).count() * 2
+                >= blocks.iter().filter(|b| !b.text.is_empty()).count()
+        },
+        |t| t.dir == Dir::Rtl,
+    );
+    crate::blocks::sort_blocks(&mut blocks, rtl);
+    doc.blocks = blocks;
+    doc.fields = fields;
     doc.readers = readers.into_iter().map(|id| model::ReaderInfo { id, sha256: None }).collect();
     if matches!(opts.source.kind, SourceKind::Text) && doc.pages.iter().any(|p| p.text_order.as_ref().is_some_and(|t| t.fallback_ocr)) {
         doc.source.kind = SourceKind::Scan;
