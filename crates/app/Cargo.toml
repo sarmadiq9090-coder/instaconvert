@@ -27,6 +27,9 @@ check-numbers = { path = "../../checks/numbers" }
 check-serials = { path = "../../checks/serials" }
 check-totals = { path = "../../checks/totals" }
 exporter-docx = { path = "../../exporters/docx" }
+exporter-images = { path = "../../exporters/images" }
+exporter-pdf-ocr = { path = "../../exporters/pdf-ocr" }
+exporter-pptx = { path = "../../exporters/pptx" }
 exporter-txt = { path = "../../exporters/txt" }
 exporter-xlsx = { path = "../../exporters/xlsx" }
 # END GENERATED

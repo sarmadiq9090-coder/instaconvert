@@ -8,5 +8,8 @@ extern crate check_numbers;
 extern crate check_serials;
 extern crate check_totals;
 extern crate exporter_docx;
+extern crate exporter_images;
+extern crate exporter_pdf_ocr;
+extern crate exporter_pptx;
 extern crate exporter_txt;
 extern crate exporter_xlsx;

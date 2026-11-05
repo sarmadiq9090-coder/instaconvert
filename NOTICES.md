@@ -15,6 +15,8 @@ components below; each keeps its own licence. The portable package and the MSIX 
 | PaddleOCR PP-OCR models (detection, Arabic and multilingual recognition) | Apache-2.0, © PaddlePaddle Authors | https://github.com/PaddlePaddle/PaddleOCR; files pinned by sha256 in the model manifest |
 | IBM Plex Sans Arabic, IBM Plex Sans, IBM Plex Mono | SIL OFL 1.1, © IBM Corp. | `ui/core/fonts/` with `ui/core/fonts/OFL.txt` |
 | Noto Naskh Arabic | SIL OFL 1.1, © The Noto Project Authors | `ui/core/fonts/` with `ui/core/fonts/OFL.txt` |
+| Noto Naskh Arabic, Noto Sans (embedded in searchable PDFs) | SIL OFL 1.1, © The Noto Project Authors | `exporters/pdf-ocr/fonts/` with `OFL.txt` |
+| krilla (PDF writer) and its deps (pdf-writer, rustybuzz, skrifa…) | MIT OR Apache-2.0 | compiled in; https://github.com/LaurenzV/krilla |
 | Fluent UI System Icons | MIT, © Microsoft | `ui/core/icons.js` |
 | option-ext 0.2.0 (via wry → dirs) | MPL-2.0, used unmodified | source: https://crates.io/crates/option-ext, https://github.com/soc/option-ext |
 | Other Rust crates | MIT / Apache-2.0 / BSD / ISC / Zlib / Unicode-3.0 (see `cargo deny list`) | compiled in |
