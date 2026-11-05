@@ -50,6 +50,7 @@ const CLEAN_INDIC_PAGE: u8 = 7;
 static CASE: AtomicU8 = AtomicU8::new(0);
 static ROWS: AtomicUsize = AtomicUsize::new(6);
 static INDIC_READS: AtomicUsize = AtomicUsize::new(0);
+static WESTERN_READS: AtomicUsize = AtomicUsize::new(0);
 /// The cases share the fake engines: one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -99,6 +100,9 @@ impl Engine for Fake {
     fn read(&self, page: &PageInput<'_>, _h: &Hints, out: &mut dyn ReadSink) -> Result<(), String> {
         if matches!(self.slot, Slot::IndicA | Slot::IndicB) {
             INDIC_READS.fetch_add(page.cells.len(), Ordering::SeqCst);
+        }
+        if matches!(self.slot, Slot::NumA | Slot::NumB) {
+            WESTERN_READS.fetch_add(page.cells.len(), Ordering::SeqCst);
         }
         if self.slot == Slot::IndicB && CASE.load(Ordering::SeqCst) == INDIC_READER_FAILS {
             return Err("reader failed".into());
@@ -161,6 +165,7 @@ fn run(case: u8, data_rows: u32) -> Document {
     CASE.store(case, Ordering::SeqCst);
     ROWS.store(data_rows as usize, Ordering::SeqCst);
     INDIC_READS.store(0, Ordering::SeqCst);
+    WESTERN_READS.store(0, Ordering::SeqCst);
     let src = Source { sha256: "0".repeat(64), kind: SourceKind::Scan, pages: 1, locked: false, name: None };
     convert(&[page(data_rows)], &Options { mode: Mode::Fast, source: src }).0
 }
@@ -229,5 +234,24 @@ fn clean_pages_stay_clean() {
             assert_eq!(c.raw, want, "{name}");
             assert_eq!(c.reads.len(), 2, "{name}: one reader pair only");
         }
+    }
+}
+
+/// The column pass reuses the reads made while choosing the script: same readers in the same
+/// order on every cell, sampled or not, and no cell read twice by one reader.
+#[test]
+fn sampled_cells_are_read_once_and_like_the_others() {
+    let _g = lock();
+    let d = run(WESTERN_PAGE, 24);
+    let (money, serial) = (24 * 2, 24);
+    assert_eq!(WESTERN_READS.load(Ordering::SeqCst), 2 * (money + serial));
+    for r in &d.tables[0].rows {
+        let readers: Vec<&str> = r.cell("debit").unwrap().reads.iter().map(|x| x.reader.as_str()).collect();
+        assert_eq!(readers, ["fake-num-a", "fake-num-b"]);
+    }
+    let d = run(INDIC_PAGE, 24);
+    for r in &d.tables[0].rows {
+        let readers: Vec<&str> = r.cell("credit").unwrap().reads.iter().map(|x| x.reader.as_str()).collect();
+        assert_eq!(readers, ["fake-indic-a", "fake-indic-b", "fake-num-a", "fake-num-b"], "both pairs, Indic first");
     }
 }
