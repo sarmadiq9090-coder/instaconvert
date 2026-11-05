@@ -196,3 +196,21 @@ fn info_notes_are_notes() {
     let review = ps.iter().map(|(_, x)| x.as_str()).find(|x| x.contains(">Note<")).expect("a Note on the review slide");
     assert!(review.contains(&model::walk::t("st_open", Lang::En)), "the real flag stays open");
 }
+
+/// With the Review option off a fix still shows its original on a Review slide; a document with
+/// no fix gets no such slide.
+#[test]
+fn review_off_keeps_the_original_of_a_fix() {
+    let all = |d: &model::Document| {
+        let mut out = Vec::new();
+        exporter_pptx::Pptx.export(d, &ExportOpts { lang: Lang::En, review: false, images: None }, &mut out).unwrap();
+        parts(&out).into_iter().filter(|(k, _)| k.starts_with("ppt/slides/slide")).map(|(_, v)| v).collect::<Vec<_>>()
+    };
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["25,000"], &["31,000"]])]);
+    assert_eq!(all(&d).len(), 1);
+    model::user_edit(&mut d, "t0/r0/a", "26,000".into(), model::Value::Money { minor: "26000".into(), scale: 0 }).unwrap();
+    let slides = all(&d);
+    assert_eq!(slides.len(), 2, "one more slide");
+    assert!(slides[0].contains(">26,000<") && !slides[0].contains(">25,000<"));
+    assert!(slides[1].contains(">25,000<") && slides[1].contains(">26,000<"), "{}", slides[1]);
+}

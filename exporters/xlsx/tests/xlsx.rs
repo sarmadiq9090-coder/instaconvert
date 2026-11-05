@@ -147,3 +147,33 @@ fn info_notes_are_notes() {
     assert!(shared.contains("ملاحظة"), "{shared}");
     assert!(shared.contains(&open), "the real open flag keeps its status");
 }
+
+/// Review sheet off: a fixed cell keeps its original as a note and needs no sheet; a fixed word
+/// has no cell to carry a note, so a short Review sheet keeps it.
+#[test]
+fn review_off_keeps_the_original_of_a_fixed_word() {
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["25,000"], &["31,000"]])]);
+    d.pages = vec![model::Page {
+        i: 0,
+        dpi: 150,
+        width: 40,
+        height: 30,
+        words: vec![model::Word { text: "125,00".into(), bbox: [0, 0, 9, 9], fix: None }],
+        ..Default::default()
+    }];
+    model::user_edit(&mut d, "t0/r0/a", "26,000".into(), model::Value::Money { minor: "26000".into(), scale: 0 }).unwrap();
+    let build = |d: &model::Document| {
+        let mut out = Vec::new();
+        exporter_xlsx::Xlsx.export(d, &ExportOpts { lang: Lang::En, review: false, images: None }, &mut out).unwrap();
+        out
+    };
+    let out = build(&d);
+    let sheet = format!("name=\"{}\"", model::walk::t("exp_review", Lang::En));
+    assert!(!part(&out, "xl/workbook.xml").contains(&sheet));
+    assert!(part(&out, "xl/comments1.xml").contains("25,000"), "the cell note");
+    model::user_edit(&mut d, "word/0/0", "125,000".into(), model::Value::Text { s: "125,000".into() }).unwrap();
+    let out = build(&d);
+    assert!(part(&out, "xl/workbook.xml").contains(&sheet));
+    let strings = part(&out, "xl/sharedStrings.xml");
+    assert!(strings.contains("125,00<") && strings.contains("125,000<"), "{strings}");
+}

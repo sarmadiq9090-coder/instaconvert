@@ -1,7 +1,8 @@
 //! Word: hand-written OOXML (no fields, no external links). RTL tables use
 //! `w:bidiVisual`; paragraph direction follows its first strong character and only
 //! Arabic runs get `w:rtl`. A Review section lists every flag with original,
-//! value used, reason, status and (when available) the cell crop.
+//! value used, reason, status and (when available) the cell crop. With the Review option
+//! off the section still lists every fix (no crops), so the original stays in the file.
 //!
 //! Letters, memos and invoices: when the document has `blocks`, the body follows them in
 //! reading order (letterhead, «العدد/التاريخ» lines, headings, justified paragraphs,
@@ -14,7 +15,7 @@ use std::io::Write;
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
 use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text};
-use ooxml::{Package, esc, first_strong_rtl, review_texts, runs};
+use ooxml::{Package, esc, first_strong_rtl, review_flags, review_texts, runs};
 
 pub struct Docx;
 
@@ -294,9 +295,10 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             table_xml(doc, tb, l, ti, &mut body);
         }
     }
-    if opts.review {
+    let flags = review_flags(doc, opts.review);
+    if opts.review || !flags.is_empty() {
         body.push_str(&p(&t("exp_review", l), true, rtl_doc));
-        if doc.flags.is_empty() {
+        if flags.is_empty() {
             body.push_str(&p(&t("exp_no_flags", l), false, rtl_doc));
         } else {
             let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
@@ -305,25 +307,28 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             }
             body.push_str(&tbl_start(rtl_doc));
             body.push_str("<w:tr><w:trPr><w:tblHeader/></w:trPr>");
-            for h in ["exp_cell", "exp_original", "exp_value", "exp_reason", "exp_status", "exp_crop"] {
+            let heads = ["exp_cell", "exp_original", "exp_value", "exp_reason", "exp_status", "exp_crop"];
+            for h in &heads[..if opts.review { 6 } else { 5 }] {
                 body.push_str(&tc(&p(&t(h, l), true, rtl_doc), Some("DDEFEC")));
             }
             body.push_str("</w:tr>");
-            for fl in &doc.flags {
+            for fl in flags {
                 let (at, orig, used) = review_texts(doc, fl);
                 body.push_str("<w:tr>");
                 for txt in [at, orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)] {
                     body.push_str(&tc(&p(&txt, false, rtl_doc), None));
                 }
-                let mut crop = p("", false, rtl_doc);
-                if let (Some(img), Some(cr)) = (opts.images, fl.crop_ref.as_ref())
-                    && let Some(png) = img.crop_png(cr)
-                    && let Some((w, h)) = png_size(&png)
-                {
-                    // Fit into 2.5 cm wide max, keep aspect.
-                    crop = media.picture(png, u64::from(w) * 9525, u64::from(h) * 9525, 900_000, None, false);
+                if opts.review {
+                    let mut crop = p("", false, rtl_doc);
+                    if let (Some(img), Some(cr)) = (opts.images, fl.crop_ref.as_ref())
+                        && let Some(png) = img.crop_png(cr)
+                        && let Some((w, h)) = png_size(&png)
+                    {
+                        // Fit into 2.5 cm wide max, keep aspect.
+                        crop = media.picture(png, u64::from(w) * 9525, u64::from(h) * 9525, 900_000, None, false);
+                    }
+                    body.push_str(&tc(&crop, None));
                 }
-                body.push_str(&tc(&crop, None));
                 body.push_str("</w:tr>");
             }
             body.push_str("</w:tbl>");
