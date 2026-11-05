@@ -148,10 +148,13 @@ fn read_one(rec: &Rec, usage: Use, c: Option<Crop>) -> Read {
                 Use::Text => (visual_to_logical(&d.text()), vec![]),
             };
             let read = Read { reader: rec.tag.into(), raw, p_min: d.p_min, alts };
-            if matches!(usage, Use::Text) && rec.tag == V5_AR.tag && has_arabic_letter(&read.raw) && read.raw.chars().any(|c| c.is_ascii_alphabetic()) {
-                if let Some(m) = read_mixed(&c) {
-                    return m;
-                }
+            if matches!(usage, Use::Text)
+                && rec.tag == V5_AR.tag
+                && has_arabic_letter(&read.raw)
+                && read.raw.chars().any(|c| c.is_ascii_alphabetic())
+                && let Some(m) = read_mixed(&c)
+            {
+                return m;
             }
             // Latin-only text reads better with the multilingual v6 model (v5-ar is weak on
             // Latin). Mixed Arabic + Latin stays with v5-ar, which has both scripts.
