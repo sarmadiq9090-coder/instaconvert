@@ -1,12 +1,13 @@
 //! Method 3, "the page teaches itself" (owner-approved 2026-11-04).
 //!
-//! Numeric cells that both readers agree on, with a valid strict format and no open flag,
-//! become glyph templates for their page. Each cell that is already flagged is read again
-//! with those templates. The third read is not stored on the cell: `Cell::reads` feeds the
-//! checks (agreement, totals), so keeping it there would raise flags from it alone on the
-//! next re-validation. It never changes a value and never adds or removes a flag: when it
-//! matches reader B against the value in effect (reader A), the cell's open disagreement
-//! flag gets B's reading as a typed suggestion, for the user to accept or not.
+//! Numeric cells that both readers agree on, with a valid strict format and no open flag of
+//! any severity, become glyph templates for their page. Each cell whose two readers disagree
+//! is read again with those templates. The third read is not stored on the cell:
+//! `Cell::reads` feeds the checks (agreement, totals), so keeping it there would raise flags
+//! from it alone on the next re-validation. It never changes a value and never adds or
+//! removes a flag: when it matches reader B against the value in effect (reader A), the
+//! cell's open disagreement flag gets B's reading as a typed suggestion, for the user to
+//! accept or not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,8 +84,8 @@ fn attach(doc: &mut Document, suggest: &[(String, String)]) -> u32 {
 pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
     let t0 = std::time::Instant::now();
     let mut st = HarvestStats::default();
-    // Cells with an open error flag (they may get a third read).
-    let flagged: BTreeSet<String> = doc.flags.iter().filter(|f| f.is_open() && f.severity == Severity::Error).filter_map(|f| f.cell.clone()).collect();
+    // Any open flag, error or warning, keeps a cell out of the templates.
+    let flagged: BTreeSet<String> = doc.flags.iter().filter(|f| f.is_open()).filter_map(|f| f.cell.clone()).collect();
     // Templates per page from accepted cells.
     let mut per_page: BTreeMap<u32, Vec<(Crop, String)>> = BTreeMap::new();
     for t in &doc.tables {
@@ -116,7 +117,7 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
         for r in &t.rows {
             for (c, col) in r.cells.iter().zip(&t.columns) {
                 let key = format!("{}/{}/{}", t.id, r.id, c.col);
-                if !numeric(col.role) || !disagree.contains(&key) {
+                if !numeric(col.role) || !disagree.contains(&key) || c.fix.is_some() {
                     continue;
                 }
                 let Some(cr) = c.crop_ref.clone() else { continue };
@@ -132,7 +133,6 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
                 if third.p_min >= MIN_SHARE
                     && can_read(tm, &canon(&c.raw))
                     && !third.raw.is_empty()
-                    && c.fix.is_none()
                     && let Some(b) = c.reads.get(1)
                     && canon(&third.raw) == canon(&b.raw)
                     && canon(&third.raw) != canon(&c.raw)
@@ -212,5 +212,81 @@ mod tests {
         let st = apply(&mut d, &[GrayImage::from_pixel(50, 50, image::Luma([255]))]);
         assert_eq!(st.pages_with_templates, 0);
         assert_eq!(d, before);
+    }
+
+    /// One row per entry: `(printed glyphs, reader A, reader B)`. A glyph is a shape the
+    /// templates can tell apart: `1` a thin bar, `2` a wide block.
+    fn page(rows: &[(&str, &str, &str)]) -> (Document, GrayImage) {
+        const H: u32 = 50;
+        let mut img = GrayImage::from_pixel(200, H * rows.len() as u32 + H, image::Luma([255]));
+        let raws: Vec<[&str; 1]> = rows.iter().map(|r| [r.1]).collect();
+        let cells: Vec<&[&str]> = raws.iter().map(|r| r.as_slice()).collect();
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &cells);
+        for (i, (printed, a, b)) in rows.iter().enumerate() {
+            let y0 = i as u32 * H;
+            for (g, ch) in printed.chars().enumerate() {
+                let (x0, w) = (10 + g as u32 * 40, if ch == '1' { 5 } else { 25 });
+                for y in y0 + 10..y0 + 40 {
+                    for x in x0..x0 + w {
+                        img.put_pixel(x, y, image::Luma([0]));
+                    }
+                }
+            }
+            let c = &mut t.rows[i].cells[0];
+            c.reads = vec![rd("A", a), rd("B", b)];
+            c.crop_ref = Some(model::CropRef { page: 0, bbox: [2, y0 + 2, 190, H - 4], sha256: None });
+        }
+        let mut d = doc(vec![t]);
+        crate::revalidate(&mut d);
+        (d, img)
+    }
+
+    const CLEAN: (&str, &str, &str) = ("11", "11", "11");
+
+    fn suggestion(d: &Document) -> Option<&str> {
+        d.flags.iter().find(|f| f.reason == "agr_disagree")?.suggestion.as_deref()
+    }
+
+    #[test]
+    fn a_cell_with_any_open_flag_teaches_nothing() {
+        let rows = [CLEAN; engine_indic_digits::harvest::MIN_CELLS];
+        let (mut d, img) = page(&rows);
+        assert_eq!(apply(&mut d, std::slice::from_ref(&img)).pages_with_templates, 1, "enough clean cells");
+        // A warning on one cell leaves one cell too few.
+        let (mut d, img) = page(&rows);
+        d.flags.push(Flag::new("outliers", "unrelated_warning").at(&CellRef::new("t0", "r0", "a")).warn());
+        assert_eq!(apply(&mut d, std::slice::from_ref(&img)).pages_with_templates, 0);
+    }
+
+    #[test]
+    fn the_third_read_can_suggest_but_stays_out_of_the_cell() {
+        // Templates for both shapes. The last cell prints thin bars: A read 22, B read 11.
+        let (mut d, img) = page(&[CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, ("22", "22", "22"), ("11", "22", "11")]);
+        let flags = d.flags.len();
+        let st = apply(&mut d, std::slice::from_ref(&img));
+        assert_eq!((st.pages_with_templates, st.third_reads, st.suggestions), (1, 1, 1));
+        assert_eq!(suggestion(&d), Some("11"));
+        assert_eq!(d.flags.len(), flags, "no flag added or removed");
+        let c = d.cell(&CellRef::new("t0", "r8", "a")).unwrap();
+        assert_eq!(c.reads.len(), 2, "not in Cell::reads: {:?}", c.reads);
+        assert_eq!(c.raw, "22", "never applied");
+    }
+
+    #[test]
+    fn a_third_read_that_could_not_side_with_a_is_no_vote() {
+        // Reader B sees every 2 as a 1, so no 2 ever reaches the templates: the third read can
+        // only echo B, whatever is printed.
+        let (mut d, img) = page(&[CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, ("11", "22", "11")]);
+        let st = apply(&mut d, std::slice::from_ref(&img));
+        assert_eq!((st.third_reads, st.suggestions), (1, 0));
+        assert_eq!(suggestion(&d), None);
+    }
+
+    #[test]
+    fn a_fixed_cell_gets_no_third_read() {
+        let (mut d, img) = page(&[CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, ("22", "22", "22"), ("11", "22", "11")]);
+        model::user_edit(&mut d, "t0/r8/a", "33".into(), Value::Money { minor: "33".into(), scale: 0 }).unwrap();
+        let st = apply(&mut d, std::slice::from_ref(&img));
+        assert_eq!((st.third_reads, st.suggestions), (0, 0));
     }
 }
