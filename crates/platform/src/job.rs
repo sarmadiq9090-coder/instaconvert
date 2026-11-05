@@ -72,6 +72,11 @@ impl Job {
         self.handle
     }
 
+    /// End every process in the job now.
+    pub fn terminate(&self) {
+        unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.handle, 1) };
+    }
+
     /// Put a running child into the job (when it could not be created inside it).
     pub fn assign(&self, child: &std::process::Child) -> std::io::Result<()> {
         use std::os::windows::io::AsRawHandle;

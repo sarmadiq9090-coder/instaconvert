@@ -190,8 +190,7 @@ pub fn plan(m: Manifest, exe_dir: &Path) -> Result<Option<Available>, Error> {
 
 /// `.update\<version>`; a version that is not one safe path segment never reaches the disk.
 pub fn staging_dir(exe_dir: &Path, version: &str) -> PathBuf {
-    let seg =
-        if version::Version::parse(version).is_some() && !version.contains('/') && signed::safe_relative_path(version) { version } else { "invalid-version" };
+    let seg = if signed::version_segment_ok(version) { version } else { "invalid-version" };
     exe_dir.join(WORK_DIR).join(seg)
 }
 
@@ -321,6 +320,20 @@ fn swap(_lock: &InstallLock, exe_dir: &Path, a: &Available, staged: &Path) -> Re
     Ok(())
 }
 
+/// Move `p` out of the way into `.update\trash\`: a running exe (the new
+/// version, during recovery) cannot be deleted or overwritten, but it can be
+/// renamed. `true` if `p` is gone.
+fn move_aside(exe_dir: &Path, p: &Path) -> bool {
+    if !p.exists() {
+        return true;
+    }
+    let trash = exe_dir.join(WORK_DIR).join("trash");
+    let _ = std::fs::create_dir_all(&trash);
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let name = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    std::fs::rename(p, trash.join(format!("{n}-{name}"))).is_ok() || std::fs::remove_file(p).is_ok()
+}
+
 /// Put the old files back. `false` if any could not be restored.
 fn rollback(exe_dir: &Path, files: &[(String, bool)]) -> bool {
     let old = exe_dir.join(WORK_DIR).join("old");
@@ -330,14 +343,13 @@ fn rollback(exe_dir: &Path, files: &[(String, bool)]) -> bool {
         let o = old.join(path);
         if *existed {
             if o.exists() {
-                let _ = std::fs::remove_file(&dst);
-                ok &= std::fs::rename(&o, &dst).is_ok();
+                ok &= move_aside(exe_dir, &dst) && std::fs::rename(&o, &dst).is_ok();
             } else {
                 // Never moved aside (the swap stopped earlier) – or lost.
                 ok &= dst.exists();
             }
-        } else if let Err(e) = std::fs::remove_file(&dst) {
-            ok &= e.kind() == std::io::ErrorKind::NotFound;
+        } else {
+            ok &= move_aside(exe_dir, &dst);
         }
     }
     ok
@@ -347,11 +359,14 @@ fn rollback(exe_dir: &Path, files: &[(String, bool)]) -> bool {
 /// `--after-update` start) delete the work folder. Returns the version just
 /// installed, if any.
 ///
-/// Call it only while holding the single-instance mutex (a later launch must
-/// not roll back the running instance's swap); it also takes the install lock
-/// and does nothing while an install runs.
+/// Safe to call from any process at any time: it takes the install lock, which
+/// an install holds from staging until its journal says done, so it never sees
+/// (or rolls back) a swap that is still running; while an install runs it does
+/// nothing. A done=false journal therefore always means a swap that died.
 pub fn recover(exe_dir: &Path) -> Option<String> {
     let _lock = lock(exe_dir).ok()?;
+    // Files moved aside by an earlier rollback (best effort: one may still be running).
+    let _ = std::fs::remove_dir_all(exe_dir.join(WORK_DIR).join("trash"));
     let j: Journal = serde_json::from_slice(&std::fs::read(journal_path(exe_dir)).ok()?).ok()?;
     if !j.done {
         // Keep the journal if something could not be put back: retried next start.
@@ -378,7 +393,7 @@ pub fn relaunch(exe: &Path, extra: &[String]) -> std::io::Result<()> {
     if let Some(d) = exe.parent() {
         cmd.current_dir(d);
     }
-    cmd.spawn().map(|_| ())
+    crate::sandbox::spawn_plain(&mut cmd).map(|_| ())
 }
 
 #[cfg(test)]
@@ -486,6 +501,28 @@ mod tests {
         assert_eq!(recover(&app), None);
         assert!(journal_path(&app).exists());
         drop(l);
+    }
+
+    #[test]
+    fn rollback_moves_the_new_files_aside() {
+        let app = tmp("aside");
+        std::fs::create_dir_all(app.join(".update/old")).unwrap();
+        std::fs::write(app.join(".update/old/instaconvert.exe"), b"old exe").unwrap();
+        std::fs::write(app.join("instaconvert.exe"), b"new exe (running)").unwrap();
+        std::fs::write(app.join("new.dll"), b"new").unwrap();
+        write_journal(&app, &Journal { version: "99.0.0".into(), files: vec![("instaconvert.exe".into(), true), ("new.dll".into(), false)], done: false })
+            .unwrap();
+        assert_eq!(recover(&app), None);
+        assert_eq!(std::fs::read(app.join("instaconvert.exe")).unwrap(), b"old exe");
+        assert!(!app.join("new.dll").exists());
+        assert!(!journal_path(&app).exists());
+        // The new exe went to .update/trash (renaming works where deleting a running exe does not).
+        let trash: Vec<_> = std::fs::read_dir(app.join(".update/trash")).unwrap().flatten().collect();
+        assert_eq!(trash.len(), 2);
+        // The next recovery empties the trash.
+        write_journal(&app, &Journal { version: "99.0.0".into(), files: vec![], done: false }).unwrap();
+        recover(&app);
+        assert!(!app.join(".update/trash").exists());
     }
 
     #[test]

@@ -66,8 +66,8 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Finish or roll back an interrupted update. Only while holding the
-/// single-instance mutex: a later launch must never undo the running app's swap.
+/// Finish or roll back an interrupted update (platform::update::recover takes the
+/// install lock, so it never touches a swap that is still running).
 fn recover_update() -> Option<String> {
     #[cfg(feature = "updater")]
     return platform::update::recover(&exe_dir());
@@ -75,11 +75,10 @@ fn recover_update() -> Option<String> {
     None
 }
 
-/// For the command-line modes: recover only if no app instance is running.
+/// For the command-line modes: recover without the single-instance mutex, so a
+/// normal launch at the same moment is never mistaken for a second instance.
 fn recover_if_alone() {
-    if let Some(_g) = platform::single_instance::acquire() {
-        recover_update();
-    }
+    recover_update();
 }
 
 fn state() -> anyhow::Result<server::AppState> {

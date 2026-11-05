@@ -72,7 +72,7 @@ pub struct Child {
     #[cfg(windows)]
     process: win::Owned,
     #[cfg(windows)]
-    _job: crate::job::Job,
+    job: crate::job::Job,
     #[cfg(not(windows))]
     inner: std::process::Child,
 }
@@ -106,9 +106,12 @@ impl Child {
         }
     }
 
+    /// End the worker and everything in its job (it may not start children, but
+    /// the job is the boundary).
     pub fn kill(&mut self) {
         #[cfg(windows)]
         unsafe {
+            self.job.terminate();
             windows_sys::Win32::System::Threading::TerminateProcess(self.process.0, 1);
         }
         #[cfg(not(windows))]
@@ -144,11 +147,23 @@ pub fn spawn(spec: &Spec) -> Result<Child, Refused> {
         for (k, v) in spec.env {
             cmd.env(k, v);
         }
-        let mut inner = cmd.spawn().map_err(|e| Refused { wanted: spec.min_level, detail: e.to_string() })?;
+        let mut inner = spawn_plain(&mut cmd).map_err(|e| Refused { wanted: spec.min_level, detail: e.to_string() })?;
         let stdin = inner.stdin.take().map(|s| std::fs::File::from(std::os::fd::OwnedFd::from(s)));
         let stdout = inner.stdout.take().map(|s| std::fs::File::from(std::os::fd::OwnedFd::from(s)));
         Ok(Child { stdin, stdout, level: Level::None, inner })
     }
+}
+
+/// Serialises every child-process creation of this process: our sandboxed
+/// spawns make their two pipe ends inheritable only while holding it, so an
+/// ordinary spawn that holds it too can never inherit them.
+static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Start an ordinary (unsandboxed) child: Explorer for a link or a folder, the
+/// updated exe. Every `std::process::Command` spawn of the app goes through here.
+pub fn spawn_plain(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    let _g = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    cmd.spawn()
 }
 
 /// The strongest level this machine can give (cached), for `--selftest` and the UI.
@@ -445,7 +460,7 @@ mod win {
             Ok(sid) => {
                 grant_program(sid, spec.exe, spec.read_dirs);
                 match create(spec, &job, Some(sid), None) {
-                    Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::AppContainer, process: p, _job: job }),
+                    Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::AppContainer, process: p, job }),
                     Err(e) => why.push(format!("AppContainer: {e}")),
                 }
             }
@@ -455,14 +470,14 @@ mod win {
             return Err(refuse(spec.min_level, why.join("; ")));
         }
         match low_integrity_token().and_then(|t| create(spec, &job, None, Some(&t))) {
-            Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::LowIntegrity, process: p, _job: job }),
+            Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::LowIntegrity, process: p, job }),
             Err(e) => why.push(format!("low integrity: {e}")),
         }
         if spec.min_level > Level::Job {
             return Err(refuse(spec.min_level, why.join("; ")));
         }
         let (p, i, o) = create(spec, &job, None, None).map_err(|e| refuse(Level::Job, e))?;
-        Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::Job, process: p, _job: job })
+        Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::Job, process: p, job })
     }
 
     /// A pipe whose two ends are NOT inheritable: a concurrent `std::process::Command`
@@ -552,10 +567,9 @@ mod win {
             let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
             // PROC_THREAD_ATTRIBUTE_HANDLE_LIST needs inheritable handles. Only the two
             // child ends become inheritable, only for the duration of CreateProcess
-            // (our spawns are serialised by SPAWN_LOCK), and the list gives the child
+            // (every spawn of this process holds SPAWN_LOCK), and the list gives the child
             // exactly these two. The parent ends never are.
-            static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let spawning = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let spawning = super::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             SetHandleInformation(in_r.0, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
             SetHandleInformation(out_w.0, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
             let ok = match token {

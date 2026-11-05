@@ -155,8 +155,7 @@ fn validate(m: &Manifest) -> Result<(), Error> {
     if m.app != APP {
         return bad(format!("app {:?}", m.app));
     }
-    // The version names the staging folder (`.update\<version>`): it must be one safe segment.
-    if crate::version::Version::parse(&m.version).is_none() || m.version.contains('/') || !safe_relative_path(&m.version) {
+    if !version_segment_ok(&m.version) {
         return bad(format!("version {:?}", m.version));
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -214,6 +213,12 @@ pub fn safe_relative_path(p: &str) -> bool {
             && seg.chars().all(|c| !c.is_control() && !"<>\"|?*".contains(c))
             && !is_device_name(&stem)
     })
+}
+
+/// A valid version that is also one safe path segment (it names the staging
+/// folder `.update\<version>`).
+pub fn version_segment_ok(v: &str) -> bool {
+    crate::version::Version::parse(v).is_some() && !v.contains('/') && safe_relative_path(v)
 }
 
 /// Windows reserved device names (any extension): CON PRN AUX NUL COM0-9 LPT0-9

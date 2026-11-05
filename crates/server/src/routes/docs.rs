@@ -155,6 +155,36 @@ pub fn run_conversion(
     }
 }
 
+/// The worker parsed untrusted bytes and may be compromised: in the parent,
+/// overwrite what we know ourselves (sha256, name, page count), drop anything
+/// only a review may produce (decisions, fixes, user flags), then re-run every
+/// check and recompute the summary, so a forged answer cannot show green.
+pub fn distrust_worker_answer(doc: &mut Document, sha256: &str, name: Option<String>, images: usize) {
+    doc.source.sha256 = sha256.to_string();
+    doc.source.name = name;
+    doc.source.pages = images as u32;
+    doc.flags.retain(|f| f.check != "user");
+    for f in &mut doc.flags {
+        f.status = model::FlagStatus::Open;
+    }
+    for t in &mut doc.tables {
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                c.fix = None;
+            }
+        }
+    }
+    for f in &mut doc.fields {
+        f.fix = None;
+    }
+    for p in &mut doc.pages {
+        for w in &mut p.words {
+            w.fix = None;
+        }
+    }
+    pipeline::revalidate(doc);
+}
+
 /// Convert `bytes` in the sandboxed worker and keep the result (also used by
 /// the inbox). Progress events go to `events`: only the worker's typed
 /// `start`/`page` events (`start` gets the server's job id for `POST /jobs/{id}/cancel`).
@@ -171,7 +201,10 @@ pub async fn convert_and_store(
         Some("accurate") => Mode::Accurate,
         _ => Mode::Fast,
     };
-    let req = worker::Request { name: name.map(file_name_only), mode, password, probe: None };
+    let name = name.map(file_name_only);
+    // Our own facts about the input, never the worker's.
+    let sha256 = worker::sha256_hex(&bytes);
+    let req = worker::Request { name: name.clone(), mode, password, probe: None };
     let (exe, lib) = (st.worker_exe.clone(), st.lib_dir.clone());
     let guard = JobGuard::new(st);
     let (job, cancel) = (guard.id.clone(), guard.cancel.clone());
@@ -191,12 +224,15 @@ pub async fn convert_and_store(
     })
     .await;
     guard.finish();
-    let out = match res {
+    let mut out = match res {
         Ok(Ok(o)) => o,
         Ok(Err((code, _detail))) => return Err((StatusCode::UNPROCESSABLE_ENTITY, code)),
         Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal".into())),
     };
-    let id = out.doc.source.sha256[..16].to_string() + &format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % 0xffff);
+    distrust_worker_answer(&mut out.doc, &sha256, name, out.pages.len());
+    let mut rnd = [0u8; 4];
+    getrandom::fill(&mut rnd).expect("OS random numbers");
+    let id = format!("{}{}", &sha256[..16], rnd.iter().map(|x| format!("{x:02x}")).collect::<String>());
     crate::routes::history::record(st, &id, &out.doc).await;
     let doc = out.doc.clone();
     st.docs.lock().await.insert(id.clone(), Arc::new(RwLock::new(Entry::new(out.doc, out.pages))));

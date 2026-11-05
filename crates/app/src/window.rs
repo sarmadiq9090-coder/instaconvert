@@ -102,7 +102,7 @@ fn is_app_url(app_url: &str, target: &str) -> bool {
 
 fn open_external(url: &str) {
     if url.starts_with("http://") || url.starts_with("https://") {
-        let _ = std::process::Command::new("explorer").arg(url).spawn();
+        let _ = platform::sandbox::spawn_plain(std::process::Command::new("explorer").arg(url));
     }
 }
 

@@ -38,7 +38,25 @@ pub const MAX_PROGRESS_FRAME: usize = 4 * 1024 * 1024;
 /// The final answer or one page image.
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 /// All of the worker's output together.
-pub const MAX_OUTPUT: usize = 1536 * 1024 * 1024;
+pub const MAX_OUTPUT: usize = 1024 * 1024 * 1024;
+/// Wall-clock limit: a base for start-up and decoding, plus this much per page
+/// once the worker has said how many pages there are, capped at [`MAX_RUN_MS`].
+pub const BASE_RUN_MS: u64 = 120_000;
+pub const PER_PAGE_MS: u64 = 60_000;
+pub const MAX_RUN_MS: u64 = 30 * 60_000;
+
+#[cfg(test)]
+thread_local! {
+    // Per test thread, so a short deadline in one test never affects another.
+    static TEST_BASE_RUN_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(BASE_RUN_MS) };
+}
+
+fn base_run_ms() -> u64 {
+    #[cfg(test)]
+    return TEST_BASE_RUN_MS.with(|c| c.get());
+    #[cfg(not(test))]
+    BASE_RUN_MS
+}
 /// Pages the worker may report (pdf::MAX_PAGES).
 pub const MAX_PAGES: u32 = pdf::MAX_PAGES as u32;
 /// start + one page event and one image per page + the answer.
@@ -117,7 +135,8 @@ fn run_probe(p: &Probe) -> ProbeReport {
         };
         #[cfg(not(windows))]
         let mut c = std::process::Command::new("/bin/true");
-        res(c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status())
+        res(platform::sandbox::spawn_plain(c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()))
+            .and_then(|mut ch| ch.wait()))
     });
     ProbeReport { connect, read_file, write_file, spawn }
 }
@@ -372,13 +391,19 @@ pub fn required_level() -> platform::sandbox::Level {
     if cfg!(windows) { platform::sandbox::Level::AppContainer } else { platform::sandbox::Level::None }
 }
 
-/// One frame, refusing lengths over `max`.
+/// One frame, refusing lengths over `max`. `None` only at a clean end (EOF
+/// before the first byte of a length prefix); a partial prefix is an error.
 fn read_frame(r: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut n = [0u8; 4];
-    match r.read_exact(&mut n) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e),
+    let mut got = 0;
+    while got < 4 {
+        match r.read(&mut n[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "truncated worker frame length")),
+            Ok(k) => got += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
     }
     let n = u32::from_le_bytes(n) as usize;
     if n > max {
@@ -396,10 +421,7 @@ fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<
     let mut gate = ProgressGate::default();
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let (mut count, mut total) = (0usize, 0usize);
-    loop {
-        // Until the answer arrives, only small progress frames are expected.
-        let max = if frames.is_empty() { MAX_FRAME.max(MAX_PROGRESS_FRAME) } else { MAX_FRAME };
-        let Some(f) = read_frame(r, max).map_err(|e| bad(e.to_string()))? else { break };
+    while let Some(f) = read_frame(r, MAX_FRAME).map_err(|e| bad(e.to_string()))? {
         count += 1;
         total += f.len() + 4;
         if count > MAX_FRAMES {
@@ -459,11 +481,36 @@ fn run_child(
         stdin.write_all(b"\n")?;
         stdin.write_all(&payload)
     });
-    let out = read_output(&mut stdout, on_event);
-    if out.is_err() {
-        // A protocol violation or a cap: stop the worker now.
-        child.lock().unwrap_or_else(|e| e.into_inner()).kill();
-    }
+    // Watchdog: kill the whole job when the wall-clock limit passes.
+    let started = std::time::Instant::now();
+    let deadline = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(base_run_ms()));
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchdog = {
+        let (deadline, finished, timed_out, child) = (deadline.clone(), finished.clone(), timed_out.clone(), child.clone());
+        std::thread::spawn(move || {
+            use std::sync::atomic::Ordering::Relaxed;
+            while !finished.load(Relaxed) {
+                if started.elapsed().as_millis() as u64 > deadline.load(Relaxed) {
+                    timed_out.store(true, Relaxed);
+                    child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        })
+    };
+    let mut on_event = |ev: Progress| {
+        if let Progress::Start { pages } = &ev {
+            let ms = (base_run_ms() + PER_PAGE_MS.saturating_mul(*pages as u64)).min(MAX_RUN_MS);
+            deadline.store(ms, std::sync::atomic::Ordering::Relaxed);
+        }
+        on_event(ev);
+    };
+    let out = read_output(&mut stdout, &mut on_event);
+    // The answer is read (or refused): the worker has nothing more to do. End
+    // its whole job now, whatever it is still doing.
+    child.lock().unwrap_or_else(|e| e.into_inner()).kill();
     drop(stdout);
     let _ = writer.join();
     let code = loop {
@@ -473,8 +520,13 @@ fn run_child(
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
+    finished.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = watchdog.join();
     if cancel.is_cancelled() {
         return Err(("cancelled".into(), String::new()));
+    }
+    if timed_out.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(("timeout".into(), format!("the worker ran longer than {} s", deadline.load(std::sync::atomic::Ordering::Relaxed) / 1000)));
     }
     let frames = out?;
     if frames.is_empty() {
@@ -494,17 +546,19 @@ pub fn convert_in_child(exe: &Path, bytes: &[u8], req: &Request) -> Result<Outpu
 /// [`convert_in_child`] with streaming events and cancellation.
 pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: &mut dyn FnMut(Progress), cancel: &Cancel) -> Result<Output, (String, String)> {
     let internal = |d: String| ("internal".to_string(), d);
-    let (frames, _level) = run_child(exe, req, bytes, on_event, cancel)?;
+    let (mut frames, _level) = run_child(exe, req, bytes, on_event, cancel)?;
     match serde_json::from_slice::<Response>(&frames[0]).map_err(|e| internal(e.to_string()))? {
         Response::Ok { doc } => {
             let doc = *doc;
             if doc.schema != model::SCHEMA {
                 return Err(internal("schema".into()));
             }
-            if frames.len() - 1 > doc.source.pages as usize {
-                return Err(internal("more page images than pages".into()));
+            // Exactly one image per page used (the pipeline renders every page).
+            let pages = frames.split_off(1);
+            if pages.len() != doc.source.pages as usize || pages.len() != doc.pages.len() {
+                return Err(internal(format!("{} page images for {} pages", pages.len(), doc.source.pages)));
             }
-            Ok(Output { pages: frames[1..].to_vec(), doc })
+            Ok(Output { pages, doc })
         }
         Response::Error { code, detail } => Err((code, detail)),
         Response::Probe { .. } | Response::Progress { .. } => Err(internal("unexpected answer".into())),
@@ -617,6 +671,59 @@ mod tests {
         assert!(read(s).0.is_err());
     }
 
+    #[test]
+    fn a_partial_length_prefix_is_an_error() {
+        let mut s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        s.extend_from_slice(&[1, 0]); // 2 of 4 length bytes, then EOF
+        assert!(read(s).0.is_err());
+        // A clean end right after a frame is fine.
+        let s = json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" }));
+        assert!(read(s).0.is_ok());
+    }
+
+    #[cfg(unix)]
+    fn fake_worker(name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ic-fake-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("worker");
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        exe
+    }
+
+    /// One page image fewer than the document's pages: refused.
+    #[cfg(unix)]
+    #[test]
+    fn missing_page_images_are_refused() {
+        let t = model::build::table("t0", model::Shape::TotalsOnly, &[("amount", model::Role::Amount)], &[&["1.00"]]);
+        let mut d = model::build::doc(vec![t]);
+        d.source.pages = 2;
+        d.pages = vec![Default::default(), Default::default()];
+        let mut out = json_frame(serde_json::to_value(Response::Ok { doc: Box::new(d) }).unwrap());
+        out.extend(frame_bytes(PNG));
+        let exe = fake_worker("pages", "");
+        let bin = exe.with_file_name("out.bin");
+        std::fs::write(&bin, &out).unwrap();
+        std::fs::write(&exe, format!("#!/bin/sh\nexec /bin/cat {}\n", bin.display())).unwrap();
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
+        assert!(matches!(&r, Err((code, d)) if code == "internal" && d.contains("page images")), "{:?}", r.err());
+    }
+
+    /// A worker that hangs (stdout open, no answer) is killed at the deadline.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_worker_is_killed_at_the_deadline() {
+        let exe = fake_worker("hang", "#!/bin/sh\nexec /bin/sleep 60\n");
+        TEST_BASE_RUN_MS.with(|c| c.set(700));
+        let t0 = std::time::Instant::now();
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
+        assert!(matches!(&r, Err((code, _)) if code == "timeout"), "{:?}", r.err());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20));
+    }
+
     /// Cancel kills a running worker promptly, even while the parent waits for it.
     #[cfg(unix)]
     #[test]
@@ -625,8 +732,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ic-cancel-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("slow-worker");
-        // Closes stdout at once (so the parent reaches its wait) but keeps running.
-        std::fs::write(&exe, "#!/bin/sh\nexec >&-\nexec /bin/sleep 30\n").unwrap();
+        // Busy (stdout open, no answer): the parent is blocked reading it.
+        std::fs::write(&exe, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let c = Cancel::default();
         let c2 = c.clone();

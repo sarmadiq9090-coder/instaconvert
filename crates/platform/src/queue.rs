@@ -173,8 +173,9 @@ pub fn expand_folder(dir: &Path) -> Vec<Accepted> {
 mod tests {
     use super::*;
 
-    fn tmp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ic-queue-{}", std::process::id()));
+    /// One folder per test: tests run in parallel.
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ic-queue-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("batch/sub")).unwrap();
         for f in ["a.pdf", "b.PNG", "notes.txt", "batch/1.jpg", "batch/sub/2.jpeg", "batch/skip.exe"] {
@@ -197,7 +198,7 @@ mod tests {
 
     #[test]
     fn sanitize_accepts_only_safe_paths() {
-        let d = tmp();
+        let d = tmp("sanitize");
         let a = d.join("a.pdf").display().to_string();
         let raw = vec![
             a.clone(),
@@ -221,7 +222,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn links_are_refused() {
-        let d = tmp();
+        let d = tmp("links");
         let l = d.join("link.pdf");
         std::os::unix::fs::symlink(d.join("a.pdf"), &l).unwrap();
         let (ok, bad) = sanitize(&[l.display().to_string()], None);

@@ -81,7 +81,7 @@ async fn open_exports(State(st): State<AppState>) -> Json<Value> {
     let dir = st.paths.exports.clone();
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(windows)]
-    let ok = std::process::Command::new("explorer").arg(&dir).spawn().is_ok();
+    let ok = platform::sandbox::spawn_plain(std::process::Command::new("explorer").arg(&dir)).is_ok();
     #[cfg(not(windows))]
     let ok = false;
     Json(json!({ "ok": ok, "folder": dir.display().to_string() }))

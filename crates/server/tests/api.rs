@@ -215,11 +215,49 @@ async fn the_page_with_the_token_needs_the_launch_key() {
     let st = state("key");
     let (s, body) = call_raw(&st, "GET", "/", vec![], "text/html").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    assert!(!String::from_utf8_lossy(&body).contains(&st.token));
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains(&st.token));
+    assert!(text.contains(model::APP_NAME) && text.contains("افتح") && text.contains("Open"), "{text}");
     let (s, _) = call_raw(&st, "GET", "/?k=wrong", vec![], "text/html").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+    let app = server::app(st.clone(), PORT);
+    let req = Request::get(format!("/?k={}", st.launch_key)).header("host", format!("127.0.0.1:{PORT}")).body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.headers().get("cache-control").unwrap(), "no-store", "the page with the token is never cached");
     let (s, body) = call_raw(&st, "GET", &format!("/?k={}", st.launch_key), vec![], "text/html").await;
     assert_eq!(s, StatusCode::OK);
     assert!(String::from_utf8_lossy(&body).contains(&st.token));
     assert!(!server::guard::same_secret("", ""));
+}
+
+#[test]
+fn a_forged_worker_answer_cannot_show_green() {
+    let t = model::build::table("t0", model::Shape::TotalsOnly, &[("date", Role::Date), ("amount", Role::Amount)], &[&["2026-01-02", "10.00"]]);
+    let mut d = model::build::doc(vec![t]);
+    // What a compromised worker might send: a path in the hash, a green summary,
+    // decisions and fixes nobody made.
+    d.source.sha256 = "../../../evil".into();
+    d.source.pages = 99;
+    d.summary.state = model::State::Consistent;
+    d.summary.open = 0;
+    d.tables[0].rows[0].cells[1].fix = Some(model::Fix {
+        original: "10.00".into(),
+        value: model::Value::Money { minor: "999".into(), scale: 2 },
+        raw: "9.99".into(),
+        reason: "x".into(),
+        by: model::FixBy::Accepted,
+    });
+    let mut accepted = model::Flag::new("numbers", "num_test");
+    accepted.status = model::FlagStatus::Accepted;
+    let mut user = model::Flag::new("user", "user_edit");
+    user.status = model::FlagStatus::Edited;
+    d.flags = vec![accepted, user];
+    let ours = "a".repeat(64);
+    server::distrust_worker_answer(&mut d, &ours, Some("x.pdf".into()), 1);
+    assert_eq!(d.source.sha256, ours);
+    assert_eq!(d.source.pages, 1);
+    assert!(d.tables[0].rows[0].cells[1].fix.is_none());
+    assert!(d.flags.iter().all(|f| f.check != "user" && f.status == model::FlagStatus::Open), "{:?}", d.flags);
+    // No printed total: the recomputed state cannot be green.
+    assert_ne!(d.summary.state, model::State::Consistent);
 }

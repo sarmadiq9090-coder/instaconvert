@@ -35,7 +35,8 @@ pub async fn serve(State(st): State<AppState>, uri: Uri) -> Response {
     let body: Vec<u8> = if path == "index.html" {
         let key = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("k="))).unwrap_or("");
         if !crate::guard::same_secret(key, &st.launch_key) {
-            return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "Open InstaConvert from its own window.").into_response();
+            let msg = format!("افتح {0} من نافذته.\nOpen {0} from its own window.\n", model::APP_NAME);
+            return (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], msg).into_response();
         }
         let s = String::from_utf8_lossy(&file.data).into_owned();
         let lang = st.ui_lang().await;
@@ -49,7 +50,9 @@ pub async fn serve(State(st): State<AppState>, uri: Uri) -> Response {
     } else {
         file.data.into_owned()
     };
-    let mut resp = ([(header::CONTENT_TYPE, mime.as_ref().to_string()), (header::CACHE_CONTROL, "no-cache".to_string())], body).into_response();
+    // index.html carries the API token: never stored by any cache.
+    let cache = if path == "index.html" { "no-store" } else { "no-cache" };
+    let mut resp = ([(header::CONTENT_TYPE, mime.as_ref().to_string()), (header::CACHE_CONTROL, cache.to_string())], body).into_response();
     let h = resp.headers_mut();
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if let Some(c) = csp.and_then(|c| HeaderValue::from_str(&c).ok()) {
