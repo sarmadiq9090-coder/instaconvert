@@ -2701,6 +2701,7 @@ dependencies = [
  "linkme",
  "model",
  "numparse",
+ "ocr-common",
  "rayon",
  "serde_json",
  "unicode-normalization",

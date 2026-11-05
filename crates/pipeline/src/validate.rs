@@ -55,6 +55,11 @@ pub fn revalidate(doc: &mut Document) {
                 Some(o) => {
                     f.id = o.id.clone();
                     f.status = o.status.clone();
+                    // A suggestion added after the checks (page templates) survives re-runs.
+                    if f.suggestion.is_none() && o.suggestion.is_some() {
+                        f.suggestion = o.suggestion.clone();
+                        f.args.extend(o.args.iter().filter(|(k, _)| k.as_str() == "suggested_by").map(|(k, v)| (k.clone(), v.clone())));
+                    }
                 }
                 None => {
                     f.id = format!("f{next_id}");
