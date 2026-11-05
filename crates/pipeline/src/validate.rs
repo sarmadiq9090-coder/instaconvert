@@ -55,10 +55,18 @@ pub fn revalidate(doc: &mut Document) {
                 Some(o) => {
                     f.id = o.id.clone();
                     f.status = o.status.clone();
-                    // A suggestion added after the checks (page templates) survives re-runs.
-                    if f.suggestion.is_none() && o.suggestion.is_some() {
+                    // A page-template suggestion (added after the checks) survives re-runs with
+                    // its typed args, so Accept still works; anything else is not carried.
+                    if f.suggestion.is_none()
+                        && o.suggestion.is_some()
+                        && o.args.get(crate::harvest::BY).map(String::as_str) == Some(engine_indic_digits::harvest::TAG)
+                    {
                         f.suggestion = o.suggestion.clone();
-                        f.args.extend(o.args.iter().filter(|(k, _)| k.as_str() == "suggested_by").map(|(k, v)| (k.clone(), v.clone())));
+                        for k in crate::harvest::TYPED_ARGS.iter().chain([&crate::harvest::BY]) {
+                            if let Some(v) = o.args.get(*k) {
+                                f.args.insert((*k).to_string(), v.clone());
+                            }
+                        }
                     }
                 }
                 None => {

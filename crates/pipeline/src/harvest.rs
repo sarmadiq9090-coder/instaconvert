@@ -1,11 +1,12 @@
 //! Method 3, "the page teaches itself" (owner-approved 2026-11-04).
 //!
-//! Numeric cells that both readers agree on, with a valid strict format and no open flag,
-//! become glyph templates for their page. Each cell that is already flagged is read again
-//! with those templates; that third read is kept in `Cell::reads` (reader
-//! `page-templates@v1`). It never changes a value and never adds or removes a flag: when
-//! it matches reader B against the value in effect (reader A), the open flag on that
-//! cell gets B's reading as a suggestion, for the user to accept or not.
+//! Numeric cells that both readers agree on, with a valid strict format and no open flag
+//! of any severity, become glyph templates for their page. Each cell whose two readers
+//! disagree (`agr_disagree`) is read again with those templates. The third read is not
+//! stored in the document (a re-validation must never raise flags from it). It never
+//! changes a value and never adds or removes a flag: when it matches reader B against the
+//! value in effect (reader A), that cell's disagreement flag gets B's reading as a typed
+//! suggestion (`suggestion_minor`/`_scale`, `_iso`, `_int`), for the user to accept or not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,15 +55,18 @@ pub struct HarvestStats {
 pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
     let t0 = std::time::Instant::now();
     let mut st = HarvestStats::default();
-    // Cells with an open error flag (they may get a third read).
-    let flagged: BTreeSet<String> = doc.flags.iter().filter(|f| f.is_open() && f.severity == Severity::Error).filter_map(|f| f.cell.clone()).collect();
+    // Any open flag (error or warn) keeps a cell out of the templates.
+    let any_flag: BTreeSet<String> = doc.flags.iter().filter(|f| f.is_open()).filter_map(|f| f.cell.clone()).collect();
+    // Third reads only where the two readers disagree (two of three is meaningful there).
+    let disagree: BTreeSet<String> =
+        doc.flags.iter().filter(|f| f.is_open() && f.severity == Severity::Error && f.reason == REASON).filter_map(|f| f.cell.clone()).collect();
     // Templates per page from accepted cells.
     let mut per_page: BTreeMap<u32, Vec<(Crop, String)>> = BTreeMap::new();
     for t in &doc.tables {
         for r in &t.rows {
             for (c, col) in r.cells.iter().zip(&t.columns) {
                 let key = format!("{}/{}/{}", t.id, r.id, c.col);
-                if !numeric(col.role) || flagged.contains(&key) || c.reads.len() < 2 || c.value.is_none() || c.fix.is_some() {
+                if !numeric(col.role) || any_flag.contains(&key) || c.reads.len() < 2 || c.value.is_none() || c.fix.is_some() {
                     continue;
                 }
                 if c.reads[0].raw != c.reads[1].raw || c.raw.trim().is_empty() {
@@ -80,12 +84,14 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
     let templates: BTreeMap<u32, _> =
         per_page.iter().filter_map(|(p, cells)| page_templates(cells.iter().map(|(c, s)| (c, s.as_str()))).map(|t| (*p, t))).collect();
     st.pages_with_templates = templates.len() as u32;
-    let mut suggest: Vec<(String, String)> = Vec::new();
-    for t in &mut doc.tables {
-        for r in &mut t.rows {
-            for (c, col) in r.cells.iter_mut().zip(&t.columns) {
+    // (cell ref, suggested raw, typed args). The third read itself is NOT stored in the
+    // document: a later re-validation must not raise flags from it.
+    let mut suggest: Vec<(String, String, Vec<(String, String)>)> = Vec::new();
+    for t in &doc.tables {
+        for r in &t.rows {
+            for (c, col) in r.cells.iter().zip(&t.columns) {
                 let key = format!("{}/{}/{}", t.id, r.id, c.col);
-                if !numeric(col.role) || !flagged.contains(&key) || c.reads.iter().any(|x| x.reader == TAG) {
+                if !numeric(col.role) || !disagree.contains(&key) || c.fix.is_some() {
                     continue;
                 }
                 let Some(cr) = c.crop_ref.clone() else { continue };
@@ -97,26 +103,46 @@ pub fn apply(doc: &mut Document, images: &[GrayImage]) -> HarvestStats {
                 // Two of three: the third read sides with B against the value in effect.
                 if third.p_min >= MIN_SHARE
                     && !third.raw.is_empty()
-                    && c.fix.is_none()
                     && let Some(b) = c.reads.get(1)
                     && canon(&third.raw) == canon(&b.raw)
                     && canon(&third.raw) != canon(&c.raw)
+                    && let Some(args) = typed_args(col.role, &b.raw, col.cur.as_deref())
                 {
-                    suggest.push((key, b.raw.clone()));
+                    suggest.push((key, b.raw.clone(), args));
                 }
-                c.reads.push(third);
             }
         }
     }
-    for f in doc.flags.iter_mut().filter(|f| f.is_open() && f.suggestion.is_none()) {
-        if let Some((_, s)) = f.cell.as_ref().and_then(|c| suggest.iter().find(|(k, _)| k == c)) {
+    // Only the disagreement flag of that same cell gets the suggestion.
+    for f in doc.flags.iter_mut().filter(|f| f.is_open() && f.suggestion.is_none() && f.reason == REASON && f.severity == Severity::Error) {
+        if let Some((_, s, args)) = f.cell.as_ref().and_then(|c| suggest.iter().find(|(k, _, _)| k == c)) {
             f.suggestion = Some(s.clone());
-            f.args.insert("suggested_by".into(), TAG.into());
+            f.args.extend(args.iter().cloned());
+            f.args.insert(BY.into(), TAG.into());
         }
     }
     st.suggestions = suggest.len() as u32;
     st.ms = t0.elapsed().as_millis() as u64;
     st
+}
+
+/// The flag a third read answers: the two readers disagree on this cell.
+pub const REASON: &str = "agr_disagree";
+/// Arg naming who made the suggestion.
+pub const BY: &str = "suggested_by";
+/// Typed suggestion args read by `model::apply_decision` (Accept).
+pub const TYPED_ARGS: &[&str] = &["suggestion_minor", "suggestion_scale", "suggestion_iso", "suggestion_int", "suggestion_text"];
+
+/// `apply_decision`'s typed suggestion for `raw` in a column of `role`, or `None` when the
+/// strict parsers refuse it (then no suggestion is offered at all).
+fn typed_args(role: Role, raw: &str, cur: Option<&str>) -> Option<Vec<(String, String)>> {
+    let v = crate::parse_value(role, raw, cur, true)?;
+    Some(match v {
+        model::Value::Money { minor, scale } => vec![("suggestion_minor".into(), minor), ("suggestion_scale".into(), scale.to_string())],
+        model::Value::Date { iso, .. } => vec![("suggestion_iso".into(), iso)],
+        model::Value::Int { v } => vec![("suggestion_int".into(), v)],
+        model::Value::Text { s } => vec![("suggestion_text".into(), s)],
+    })
 }
 
 #[cfg(test)]
