@@ -8,7 +8,7 @@ Per page:  <id>.png (A4, 150 dpi, light scan degradation) and an entry in pages.
    "tables":[{"block","bbox","bordered","n_rows","n_cols",
      "cells":[{"r","c","vc","bbox","text","header"}]}],     c = logical column, vc = visual (left->right)
    "noise":[{"type":"stamp"|"signature","bbox"}], "truncated": bool}
-Exports (for fine-tuning with PaddleX/PaddleOCR on a GPU, see RECIPE.md):
+Exports (standard formats for a layout or table-structure trainer):
   coco_layout.json        block boxes (header,title,field,paragraph,list,table,signature,footer,stamp)
   tables_pubtabnet.jsonl  table crops in PubTabNet format (structure tokens in VISUAL order,
                           left->right; the app maps visual -> logical columns by page direction)
@@ -216,7 +216,7 @@ def main():
     pool = F.load(a.split)
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= a.phase)
     coco = {"images": [], "annotations": [], "categories": [{"id": i + 1, "name": c} for i, c in enumerate(CATS)]}
-    with open(out / "pages.jsonl", "w") as fp, open(out / "tables_pubtabnet.jsonl", "w") as ft:
+    with open(out / "pages.jsonl", "w", encoding="utf-8") as fp, open(out / "tables_pubtabnet.jsonl", "w", encoding="utf-8") as ft:
         for i in range(a.n):
             rng = random.Random(SEED_BASE[a.split] * 13 + i * 104729 + 5)
             dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]

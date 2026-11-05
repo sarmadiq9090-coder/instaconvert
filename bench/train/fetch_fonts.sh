@@ -17,7 +17,7 @@ for f in json.load(open(sys.argv[1])):
 PY
   if [ ! -f "$DIR/$file" ]; then
     url=$(curl -sS -A "Mozilla/4.0" "https://fonts.googleapis.com/css2?family=${fam}:wght@${wght}" | grep -o "https://fonts.gstatic.com[^)]*" | head -1)
-    curl -sS -o "$DIR/$file" "$url"
+    curl -sS -f -o "$DIR/$file" "$url"
   fi
   echo "$sha  $DIR/$file" | sha256sum -c --quiet - || { echo "sha256 mismatch: $file" >&2; exit 1; }
 done

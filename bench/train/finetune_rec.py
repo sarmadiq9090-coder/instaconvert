@@ -309,7 +309,7 @@ def main():
     print("exported", a.out, "parity max|diff|", worst, flush=True)
     assert worst < 1e-3, "export parity failed"
     json.dump({"history": hist, "val_before": base_val, "val_best": best, "train_crops": len(tr),
-               "missing_chars": miss}, open(pathlib.Path(a.out).with_suffix(".train.json"), "w"), ensure_ascii=False, indent=1)
+               "missing_chars": miss}, open(pathlib.Path(a.out).with_suffix(".train.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":

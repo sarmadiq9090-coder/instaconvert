@@ -5,9 +5,11 @@ rejected if it regresses on **either** language on **any** metric, or adds **any
 
 ## Hard lines (both phases)
 
-- Training data: synthetic (this folder) or clearly licensed. Never user files. Never outputs of
-  ChatGPT, Gemini or Claude used as documents or labels. Vocabulary in `synth/content.py` is
-  hand-listed common terms and formulaic phrases, combined at random by a seeded RNG.
+- Training data: synthetic only (this folder). Never user files, never real documents. Never
+  outputs of ChatGPT, Gemini or Claude used as documents or labels. Vocabulary in
+  `synth/content.py` is a list of common terms and formulaic phrases, combined at random by a
+  seeded RNG. The Claude session that wrote the generator typed that list, so it awaits the
+  owner's ruling.
 - Fonts: OFL-1.1 only (`fonts.json` records source, licence and sha256 of each file).
 - Models: ONNX in, ONNX out (no pickle, no Paddle checkpoints). Weights and datasets are never
   committed: they live outside git (`/home/user/ic-models/` here; a Kaggle dataset on a GPU box).
@@ -26,7 +28,7 @@ fonts.py / fonts.json   font manifest and the train / calib / gate split by font
 make_rec_data.py        block tree -> line crops + labels.jsonl (split by seed and font)
 rec_gate.py             calib -> tau, gate metrics per slice, ACCEPT / REJECT vs a baseline
 finetune_rec.py         method 1 (recogniser fine-tune, CPU)
-layout/                 method 2 (page generator with reading order + table structure, recipe)
+layout/                 method 2 (page generator with reading order + table structure, baselines)
 ```
 
 Templates are discovered automatically: a new doc type is a new file in `synth/templates/` with
@@ -77,7 +79,7 @@ kept frozen, so phase-2 models are also checked against phase 1.
   label), and mixed Arabic/Latin runs.
 - Accounting vocabulary: Gulf and Iraqi terms.
 
-**Fonts:** 31 Arabic families (Naskh, Kufi, Ruq'a, sans, display) and 31 Latin families (serif,
+**Fonts:** 31 Arabic families (Naskh, Kufi, Ruq'a, sans, display) and 35 Latin families (serif,
 sans, mono, condensed). Gate fonts: Scheherazade New, Markazi Text, IBM Plex Sans Arabic,
 Almarai, Noto Kufi Arabic; Tinos, Libre Baskerville, Carlito, IBM Plex Sans Condensed, Source Code Pro.
 
@@ -91,7 +93,7 @@ Almarai, Noto Kufi Arabic; Tinos, Libre Baskerville, Carlito, IBM Plex Sans Cond
 **Phase 1 is done when:**
 1. The method-1 recogniser candidate is **ACCEPT** on the phase-1 gate against the shipped model,
    with 0 gate silent errors, and the vision worker has wired it through the model manifest (sha256).
-2. Method 2 has its generator, recipe and baseline evaluation (`layout/`, `results/layout_baseline.json`).
+2. Method 2 has its generator and baseline evaluation (`layout/`, `results/layout_baseline.json`).
    - The generator covers letters, memos, invoices and statements: reading order, paragraphs,
      alignment, the header block, bilingual side-by-side letterheads, and bordered or borderless
      tables.
@@ -99,7 +101,8 @@ Almarai, Noto Kufi Arabic; Tinos, Libre Baskerville, Carlito, IBM Plex Sans Cond
      right, Kendall tau, and table row/column exactness (bordered and borderless).
    - Measured ceiling: true block boxes plus block-level XY-cut give 100% exact order for both
      languages. The best rules without blocks reach 76% (ar) and 92% (en).
-   - So the model to train is a block detector (PP-DocLayout-S on `coco_layout.json`, GPU notebook).
+   - So the model to train is a block detector (on `coco_layout.json`). The Paddle notebook was left out
+     because it starts from `.pdparams` pickles; a recipe needs an ONNX or safetensors base model.
      It ships only if its predicted blocks, ordered the same way, reach at least the best baseline
      in every `lang/doc_type` slice and beat it overall in both languages.
 3. Results are in `results/`, and model sizes, sha256 and CPU/GPU time are reported.

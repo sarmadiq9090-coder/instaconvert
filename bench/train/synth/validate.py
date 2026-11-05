@@ -3,7 +3,10 @@
 refuses it or reports an issue that the app turns into a review flag; otherwise it is
 ACCEPTED, and an accepted wrong read is a SILENT error.
 
-Keep in sync with crates/numparse/src/{amount,date}.rs (tests/test_validate.py pins vectors).
+Keep in sync with crates/numparse/src/{amount,date}.rs (test_validate.py pins vectors).
+Known drift: crates/numparse now has its own month-name parser (date.rs parse_named), which differs
+from parse_date() below. Re-sync it together with a new measurement of results/gate_base.json,
+because a validator change alters which reads count as silent.
 """
 import re
 

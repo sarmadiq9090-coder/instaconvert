@@ -158,7 +158,7 @@ def main():
     chunk = 500
     jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost) for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
-    with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
+    with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w", encoding="utf-8") as fo:
         for rows in p.imap(job, jobs):
             for r in rows:
                 fo.write(json.dumps(r, ensure_ascii=False) + "\n")

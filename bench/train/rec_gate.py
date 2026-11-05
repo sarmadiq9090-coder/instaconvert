@@ -146,10 +146,14 @@ LOWER = ("cer", "num_silent", "num_flag_rate", "occ_wrong_unflagged")
 
 
 def compare(new, base):
-    """-> list of regressions (slice, metric, base, new). Language-level, per doc_type and per kind."""
+    """-> list of regressions (slice, metric, base, new). Language-level, per doc_type and per kind.
+    A slice that is missing or has a different size means the data differs: also a regression."""
     regs = []
     for k, b in base.items():
-        if k == "all" or k.count("/") > 1 or k not in new or "/style:" in k:
+        if k == "all" or k.count("/") > 1 or "/style:" in k:
+            continue
+        if k not in new or new[k]["n"] != b["n"]:
+            regs.append((k, "n", b["n"], new[k]["n"] if k in new else None))
             continue
         n = new[k]
         for m in HIGHER:
@@ -177,14 +181,14 @@ def main():
            "s_per_crop_batched": round(ms, 4), "calib": {k: v for k, v in calib.items() if k.count("/") == 0},
            "gate": gate,
            "errors_sample": [{"id": r["id"], "kind": r["kind"], "truth": visual(r["text"]), "read": t, "p_min": round(p, 3)}
-                             for r, (t, p) in zip(grow, gpred) if t != r["text"]][:80]}
+                             for r, (t, p) in zip(grow, gpred) if t != visual(r["text"])][:80]}
     if a.baseline:
-        base = json.load(open(a.baseline))
+        base = json.load(open(a.baseline, encoding="utf-8"))
         regs = compare(gate, base["gate"])
         silent = gate["all"].get("num_silent", 0)
         res["verdict"] = "ACCEPT" if not regs and silent == 0 else "REJECT"
         res["regressions"] = regs
-    json.dump(res, open(a.out, "w"), ensure_ascii=False, indent=1)
+    json.dump(res, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     for k in ("ar", "en"):
         print(k, json.dumps(gate.get(k), ensure_ascii=False))
     print("tau", tau, "verdict", res.get("verdict"), "regressions", len(res.get("regressions", [])))

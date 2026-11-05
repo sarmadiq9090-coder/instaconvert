@@ -74,7 +74,7 @@ def build():
 def load(split=None):
     """Fonts from fonts.json with their codepoint sets (for per-text coverage checks)."""
     from fontTools.ttLib import TTFont
-    fonts = json.loads((HERE / "fonts.json").read_text())
+    fonts = json.loads((HERE / "fonts.json").read_text(encoding="utf-8"))
     if split:
         fonts = [f for f in fonts if f["split"] == split]
     for f in fonts:
@@ -96,7 +96,7 @@ def covering(fonts, text, lang, rng=None):
 
 if __name__ == "__main__":
     fonts = build()
-    (HERE / "fonts.json").write_text(json.dumps(fonts, indent=1, ensure_ascii=False) + "\n")
+    (HERE / "fonts.json").write_text(json.dumps(fonts, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     from collections import Counter
     print(Counter((f["split"], f["script"]) for f in fonts))
     for f in fonts:
