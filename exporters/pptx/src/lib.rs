@@ -14,7 +14,7 @@ use std::io::Write;
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
 use model::{BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, REASONS, Reason, Role, RowKind, Table, reason_text};
-use ooxml::{Package, esc, first_strong_rtl, review_texts, runs};
+use ooxml::{Package, esc, first_strong_rtl, review_flags, review_texts, runs};
 
 pub struct Pptx;
 
@@ -379,7 +379,7 @@ fn page_slides(doc: &Document, opts: &ExportOpts<'_>, geo: Geo, out: &mut Vec<Sl
     rest
 }
 
-fn review_slides(doc: &Document, geo: Geo, l: Lang, out: &mut Vec<Slide>) {
+fn review_slides(doc: &Document, flags: &[&model::Flag], geo: Geo, l: Lang, out: &mut Vec<Slide>) {
     let rtl_doc = l == Lang::Ar;
     let keys = ["exp_cell", "exp_original", "exp_value", "exp_reason", "exp_status"];
     let dir = if rtl_doc { Dir::Rtl } else { Dir::Ltr };
@@ -387,8 +387,8 @@ fn review_slides(doc: &Document, geo: Geo, l: Lang, out: &mut Vec<Slide>) {
     let w = [2, 2, 2, 5, 2];
     let widths: Vec<i64> = order.iter().map(|&i| w[i]).collect();
     let head: String = order.iter().map(|&i| tc(&para(&t(keys[i], l), true, rtl_doc, Align::Natural, 1100), Some(HEAD_FILL))).collect();
-    let total = doc.flags.len().div_ceil(REVIEW_ROWS_PER_SLIDE);
-    for (si, flags) in doc.flags.chunks(REVIEW_ROWS_PER_SLIDE).enumerate() {
+    let total = flags.len().div_ceil(REVIEW_ROWS_PER_SLIDE);
+    for (si, flags) in flags.chunks(REVIEW_ROWS_PER_SLIDE).enumerate() {
         let mut trs = vec![head.clone()];
         for fl in flags {
             let (at, orig, used) = review_texts(doc, fl);
@@ -416,8 +416,10 @@ pub fn slides(doc: &Document, opts: &ExportOpts<'_>) -> (Geo, Vec<Slide>) {
     for ti in tables {
         table_slides(doc, ti, geo, l, &mut out);
     }
-    if opts.review && !doc.flags.is_empty() {
-        review_slides(doc, geo, l, &mut out);
+    // With the Review option off the slides still list every fix, so the original stays in the file.
+    let flags = review_flags(doc, opts.review);
+    if !flags.is_empty() {
+        review_slides(doc, &flags, geo, l, &mut out);
     }
     if out.is_empty() {
         // A presentation needs a slide: say there was nothing (the Match bar line says why).

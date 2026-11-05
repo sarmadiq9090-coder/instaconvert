@@ -338,6 +338,16 @@ button.thumb { border: 0; cursor: pointer; font: inherit; }
 .docview .fields dd:not(.flag) { cursor: pointer; }
 .docview .fields dd.cur:not(.flag) { box-shadow: inset 0 0 0 2px var(--accent); }
 .rv-edit-orig { color: var(--text-2); font-size: 13px; margin-bottom: 8px; }
+/* The original beside a fix: always on screen, as read, wrapped rather than cut (a cut number misleads). */
+.orig { display: block; white-space: normal; overflow-wrap: anywhere; font: 400 11px/1.3 var(--font-num); color: var(--text-2); direction: ltr; unicode-bidi: isolate; }
+html[dir="rtl"] .orig { direction: rtl; } /* the label reads in the UI language, whatever the cell holds */
+.orig .k { font-family: var(--font); }
+.grid td.fixed { padding-block: 3px; }
+.grid td.amt .orig { text-align: right; }
+.grid td.num .orig { text-align: left; }
+.grid td.flag .orig { color: var(--text-2); }
+.docview .fields dd .orig { flex: none; }
+.docview .fixedw .orig { display: inline; margin-inline-start: 4px; padding: 0 4px; border-radius: 3px; background: var(--subtle-2); }
 .modal input.text { width: 100%; }
 /* Info notes: grey, never a pin. */
 .grid td.note .ni, .docview .fields dd.note .ni { color: var(--text-2); margin-inline-end: 4px; vertical-align: -1px; }

@@ -180,8 +180,12 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
     if !doc.fields.is_empty() {
         fields_sheet(&mut wb, doc, l, &f)?;
     }
-    if opts.review {
-        review_sheet(&mut wb, doc, opts, &f, &refs)?;
+    // With the Review sheet off, cells keep their original as a note and fields in the fields
+    // sheet; a fixed word has neither, so its original stays through a short Review sheet.
+    let flags: Vec<&model::Flag> =
+        ooxml::review_flags(doc, opts.review).into_iter().filter(|fl| opts.review || matches!(fl.target(), Some(model::Target::Word(..)))).collect();
+    if opts.review || !flags.is_empty() {
+        review_sheet(&mut wb, doc, &flags, opts, &f, &refs)?;
     }
     wb.save_to_buffer()
 }
@@ -257,7 +261,14 @@ fn fields_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<
     Ok(())
 }
 
-fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fmts, refs: &std::collections::HashMap<String, String>) -> Result<(), XlsxError> {
+fn review_sheet(
+    wb: &mut Workbook,
+    doc: &Document,
+    flags: &[&model::Flag],
+    opts: &ExportOpts<'_>,
+    f: &Fmts,
+    refs: &std::collections::HashMap<String, String>,
+) -> Result<(), XlsxError> {
     let l = opts.lang;
     let ws = wb.add_worksheet();
     ws.set_name(sheet_name(&t("exp_review", l), 1, 1))?;
@@ -270,11 +281,11 @@ fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fm
     for (i, w) in [22.0, 18.0, 18.0, 60.0, 18.0, 30.0].iter().enumerate() {
         ws.set_column_width(i as u16, *w)?;
     }
-    if doc.flags.is_empty() {
+    if flags.is_empty() {
         ws.write_string(3, 0, t("exp_no_flags", l))?;
         return Ok(());
     }
-    for (i, fl) in doc.flags.iter().enumerate() {
+    for (i, fl) in flags.iter().enumerate() {
         let r = 3 + i as u32;
         let (where_, orig, used) = ooxml::review_texts(doc, fl);
         let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).unwrap_or(where_);
