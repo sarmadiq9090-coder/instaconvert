@@ -2575,6 +2575,7 @@ dependencies = [
  "check-totals",
  "exporter-pdf-ocr",
  "image",
+ "linkme",
  "model",
  "pdfium-render",
  "pipeline",
