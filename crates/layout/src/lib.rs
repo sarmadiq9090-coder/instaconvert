@@ -485,6 +485,24 @@ pub fn page_text(g: &GrayImage, exclude: &[[u32; 4]]) -> (Vec<TextLine>, Vec<Mar
             None => ls.push(L { cy_sum: cy, n: 1, comps: vec![c] }),
         }
     }
+    // The dots of a large title can form a band of their own: inside a wider line's box they
+    // are that line (a separate line would be read as noise words).
+    let boxed = |l: &L| l.comps.iter().skip(1).fold(l.comps[0], |a, c| union(a, *c));
+    ls.sort_by_key(|l| std::cmp::Reverse(boxed(l)[2]));
+    let slack = med / 2;
+    let mut merged: Vec<L> = Vec::new();
+    for l in ls {
+        let b = boxed(&l);
+        let host = merged.iter_mut().find(|m| {
+            let a = boxed(m);
+            b[0] + slack >= a[0] && b[0] + b[2] <= a[0] + a[2] + slack && b[1] + slack >= a[1] && b[1] + b[3] <= a[1] + a[3] + slack
+        });
+        match host {
+            Some(m) => m.comps.extend(l.comps),
+            None => merged.push(l),
+        }
+    }
+    let mut ls = merged;
     // Dots and marks attach to the nearest line they sit on or next to; others are specks.
     for c in small {
         let cy = u64::from(c[1] + c[3] / 2);
@@ -679,6 +697,29 @@ mod tests {
         assert!(marks.is_empty(), "{marks:?}");
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].bbox[3] < 50, "one line, not a page-high band: {:?}", lines[0].bbox);
+    }
+
+    #[test]
+    fn the_dots_of_a_title_are_not_a_line() {
+        let mut g = GrayImage::from_pixel(1200, 400, Luma([245]));
+        let mut block = |x0: u32, y0: u32, w: u32, h: u32| {
+            for x in x0..x0 + w {
+                for y in y0..y0 + h {
+                    g.put_pixel(x, y, Luma([25]));
+                }
+            }
+        };
+        // Letters, one of them tall, and dots high above the others.
+        for i in 0..14u32 {
+            block(200 + i * 40, 130, 20, 30);
+        }
+        block(240, 112, 20, 48);
+        for i in 0..4u32 {
+            block(320 + i * 90, 108, 16, 16);
+        }
+        let (lines, marks) = page_text(&g, &[]);
+        assert!(marks.is_empty(), "{marks:?}");
+        assert_eq!(lines.len(), 1, "{lines:?}");
     }
 
     #[test]
