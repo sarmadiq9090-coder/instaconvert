@@ -1,0 +1,28 @@
+name: Models release
+
+# Publishes the files in models/ as assets of the `models-v1` release when this branch is
+# pushed. Never marked latest (the app's update channel uses normal releases).
+on:
+  push:
+    branches: [models-release]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: check hashes
+        run: |
+          echo "f5120093edca3baa3cd81a7cbed1a0acdd45282eae0c3185704aac0c4518e4a7  models/indic_crnn_v1.onnx" | sha256sum -c -
+      - name: publish models-v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view models-v1 >/dev/null 2>&1; then
+            gh release upload models-v1 models/indic_crnn_v1.onnx --clobber
+          else
+            gh release create models-v1 models/indic_crnn_v1.onnx --target "$GITHUB_SHA" --title "InstaConvert models v1" --notes-file models/README.md --prerelease --latest=false
+          fi
