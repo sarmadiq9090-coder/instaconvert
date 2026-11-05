@@ -10,6 +10,9 @@
 //! and the layout fingerprint, never by values. The check then flags where the table as
 //! read disagrees with its layout: a column read with another role, the other direction,
 //! another currency. Flags only; the pipeline may use [`hints`] as reading hints.
+//!
+//! A learned layout can only add flags: a table is held against its bundled layout AND its
+//! learned one, so what was learned on this PC never hides a bundled layout's complaint.
 
 pub mod learned;
 
@@ -176,10 +179,11 @@ fn header_score(t: &Template, table: &Table) -> Option<(usize, usize)> {
 /// the same layout.
 pub fn match_table(table: &Table) -> Option<Template> {
     let learned = LEARNED.read().map(|g| g.clone()).unwrap_or_default();
-    learned
-        .iter()
-        .map(|t| (true, t))
-        .chain(bundled().iter().map(|t| (false, t)))
+    best_match(learned.iter().map(|t| (true, t)).chain(bundled().iter().map(|t| (false, t))), table)
+}
+
+fn best_match<'a>(candidates: impl Iterator<Item = (bool, &'a Template)>, table: &Table) -> Option<Template> {
+    candidates
         .filter_map(|(mine, t)| {
             header_score(t, table)
                 .filter(|(hit, known)| hit == known)
@@ -187,6 +191,14 @@ pub fn match_table(table: &Table) -> Option<Template> {
         })
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, t)| t.clone())
+}
+
+/// The layouts a table is checked against: its bundled one first, then its learned one.
+fn layouts_to_check(table: &Table) -> Vec<Template> {
+    let learned = LEARNED.read().map(|g| g.clone()).unwrap_or_default();
+    let of_bundled = best_match(bundled().iter().map(|t| (false, t)), table);
+    let of_learned = best_match(learned.iter().map(|t| (true, t)), table);
+    of_bundled.into_iter().chain(of_learned).collect()
 }
 
 /// What the pipeline can use when reading a table of this layout.
@@ -253,46 +265,51 @@ impl Check for Templates {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         for table in &doc.tables {
-            let Some(t) = match_table(table) else { continue };
-            let name = t.name(model::Lang::Ar).to_string();
-            for c in &table.columns {
-                let Some(h) = c.header.as_deref() else { continue };
-                let Some(tc) = t.columns.iter().find(|x| x.headers.contains(&norm(h))) else { continue };
-                if tc.role != c.role {
-                    out.push(
-                        Flag::new("templates", "tpl_role_differs")
-                            .on_table(&table.id)
-                            .arg("template", &name)
-                            .arg("column", h)
-                            .arg("expected", role_name(tc.role))
-                            .arg("role", role_name(c.role))
-                            .arg("col", &c.key),
-                    );
-                }
-                if let (Some(exp), Some(cur)) = (&t.currency, &c.cur)
-                    && !exp.eq_ignore_ascii_case(cur)
-                {
-                    out.push(
-                        Flag::new("templates", "tpl_currency_differs")
-                            .on_table(&table.id)
-                            .arg("template", &name)
-                            .arg("expected", exp)
-                            .arg("currency", cur)
-                            .arg("column", h)
-                            .arg("col", &c.key)
-                            .warn(),
-                    );
-                }
-            }
-            // Same headers in the reverse position: the reader took the other direction.
-            let pos = |h: &str| t.columns.iter().position(|x| x.headers.contains(&norm(h)));
-            let placed: Vec<(usize, usize)> = table.columns.iter().enumerate().filter_map(|(i, c)| c.header.as_deref().and_then(pos).map(|p| (i, p))).collect();
-            let n = t.columns.len();
-            if placed.len() >= 2 && placed.iter().all(|(i, p)| *p == n - 1 - i) && placed.iter().any(|(i, p)| i != p) {
-                out.push(Flag::new("templates", "tpl_dir_differs").on_table(&table.id).arg("template", &name));
+            for t in layouts_to_check(table) {
+                flags_against(table, &t, &mut out);
             }
         }
         out
+    }
+}
+
+fn flags_against(table: &Table, t: &Template, out: &mut Vec<Flag>) {
+    let name = t.name(model::Lang::Ar).to_string();
+    for c in &table.columns {
+        let Some(h) = c.header.as_deref() else { continue };
+        let Some(tc) = t.columns.iter().find(|x| x.headers.contains(&norm(h))) else { continue };
+        if tc.role != c.role {
+            out.push(
+                Flag::new("templates", "tpl_role_differs")
+                    .on_table(&table.id)
+                    .arg("template", &name)
+                    .arg("column", h)
+                    .arg("expected", role_name(tc.role))
+                    .arg("role", role_name(c.role))
+                    .arg("col", &c.key),
+            );
+        }
+        if let (Some(exp), Some(cur)) = (&t.currency, &c.cur)
+            && !exp.eq_ignore_ascii_case(cur)
+        {
+            out.push(
+                Flag::new("templates", "tpl_currency_differs")
+                    .on_table(&table.id)
+                    .arg("template", &name)
+                    .arg("expected", exp)
+                    .arg("currency", cur)
+                    .arg("column", h)
+                    .arg("col", &c.key)
+                    .warn(),
+            );
+        }
+    }
+    // Same headers in the reverse position: the reader took the other direction.
+    let pos = |h: &str| t.columns.iter().position(|x| x.headers.contains(&norm(h)));
+    let placed: Vec<(usize, usize)> = table.columns.iter().enumerate().filter_map(|(i, c)| c.header.as_deref().and_then(pos).map(|p| (i, p))).collect();
+    let n = t.columns.len();
+    if placed.len() >= 2 && placed.iter().all(|(i, p)| *p == n - 1 - i) && placed.iter().any(|(i, p)| i != p) {
+        out.push(Flag::new("templates", "tpl_dir_differs").on_table(&table.id).arg("template", &name));
     }
 }
 
@@ -404,6 +421,39 @@ mod tests {
             install_learned(order);
             assert_eq!(match_table(&t).map(|x| x.id).as_deref(), Some("u-z-mine"));
         }
+        install_learned(Vec::new());
+    }
+
+    /// A learned layout that agrees with a misreading must not hide the bundled layout's
+    /// flag: with learning on, the table gets at least the flags it gets with learning off.
+    #[test]
+    fn a_learned_layout_only_adds_flags() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut roles = ROLES;
+        roles.swap(2, 3);
+        let misread = doc(vec![statement(&HEADERS, &roles)]);
+        install_learned(Vec::new());
+        let reasons = |d: &Document| {
+            let mut v: Vec<(String, Option<String>)> = Templates.run(d).into_iter().map(|f| (f.reason, f.args.get("col").cloned())).collect();
+            v.sort();
+            v
+        };
+        let off = reasons(&misread);
+        assert_eq!(off.iter().filter(|(r, _)| r == "tpl_role_differs").count(), 2);
+        // The misreading itself, saved as a layout: it wins match_table, and hides nothing.
+        let mut mine = parse_bundled(BUNDLED.iter().find(|(f, _)| f.starts_with("ar-balance")).unwrap().1).unwrap();
+        mine.id = "u-misread".into();
+        mine.columns[2].role = Role::Credit;
+        mine.columns[3].role = Role::Debit;
+        mine.currency = Some("USD".into());
+        install_learned(vec![mine]);
+        assert_eq!(match_table(&misread.tables[0]).map(|t| t.id).as_deref(), Some("u-misread"));
+        let on = reasons(&misread);
+        assert!(off.iter().all(|f| on.contains(f)), "off {off:?} on {on:?}");
+        // And a table the learned layout disagrees with gets a new flag.
+        let mut iqd = statement(&HEADERS, &ROLES);
+        iqd.columns[2].cur = Some("IQD".into());
+        assert!(Templates.run(&doc(vec![iqd])).iter().any(|f| f.reason == "tpl_currency_differs"));
         install_learned(Vec::new());
     }
 }
