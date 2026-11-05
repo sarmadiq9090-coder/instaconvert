@@ -238,7 +238,7 @@ fn is_device_name(stem: &str) -> bool {
 /// whole folders of data the app ships (fonts, licences).
 pub fn allowed_app_file(p: &str) -> bool {
     let l = p.to_ascii_lowercase();
-    l == model::ids::EXE || (!l.contains('/') && l.ends_with(".dll")) || l.starts_with("fonts/") || l.starts_with("licenses/")
+    l == model::ids::EXE || l == model::ids::WORKER_EXE || (!l.contains('/') && l.ends_with(".dll")) || l.starts_with("fonts/") || l.starts_with("licenses/")
 }
 
 pub fn sha256_hex(b: &[u8]) -> String {
@@ -336,6 +336,7 @@ mod tests {
             assert!(!safe_relative_path(bad), "{bad:?}");
         }
         assert!(allowed_app_file("instaconvert.exe"));
+        assert!(allowed_app_file("instaconvert-worker.exe"));
         assert!(allowed_app_file("pdfium.dll"));
         assert!(allowed_app_file("fonts/a.ttf"));
         assert!(!allowed_app_file("evil.exe"));

@@ -45,28 +45,84 @@ impl Settings {
     }
 }
 
+/// Largest page image side accepted from the worker (pixels).
+pub const MAX_PAGE_PX: u32 = 12_000;
+/// Decoded pages kept in memory per document.
+pub const DECODED_PAGES: usize = 3;
+
+/// (width, height) from a PNG's IHDR, without decoding anything.
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |o: usize| u32::from_be_bytes([png[o], png[o + 1], png[o + 2], png[o + 3]]);
+    Some((be(16), be(20)))
+}
+
+/// Every page image from the worker is a PNG whose IHDR size equals its page's
+/// size and is at most [`MAX_PAGE_PX`] on each side, one per page.
+pub fn check_page_images(doc: &Document, pages: &[Vec<u8>]) -> Result<(), String> {
+    if pages.len() != doc.pages.len() {
+        return Err(format!("{} images for {} pages", pages.len(), doc.pages.len()));
+    }
+    for (i, (png, p)) in pages.iter().zip(&doc.pages).enumerate() {
+        match png_size(png) {
+            Some((w, h)) if w == p.width && h == p.height && (1..=MAX_PAGE_PX).contains(&w) && (1..=MAX_PAGE_PX).contains(&h) => {}
+            other => return Err(format!("page {i}: image {other:?} for a {}x{} page", p.width, p.height)),
+        }
+    }
+    Ok(())
+}
+
 /// An open document with its page images.
 pub struct Entry {
     pub doc: Document,
-    /// Grayscale PNGs from the worker.
+    /// Grayscale PNGs from the worker (checked by [`check_page_images`] on intake).
     pub pages: Vec<Vec<u8>>,
-    decoded: std::sync::Mutex<HashMap<u32, Arc<GrayImage>>>,
+    /// The last few decoded pages, most recent last.
+    decoded: std::sync::Mutex<Vec<(u32, Arc<GrayImage>)>>,
 }
 
 impl Entry {
     pub fn new(doc: Document, pages: Vec<Vec<u8>>) -> Self {
         Self { doc, pages, decoded: Default::default() }
     }
+    /// How many decoded pages are held (at most [`DECODED_PAGES`]).
+    pub fn cached_pages(&self) -> usize {
+        self.decoded.lock().map(|m| m.len()).unwrap_or(0)
+    }
     fn page(&self, n: u32) -> Option<Arc<GrayImage>> {
         let mut m = self.decoded.lock().ok()?;
-        if let Some(g) = m.get(&n) {
-            return Some(g.clone());
+        if let Some(i) = m.iter().position(|(k, _)| *k == n) {
+            let hit = m.remove(i);
+            let g = hit.1.clone();
+            m.push(hit);
+            return Some(g);
         }
         let png = self.pages.get(n as usize)?;
-        let g = Arc::new(image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_luma8());
-        m.insert(n, g.clone());
+        let g = Arc::new(decode_page(png, self.doc.pages.get(n as usize)?)?);
+        m.push((n, g.clone()));
+        if m.len() > DECODED_PAGES {
+            m.remove(0);
+        }
         Some(g)
     }
+}
+
+/// Decode a page PNG only if its header matches the page and within memory limits.
+pub fn decode_page(png: &[u8], page: &model::Page) -> Option<GrayImage> {
+    let (w, h) = png_size(png)?;
+    if w != page.width || h != page.height || w == 0 || h == 0 || w > MAX_PAGE_PX || h > MAX_PAGE_PX {
+        return None;
+    }
+    let mut r = image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut lim = image::Limits::default();
+    lim.max_image_width = Some(MAX_PAGE_PX);
+    lim.max_image_height = Some(MAX_PAGE_PX);
+    // 8-bit grayscale of the stated size, with room for the decoder's buffers.
+    lim.max_alloc = Some(w as u64 * h as u64 * 2 + (1 << 20));
+    r.limits(lim);
+    Some(r.decode().ok()?.to_luma8())
 }
 
 fn encode(g: &GrayImage, fmt: image::ImageFormat) -> Option<Vec<u8>> {

@@ -17,6 +17,15 @@
 //!    inherits ONLY its two pipe ends (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`).
 //! 3. **stdio only**: stdin carries the request and the file bytes, stdout the
 //!    framed answer, stderr is closed. The working folder is `%SystemRoot%`.
+//! 4. **Its own window station and desktop** (`FastKiwi.InstaConvert.Worker.<pid>\Default`),
+//!    created once with a DACL for the user and the profile SID and a low
+//!    integrity label (as Chromium does for its sandboxed targets): the worker
+//!    sees none of the user's windows, clipboard or atoms, and USER32/GDI32 —
+//!    which `pdfium.dll` imports — can initialise even when the app runs on a
+//!    non-interactive window station (CI, services), where they otherwise fail
+//!    with STATUS_DLL_INIT_FAILED (0xC0000142). If it cannot be created, the
+//!    worker inherits the app's desktop. (Win32k lockdown is not possible while
+//!    pdfium imports USER32/GDI32.)
 //!
 //! **Fallback** (documented decision): if Windows refuses the AppContainer
 //! (profile creation or process creation fails), the next level is a
@@ -459,7 +468,8 @@ mod win {
         match appcontainer_sid() {
             Ok(sid) => {
                 grant_program(sid, spec.exe, spec.read_dirs);
-                match create(spec, &job, Some(sid), None) {
+                let desktop = worker_desktop(sid);
+                match create(spec, &job, Some(sid), None, desktop) {
                     Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::AppContainer, process: p, job }),
                     Err(e) => why.push(format!("AppContainer: {e}")),
                 }
@@ -469,15 +479,72 @@ mod win {
         if spec.min_level > Level::LowIntegrity {
             return Err(refuse(spec.min_level, why.join("; ")));
         }
-        match low_integrity_token().and_then(|t| create(spec, &job, None, Some(&t))) {
+        match low_integrity_token().and_then(|t| create(spec, &job, None, Some(&t), None)) {
             Ok((p, i, o)) => return Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::LowIntegrity, process: p, job }),
             Err(e) => why.push(format!("low integrity: {e}")),
         }
         if spec.min_level > Level::Job {
             return Err(refuse(spec.min_level, why.join("; ")));
         }
-        let (p, i, o) = create(spec, &job, None, None).map_err(|e| refuse(Level::Job, e))?;
+        let (p, i, o) = create(spec, &job, None, None, None).map_err(|e| refuse(Level::Job, e))?;
         Ok(Child { stdin: Some(i), stdout: Some(o), level: Level::Job, process: p, job })
+    }
+
+    /// `winsta\Default` (NUL-terminated) of the worker's private window station
+    /// and desktop, created once; `None` if Windows refuses (then the worker
+    /// inherits ours).
+    fn worker_desktop(sid: &[u8]) -> Option<&'static [u16]> {
+        use windows_sys::Win32::System::StationsAndDesktops::*;
+        static DESK: OnceLock<Option<Vec<u16>>> = OnceLock::new();
+        DESK.get_or_init(|| unsafe {
+            let ac = sid_string(sid.as_ptr() as PSID)?;
+            let me = crate::pipe::user_sid_string().ok()?;
+            // User and profile: full access; low integrity label so the AppContainer may use it.
+            let sddl = wide(format!("D:P(A;;GA;;;{me})(A;;GA;;;{ac})(A;;GA;;;SY)S:(ML;;NW;;;LW)").as_ref());
+            let mut psd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut psd, std::ptr::null_mut()) == 0 {
+                return None;
+            }
+            let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: psd, bInheritHandle: 0 };
+            let name = format!("FastKiwi.InstaConvert.Worker.{}", std::process::id());
+            let wname = wide(name.as_ref());
+            let ws = CreateWindowStationW(wname.as_ptr(), 0, 0x37F /* WINSTA_ALL_ACCESS */, &sa);
+            let mut out = None;
+            if !ws.is_null() {
+                // A desktop is created on the process's window station: switch for
+                // the one call (under SPAWN_LOCK by the caller's spawn), then back.
+                let _g = super::SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                let old = GetProcessWindowStation();
+                if SetProcessWindowStation(ws) != 0 {
+                    let dname = wide("Default".as_ref());
+                    let desk = CreateDesktopW(dname.as_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x10000000 /* GENERIC_ALL */, &sa);
+                    SetProcessWindowStation(old);
+                    if !desk.is_null() {
+                        // Both handles stay open for the life of the app (the objects must exist).
+                        out = Some(wide(format!("{name}\\Default").as_ref()));
+                    }
+                }
+            }
+            LocalFree(psd as HLOCAL);
+            out
+        })
+        .as_deref()
+    }
+
+    fn sid_string(sid: PSID) -> Option<String> {
+        unsafe {
+            let mut s: windows_sys::core::PWSTR = std::ptr::null_mut();
+            if ConvertSidToStringSidW(sid, &mut s) == 0 {
+                return None;
+            }
+            let mut n = 0;
+            while *s.add(n) != 0 {
+                n += 1;
+            }
+            let out = String::from_utf16_lossy(std::slice::from_raw_parts(s, n));
+            LocalFree(s as HLOCAL);
+            Some(out)
+        }
     }
 
     /// A pipe whose two ends are NOT inheritable: a concurrent `std::process::Command`
@@ -493,7 +560,13 @@ mod win {
     }
 
     #[allow(clippy::type_complexity)]
-    fn create(spec: &Spec, job: &crate::job::Job, sid: Option<&[u8]>, token: Option<&Owned>) -> Result<(Owned, std::fs::File, std::fs::File), String> {
+    fn create(
+        spec: &Spec,
+        job: &crate::job::Job,
+        sid: Option<&[u8]>,
+        token: Option<&Owned>,
+        desktop: Option<&[u16]>,
+    ) -> Result<(Owned, std::fs::File, std::fs::File), String> {
         let (in_r, in_w) = pipe()?;
         let (out_r, out_w) = pipe()?;
         let mut cmdline: Vec<u16> = {
@@ -569,6 +642,8 @@ mod win {
             let mut si: STARTUPINFOEXW = std::mem::zeroed();
             si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
             si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            // `lpDesktop` is a PWSTR in the API but never written to.
+            si.StartupInfo.lpDesktop = desktop.map_or(std::ptr::null_mut(), |d| d.as_ptr() as *mut u16);
             si.StartupInfo.hStdInput = in_r.0;
             si.StartupInfo.hStdOutput = out_w.0;
             si.StartupInfo.hStdError = std::ptr::null_mut();

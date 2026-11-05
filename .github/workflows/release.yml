@@ -9,7 +9,7 @@ name: Release
 # MINISIGN_SECRET_KEY secret; see packaging/keys/README.md), the signed
 # manifest the portable updater and the model store verify:
 # instaconvert-manifest.json + .minisig and every app file as its own asset
-# (instaconvert.exe, pdfium.dll, licenses--…). Without signing the release
+# (instaconvert.exe, instaconvert-worker.exe, pdfium.dll, licenses--…). Without signing the release
 # still ships, and the app's updater says "update manually" (fails closed).
 #
 #   build    windows, no secrets: tests, the portable build (with the updater),
@@ -61,7 +61,7 @@ jobs:
         run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
         env:
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
-      - run: cargo build --release -p app
+      - run: cargo build --release -p app -p worker-bin
       - shell: pwsh
         run: |
           Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/

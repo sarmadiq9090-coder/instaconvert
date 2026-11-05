@@ -83,7 +83,9 @@ jobs:
         env:
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
       - name: build release exe
-        run: cargo build --release -p app
+        run: cargo build --release -p app -p worker-bin
+      - name: the release worker imports no GUI library (PE import table)
+        run: cargo test --release -p worker-bin --test imports
       - name: selftest
         shell: pwsh
         run: |
@@ -95,7 +97,7 @@ jobs:
           $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
           Get-Content selftest.txt
           if ($p.ExitCode -ne 0) { exit 1 }
-          foreach ($w in @('ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn')) {
+          foreach ($w in @('ok   instaconvert-worker.exe next to the app', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn')) {
             if (-not (Select-String -Path selftest.txt -SimpleMatch $w -Quiet)) { Write-Host "::error::selftest is missing '$w'"; exit 1 }
           }
       - name: portable updater (signed manifest, test key, file feed)
@@ -103,7 +105,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           # A debug build that trusts ONLY the public test key (crates/platform/tests/fixtures/signing).
-          cargo build -p app --features test-update-key
+          cargo build -p app -p worker-bin --features app/test-update-key
           $t = "${{ runner.temp }}"
           Invoke-WebRequest $env:MINISIGN_WIN64_URL -OutFile "$t/minisign.zip"
           if ((Get-FileHash "$t/minisign.zip" -Algorithm SHA256).Hash.ToLower() -ne $env:MINISIGN_WIN64_SHA256) { throw "minisign checksum mismatch" }
@@ -111,10 +113,10 @@ jobs:
           $minisign = (Get-ChildItem "$t/minisign" -Recurse -Filter minisign.exe | Select-Object -First 1).FullName
           $app = "$t/upd/app"; $feed = "$t/upd/feed"
           New-Item -ItemType Directory -Force $app, "$feed/files/licenses", "$feed/assets" | Out-Null
-          Copy-Item target/debug/instaconvert.exe, "$t/pdfium/pdfium.dll" $app
+          Copy-Item target/debug/instaconvert.exe, target/debug/instaconvert-worker.exe, "$t/pdfium/pdfium.dll" $app
           # The "new version": the same exe with bytes appended (still runs, new sha256), a new licence file.
           [IO.File]::WriteAllBytes("$feed/files/instaconvert.exe", [IO.File]::ReadAllBytes("$app/instaconvert.exe") + [Text.Encoding]::ASCII.GetBytes("`nupdate-test"))
-          Copy-Item "$app/pdfium.dll" "$feed/files/"
+          Copy-Item "$app/pdfium.dll", "$app/instaconvert-worker.exe" "$feed/files/"
           Set-Content "$feed/files/licenses/UPDATE-TEST.txt" 'synthetic'
           $base = "file:///" + ((Resolve-Path "$feed/assets").Path -replace '\\', '/')
           python -I packaging/manifest.py --version 99.0.0 --dir "$feed/files" --base-url $base --models packaging/models.json --out "$feed/m.json"
@@ -167,13 +169,14 @@ jobs:
       - name: build the Store exe and the shell DLL
         run: |
           cargo build --release -p app --no-default-features --features store
+          cargo build --release -p worker-bin
           cargo build --release --manifest-path packaging/shell-ext/Cargo.toml
       - name: lay out and pack (version .0 and .1 for the upgrade test)
         shell: pwsh
         run: |
           $dll = (Get-ChildItem -Recurse -Filter instaconvert_shell.dll packaging/shell-ext/target/release, target/release -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           foreach ($b in 0, 1) {
-            python packaging/msix/make_layout.py --exe target/release/instaconvert.exe --shell $dll --pdfium "${{ runner.temp }}/pdfium" --out "msix$b" --build $b
+            python packaging/msix/make_layout.py --exe target/release/instaconvert.exe --worker target/release/instaconvert-worker.exe --shell $dll --pdfium "${{ runner.temp }}/pdfium" --out "msix$b" --build $b
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             ./packaging/msix/pack.ps1 -Layouts "msix$b" -Out "msix-out$b"
           }
@@ -202,7 +205,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cargo build -p app
+      - run: cargo build -p app -p worker-bin
       - name: shoot
         run: |
           export INSTACONVERT_DATA_DIR="$(mktemp -d)"

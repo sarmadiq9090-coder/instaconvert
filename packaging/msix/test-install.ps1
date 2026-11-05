@@ -33,16 +33,21 @@ $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -KeyUsage Dig
 $cer = Join-Path $tmp 'instaconvert-test.cer'
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
-function Sign-Copy([string]$Path, [string]$Tag) {
+# Returns ONE string. Everything else the function writes goes to the host: in
+# PowerShell any uncaptured output (signtool's lines) would otherwise join the
+# return value, and `Add-AppxPackage -Path` would get a String[]
+# (ParameterBindingException under Windows PowerShell 5.1).
+function Sign-Copy([string]$Source, [string]$Tag) {
     $signed = Join-Path $tmp "instaconvert-$Tag.msix"
-    Copy-Item $Path $signed -Force
-    & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $signed
+    Copy-Item -LiteralPath $Source -Destination $signed -Force
+    & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $signed | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
-    return $signed
+    return [string]$signed
 }
 
 $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\instaconvert.exe'
 function Run-Alias([string[]]$ArgList, [string]$Tag) {
+    # Returns one hashtable; nothing else is written to the pipeline.
     $out = Join-Path $tmp "alias-$Tag.txt"
     $p = Start-Process -FilePath $alias -ArgumentList $ArgList -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out
     $text = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '' }
@@ -54,7 +59,7 @@ function Run-Alias([string[]]$ArgList, [string]$Tag) {
 function Check-Selftest([string]$Tag) {
     $r = Run-Alias @('--selftest') $Tag
     if ($r.Code -ne 0) { Fail "--selftest inside the package failed ($Tag)" }
-    foreach ($want in @('ok   updater compiled out', 'ok   data in the package LocalCache', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn', 'ok   instaconvert-shell.dll', 'ok   startup task present and off')) {
+    foreach ($want in @('ok   updater compiled out', 'ok   data in the package LocalCache', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn', 'ok   instaconvert-shell.dll', 'ok   instaconvert-worker.exe next to the app', 'ok   startup task present and off')) {
         if ($r.Text -notlike "*$want*") { Fail "selftest ($Tag) is missing '$want'" }
     }
 }
@@ -62,13 +67,14 @@ function Check-Selftest([string]$Tag) {
 $realData = Join-Path $env:LOCALAPPDATA 'InstaConvert'
 $hadRealData = Test-Path $realData
 try {
-    Add-AppxPackage -Path (Sign-Copy $Package 'first')
+    $firstSigned = [string](Sign-Copy -Source $Package -Tag 'first')
+    Add-AppxPackage -Path $firstSigned
     $pkg = Get-AppxPackage -Name $Name
     if (-not $pkg) { throw "$Name is not installed after Add-AppxPackage" }
     Write-Host "installed $($pkg.PackageFullName)"
     $pfn = $pkg.PackageFamilyName
     $private = Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalCache\Local\InstaConvert"
-    foreach ($f in @('instaconvert.exe', 'instaconvert-shell.dll', 'pdfium.dll')) {
+    foreach ($f in @('instaconvert.exe', 'instaconvert-worker.exe', 'instaconvert-shell.dll', 'pdfium.dll')) {
         if (-not (Test-Path (Join-Path $pkg.InstallLocation $f))) { Fail "$f is not in the package" }
     }
     if (-not (Test-Path $alias)) { throw "the instaconvert.exe alias is missing" }
@@ -103,7 +109,8 @@ try {
         New-Item -ItemType Directory -Force (Join-Path $private 'history') | Out-Null
         Set-Content -Path (Join-Path $private 'history\upgrade-marker.txt') -Value 'synthetic user data'
         $before = $pkg.Version
-        Add-AppxPackage -Path (Sign-Copy $Upgrade 'upgrade')
+        $upgradeSigned = [string](Sign-Copy -Source $Upgrade -Tag 'upgrade')
+        Add-AppxPackage -Path $upgradeSigned
         $pkg = Get-AppxPackage -Name $Name
         Write-Host "upgraded $before -> $($pkg.Version)"
         if ($pkg.Version -eq $before) { Fail "the upgrade did not change the version" }

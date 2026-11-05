@@ -37,7 +37,7 @@ def asset_name(rel):
 
 def allowed(rel):
     l = rel.lower()
-    return l == "instaconvert.exe" or ("/" not in l and l.endswith(".dll")) or l.startswith("fonts/") or l.startswith("licenses/")
+    return l in ("instaconvert.exe", "instaconvert-worker.exe") or ("/" not in l and l.endswith(".dll")) or l.startswith("fonts/") or l.startswith("licenses/")
 
 
 def build(version, root, base_url, models):
@@ -53,8 +53,9 @@ def build(version, root, base_url, models):
                 continue
             files.append({"path": rel, "sha256": sha256(full), "size": os.path.getsize(full), "url": base_url.rstrip("/") + "/" + asset_name(rel)})
     files.sort(key=lambda f: f["path"])
-    if not any(f["path"] == "instaconvert.exe" for f in files):
-        raise SystemExit("no instaconvert.exe in --dir")
+    for exe in ("instaconvert.exe", "instaconvert-worker.exe"):
+        if not any(f["path"] == exe for f in files):
+            raise SystemExit(f"no {exe} in --dir")
     for m in models:
         for k in ("id", "path", "sha256", "size", "url"):
             if k not in m:

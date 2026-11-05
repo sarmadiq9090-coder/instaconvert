@@ -31,19 +31,41 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
 pub const ARG: &str = "--worker";
+
+/// The GUI-free worker exe next to the app: `<dir>\instaconvert-worker.exe`
+/// (`model::ids::WORKER_EXE`; no `.exe` off Windows). The app spawns only this,
+/// by full path; `instaconvert.exe --worker` stays accepted but is never used.
+pub fn worker_exe_in(dir: &Path) -> PathBuf {
+    let stem = model::ids::WORKER_EXE.trim_end_matches(".exe");
+    dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX))
+}
 /// Largest input accepted (bytes).
 pub const MAX_INPUT: usize = 512 * 1024 * 1024;
 /// One progress event.
 pub const MAX_PROGRESS_FRAME: usize = 4 * 1024 * 1024;
 /// The final answer or one page image.
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
-/// All of the worker's output together.
-pub const MAX_OUTPUT: usize = 1024 * 1024 * 1024;
+/// All of the worker's output together: [`OUTPUT_BASE`] until the worker says
+/// how many pages there are, then [`OUTPUT_PER_PAGE`] per page on top, at most
+/// [`MAX_OUTPUT`].
+pub const MAX_OUTPUT: usize = 2 * 1024 * 1024 * 1024;
+pub const OUTPUT_BASE: usize = 64 * 1024 * 1024;
+pub const OUTPUT_PER_PAGE: usize = 4 * 1024 * 1024;
 /// Wall-clock limit: a base for start-up and decoding, plus this much per page
-/// once the worker has said how many pages there are, capped at [`MAX_RUN_MS`].
+/// once the worker has said how many pages there are, at most [`MAX_RUN_MS`].
 pub const BASE_RUN_MS: u64 = 120_000;
 pub const PER_PAGE_MS: u64 = 60_000;
-pub const MAX_RUN_MS: u64 = 30 * 60_000;
+pub const MAX_RUN_MS: u64 = 8 * 60 * 60_000;
+
+/// The total output allowed once the worker reported `pages`.
+pub fn output_cap(pages: u32) -> usize {
+    OUTPUT_BASE.saturating_add(OUTPUT_PER_PAGE.saturating_mul(pages as usize)).min(MAX_OUTPUT)
+}
+
+/// The wall-clock limit once the worker reported `pages`.
+pub fn run_limit_ms(base: u64, pages: u32) -> u64 {
+    base.saturating_add(PER_PAGE_MS.saturating_mul(pages as u64)).min(MAX_RUN_MS)
+}
 
 #[cfg(test)]
 thread_local! {
@@ -420,14 +442,14 @@ fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<
     let bad = |m: String| ("internal".to_string(), m);
     let mut gate = ProgressGate::default();
     let mut frames: Vec<Vec<u8>> = Vec::new();
-    let (mut count, mut total) = (0usize, 0usize);
+    let (mut count, mut total, mut cap) = (0usize, 0usize, OUTPUT_BASE);
     while let Some(f) = read_frame(r, MAX_FRAME).map_err(|e| bad(e.to_string()))? {
         count += 1;
         total += f.len() + 4;
         if count > MAX_FRAMES {
             return Err(bad("too many worker frames".into()));
         }
-        if total > MAX_OUTPUT {
+        if total > cap {
             return Err(("too_big".into(), "worker output over the limit".into()));
         }
         if frames.is_empty() {
@@ -437,6 +459,9 @@ fn read_output(r: &mut impl Read, on_event: &mut dyn FnMut(Progress)) -> Result<
                         return Err(bad("progress frame too large".into()));
                     }
                     gate.check(&ev).map_err(|m| bad(format!("worker progress refused: {m}")))?;
+                    if let Progress::Start { pages } = &ev {
+                        cap = output_cap(*pages);
+                    }
                     on_event(ev);
                     continue;
                 }
@@ -465,6 +490,10 @@ fn run_child(
     cancel: &Cancel,
 ) -> Result<(Vec<Vec<u8>>, platform::sandbox::Level), (String, String)> {
     let internal = |d: String| ("internal".to_string(), d);
+    // No worker exe: no conversion (never a fallback to anything else).
+    if !exe.is_file() {
+        return Err(("sandbox".to_string(), format!("{} is missing", exe.display())));
+    }
     let dirs = READ_DIRS.get().cloned().unwrap_or_default();
     let spec =
         platform::sandbox::Spec { exe, args: &[ARG], env: &[], memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
@@ -481,47 +510,77 @@ fn run_child(
         stdin.write_all(b"\n")?;
         stdin.write_all(&payload)
     });
-    // Watchdog: kill the whole job when the wall-clock limit passes.
+    // Watchdog: kill the whole job when the wall-clock limit passes. Stopped
+    // and joined on every way out of this function (Drop).
     let started = std::time::Instant::now();
     let deadline = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(base_run_ms()));
-    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let watchdog = {
-        let (deadline, finished, timed_out, child) = (deadline.clone(), finished.clone(), timed_out.clone(), child.clone());
-        std::thread::spawn(move || {
-            use std::sync::atomic::Ordering::Relaxed;
-            while !finished.load(Relaxed) {
-                if started.elapsed().as_millis() as u64 > deadline.load(Relaxed) {
-                    timed_out.store(true, Relaxed);
-                    child.lock().unwrap_or_else(|e| e.into_inner()).kill();
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
+    struct Watchdog {
+        finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for Watchdog {
+        fn drop(&mut self) {
+            self.finished.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
             }
-        })
+        }
+    }
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchdog = Watchdog {
+        finished: finished.clone(),
+        thread: Some({
+            let (deadline, timed_out, child) = (deadline.clone(), timed_out.clone(), child.clone());
+            std::thread::spawn(move || {
+                use std::sync::atomic::Ordering::Relaxed;
+                while !finished.load(Relaxed) {
+                    if started.elapsed().as_millis() as u64 > deadline.load(Relaxed) {
+                        timed_out.store(true, Relaxed);
+                        child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            })
+        }),
     };
+    let base = base_run_ms();
     let mut on_event = |ev: Progress| {
         if let Progress::Start { pages } = &ev {
-            let ms = (base_run_ms() + PER_PAGE_MS.saturating_mul(*pages as u64)).min(MAX_RUN_MS);
-            deadline.store(ms, std::sync::atomic::Ordering::Relaxed);
+            deadline.store(run_limit_ms(base, *pages), std::sync::atomic::Ordering::Relaxed);
         }
         on_event(ev);
     };
     let out = read_output(&mut stdout, &mut on_event);
-    // The answer is read (or refused): the worker has nothing more to do. End
-    // its whole job now, whatever it is still doing.
-    child.lock().unwrap_or_else(|e| e.into_inner()).kill();
-    drop(stdout);
-    let _ = writer.join();
-    let code = loop {
-        let r = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().map_err(|e| internal(e.to_string()))?;
-        if let Some(c) = r {
-            break c;
+    // The answer is read (or refused): end the whole job now, whatever it is
+    // still doing. Read the exit code first, so a crash code is not replaced by
+    // our own kill.
+    // (A worker that closed stdout is normally exiting: give it a moment.)
+    let mut early = None;
+    for _ in 0..20 {
+        early = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().ok().flatten();
+        if early.is_some() || out.is_err() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if early.is_none() {
+        child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+    }
+    drop(stdout);
+    let _ = writer.join();
+    let code = match early {
+        Some(c) => c,
+        None => loop {
+            let r = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().map_err(|e| internal(e.to_string()))?;
+            if let Some(c) = r {
+                break c;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        },
     };
-    finished.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _ = watchdog.join();
+    drop(watchdog);
     if cancel.is_cancelled() {
         return Err(("cancelled".into(), String::new()));
     }
@@ -709,6 +768,38 @@ mod tests {
         let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
         let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
         assert!(matches!(&r, Err((code, d)) if code == "internal" && d.contains("page images")), "{:?}", r.err());
+    }
+
+    #[test]
+    fn limits_scale_with_pages() {
+        assert_eq!(run_limit_ms(BASE_RUN_MS, 0), BASE_RUN_MS);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, 10), BASE_RUN_MS + 10 * PER_PAGE_MS);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS, "8 h at most");
+        assert_eq!(output_cap(0), OUTPUT_BASE);
+        assert_eq!(output_cap(100), OUTPUT_BASE + 100 * OUTPUT_PER_PAGE);
+        assert_eq!(output_cap(u32::MAX), MAX_OUTPUT);
+        // Output beyond the cap for the announced pages: too_big.
+        let mut s = progress(serde_json::json!({ "ev": "start", "pages": 1 }));
+        s.extend(json_frame(serde_json::json!({ "status": "error", "code": "x", "detail": "" })));
+        let big = {
+            let mut v = PNG.to_vec();
+            v.resize(OUTPUT_PER_PAGE + 1024, 0);
+            v
+        };
+        for _ in 0..(OUTPUT_BASE / big.len() + 3) {
+            s.extend(frame_bytes(&big));
+        }
+        assert!(matches!(read(s).0, Err((code, _)) if code == "too_big"));
+    }
+
+    /// A worker that crashes keeps its own exit code (read before our kill).
+    #[cfg(unix)]
+    #[test]
+    fn the_crash_code_is_kept() {
+        let exe = fake_worker("crash", "#!/bin/sh\nexit 7\n");
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
+        assert!(matches!(&r, Err((_, d)) if d.contains("0x00000007")), "{:?}", r.err());
     }
 
     /// A worker that hangs (stdout open, no answer) is killed at the deadline.
