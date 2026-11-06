@@ -42,3 +42,20 @@ fn manifest_agrees_with_the_program() {
     let clsids = attr("desktop4:Verb", "Clsid").into_iter().chain(attr("desktop5:Verb", "Clsid")).chain(attr("com:Class", "Id")).collect::<Vec<_>>();
     assert!(clsids.iter().all(|c| c == &clsids[0]) && clsids.len() == 6, "{clsids:?}");
 }
+
+/// The files `make_layout.py` puts in `<layout>\\models` are the Windows core pack the program
+/// looks for, no more and no less, and test-install.ps1 looks for them in the package.
+#[test]
+fn the_package_ships_the_core_pack() {
+    let layout = include_str!("../../../packaging/msix/make_layout.py");
+    let line = layout.lines().find(|l| l.starts_with("MODEL_FILES = (")).unwrap();
+    let mut shipped: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+    shipped.sort();
+    let mut core: Vec<&str> = models::MANIFEST.iter().filter(|s| s.core && s.os != Some("linux")).map(|s| s.file).collect();
+    core.sort();
+    assert_eq!(shipped, core);
+    let install = include_str!("../../../packaging/msix/test-install.ps1");
+    for f in core {
+        assert!(install.contains(&format!("models\\{f}")), "test-install.ps1 does not check {f}");
+    }
+}

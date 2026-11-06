@@ -44,8 +44,9 @@
   <Capabilities>
     <!-- A desktop program: WebView2 window, local server on 127.0.0.1, the
          sandboxed worker (AppContainer + Job object), packaged COM for the
-         Explorer menu. No internetClient is declared for the worker; the app
-         itself only goes online when the user asks (model downloads). -->
+         Explorer menu. No internetClient is declared for the worker. The readers
+         ship in models\ in this package and nothing is downloaded for them; the
+         app itself only goes online when the user asks (online reading). -->
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 

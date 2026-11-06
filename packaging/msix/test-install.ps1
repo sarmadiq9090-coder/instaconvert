@@ -3,8 +3,10 @@
 #   - installs -Package, runs `instaconvert.exe --selftest` through the package's alias
 #     (inside the package): Store build (updater compiled out), data in the package
 #     LocalCache, AppContainer sandbox (no socket / file / process), shell DLL present,
-#     StartupTask present and OFF;
-#   - starts the app like the Start menu does and checks it stays up, writes only to its
+#     StartupTask present and OFF, every reader usable from inside the sandbox out of the
+#     package's models folder, which the worker cannot write to, and a synthetic scan read;
+#   - starts the app like the Start menu does and checks it stays up, that WebView2 started
+#     with InPrivate on (the window itself: see the note at that step), writes only to its
 #     private folder and leaves no crash report;
 #   - creates the Explorer verb's COM object (packaged COM surrogate);
 #   - with -Upgrade: installs the newer package over it and checks the user's data is kept;
@@ -59,8 +61,13 @@ function Run-Alias([string[]]$ArgList, [string]$Tag) {
 function Check-Selftest([string]$Tag) {
     $r = Run-Alias @('--selftest') $Tag
     if ($r.Code -ne 0) { Fail "--selftest inside the package failed ($Tag)" }
-    foreach ($want in @('ok   updater compiled out', 'ok   data in the package LocalCache', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn', 'ok   instaconvert-shell.dll', 'ok   instaconvert-worker.exe next to the app', 'ok   startup task present and off')) {
+    foreach ($want in @('ok   updater compiled out', 'ok   data in the package LocalCache', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn', 'ok   instaconvert-shell.dll', 'ok   instaconvert-worker.exe next to the app', 'ok   startup task present and off', 'ok   worker read a synthetic scan', 'ok   worker loaded ONNX Runtime', 'ok   worker can read the models folder', 'ok   worker cannot write into the models folder')) {
         if ($r.Text -notlike "*$want*") { Fail "selftest ($Tag) is missing '$want'" }
+    }
+    # Whole lines: 'engine ppocr-v5ar' must not be satisfied by 'engine ppocr-v5ar-num'.
+    $lines = $r.Text -split "\r?\n" | ForEach-Object { $_.TrimEnd() }
+    foreach ($id in @('ppocr-v6s', 'ppocr-v5ar', 'ppocr-v5ar-num', 'indic-crnn')) {
+        if ($lines -notcontains "ok   engine $id") { Fail "selftest ($Tag) is missing 'ok   engine $id'" }
     }
 }
 
@@ -74,7 +81,7 @@ try {
     Write-Host "installed $($pkg.PackageFullName)"
     $pfn = $pkg.PackageFamilyName
     $private = Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalCache\Local\InstaConvert"
-    foreach ($f in @('instaconvert.exe', 'instaconvert-worker.exe', 'instaconvert-shell.dll', 'pdfium.dll')) {
+    foreach ($f in @('instaconvert.exe', 'instaconvert-worker.exe', 'instaconvert-shell.dll', 'pdfium.dll', 'models\PP-OCRv6_rec_small.onnx', 'models\arabic_PP-OCRv5_rec_mobile.onnx', 'models\indic_crnn_v1.onnx', 'models\onnxruntime.dll', 'licenses\onnxruntime-LICENSE.txt', 'licenses\OFL-fonts.txt', 'licenses\OFL-pdf-fonts.txt')) {
         if (-not (Test-Path (Join-Path $pkg.InstallLocation $f))) { Fail "$f is not in the package" }
     }
     if (-not (Test-Path $alias)) { throw "the instaconvert.exe alias is missing" }
@@ -87,6 +94,13 @@ try {
     Start-Sleep -Seconds 20
     $proc = Get-Process instaconvert -ErrorAction SilentlyContinue
     if (-not $proc) { Fail "the packaged app exited right after starting" }
+    # The packaged window asks WebView2 for InPrivate mode (crates/app/src/window.rs). If WebView2
+    # refuses, the app exits (above) or no browser process runs with its profile (here). This
+    # cannot see the page: whoever runs this must also start the app by hand and see the window
+    # draw the app, not a blank page, and a converted page image show in Review.
+    $webview = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*InstaConvert*' })
+    if ($webview.Count -eq 0) { Fail "WebView2 did not start for the packaged app (InPrivate mode)" }
+    else { Write-Host "WebView2 is running for the packaged app ($($webview.Count) processes)" }
     if (-not (Test-Path $private)) { Fail "no data under the package's private folder ($private)" }
     if (-not $hadRealData -and (Test-Path $realData)) { Fail "the packaged app wrote to $realData instead of its LocalCache" }
     $crash = Join-Path $private 'crash'

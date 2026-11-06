@@ -157,7 +157,7 @@ jobs:
           path: dist/*.zip
           retention-days: 7
 
-  # The Store package: Store build (no updater) + Explorer menu DLL, packed, test-signed,
+  # The Store package: Store build (no updater) + Explorer menu DLL + the readers, packed, test-signed,
   # installed, --selftest inside the package, upgraded over itself (data kept), removed.
   msix:
     runs-on: windows-latest
@@ -167,6 +167,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
+      # In this step's environment only: inside the package nothing points at this folder,
+      # so the selftest proves the readers in the package's own models folder.
+      - name: models for the package (pinned, sha256-checked)
+        run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/msix-models
       - name: build the Store exe and the shell DLL
         run: |
           cargo build --release -p app --no-default-features --features store
@@ -177,7 +183,7 @@ jobs:
         run: |
           $dll = (Get-ChildItem -Recurse -Filter instaconvert_shell.dll packaging/shell-ext/target/release, target/release -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           foreach ($b in 0, 1) {
-            python packaging/msix/make_layout.py --exe target/release/instaconvert.exe --worker target/release/instaconvert-worker.exe --shell $dll --pdfium "${{ runner.temp }}/pdfium" --out "msix$b" --build $b
+            python packaging/msix/make_layout.py --exe target/release/instaconvert.exe --worker target/release/instaconvert-worker.exe --shell $dll --pdfium "${{ runner.temp }}/pdfium" --models msix-models --out "msix$b" --build $b
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             ./packaging/msix/pack.ps1 -Layouts "msix$b" -Out "msix-out$b"
           }

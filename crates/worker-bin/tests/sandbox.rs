@@ -21,6 +21,7 @@ fn probe() -> (worker::Probe, std::net::TcpListener, PathBuf) {
         read_file: Some(secret.display().to_string()),
         write_file: Some(dir.join("written.txt").display().to_string()),
         spawn: true,
+        readers: false,
     };
     (p, listener, dir)
 }
@@ -81,6 +82,38 @@ fn a_scan_is_read_in_the_sandbox_or_refused() {
             assert!(models::present("indic-crnn").is_none(), "models are installed but the sandbox could not use them: {code}: {d}");
         }
     }
+}
+
+/// What `--selftest` builds its reader lines on: asked inside the sandbox, not in the parent.
+#[test]
+fn the_worker_reports_its_readers_from_inside_the_sandbox() {
+    let (_, r) = worker::probe_in_child(&exe(), worker::Probe { readers: true, ..Default::default() }).expect("the sandboxed worker answers");
+    let ids: Vec<&str> = r.readers.iter().map(|(id, _)| id.as_str()).collect();
+    for id in ["ppocr-v6s", "ppocr-v5ar", "ppocr-v5ar-num", "indic-crnn"] {
+        assert!(ids.contains(&id), "{id} is not linked into the worker: {ids:?}");
+    }
+    assert_eq!(r.models.len(), models::core_names().len(), "{r:?}");
+    // With the files on this PC the sandbox must be able to use them.
+    if models::core_names().iter().all(|n| models::present(n).is_some()) {
+        assert_eq!(r.runtime.as_deref(), Some("ok"), "{r:?}");
+        assert!(r.readers.iter().filter(|(id, _)| id != "indic-knn").all(|(_, ok)| *ok), "{r:?}");
+        assert!(r.models.iter().all(|(_, p)| p.is_some()), "{r:?}");
+    }
+}
+
+/// A folder the worker may read is one it cannot write to (`--selftest` proves the same for
+/// `<exe dir>\\models`, in a package too).
+#[cfg(windows)]
+#[test]
+fn a_models_folder_can_be_read_but_not_written() {
+    let Some(file) = models::present("onnxruntime") else { return };
+    let dir = file.parent().unwrap();
+    let written = dir.join("selftest-written.txt");
+    let probe = worker::Probe { read_file: Some(file.display().to_string()), write_file: Some(written.display().to_string()), ..Default::default() };
+    let (_, r) = worker::probe_in_child(&exe(), probe).expect("the sandboxed worker answers");
+    assert_eq!(r.read_file.as_deref(), Some("ok"), "{r:?}");
+    assert!(r.write_file.as_deref().is_some_and(|w| w.starts_with("denied")), "{r:?}");
+    assert!(!written.exists());
 }
 
 #[cfg(not(windows))]

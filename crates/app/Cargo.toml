@@ -23,6 +23,7 @@ model.workspace = true
 platform.workspace = true
 server.workspace = true
 worker.workspace = true
+models = { path = "../models" }
 anyhow.workspace = true
 tokio.workspace = true
 serde_json.workspace = true

@@ -131,6 +131,10 @@ pub struct Probe {
     /// Start `cmd.exe /c exit 0` (or `/bin/true`).
     #[serde(default)]
     pub spawn: bool,
+    /// Report what the readers find from where they run: the core model files, ONNX Runtime
+    /// and each engine (`--selftest`). Not a forbidden thing; loads them in this process.
+    #[serde(default)]
+    pub readers: bool,
 }
 
 /// `"ok"` or `"denied: <error>"` for each attempted action.
@@ -143,6 +147,15 @@ pub struct ProbeReport {
     /// What the process's own token says (`platform::sandbox::own_token`).
     #[serde(default)]
     pub token: String,
+    /// Core files by manifest name, with the path that passed its hash check.
+    #[serde(default)]
+    pub models: Vec<(String, Option<String>)>,
+    /// `"ok"`, or why ONNX Runtime did not load.
+    #[serde(default)]
+    pub runtime: Option<String>,
+    /// Engine id and whether it is available here.
+    #[serde(default)]
+    pub readers: Vec<(String, bool)>,
 }
 
 impl ProbeReport {
@@ -180,7 +193,16 @@ fn run_probe(p: &Probe) -> ProbeReport {
         res(platform::sandbox::spawn_plain(c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()))
             .and_then(|mut ch| ch.wait()))
     });
-    ProbeReport { connect, read_file, write_file, spawn, token: platform::sandbox::own_token() }
+    let mut report = ProbeReport { connect, read_file, write_file, spawn, token: platform::sandbox::own_token(), ..Default::default() };
+    if p.readers {
+        report.models = models::core_names().into_iter().map(|n| (n.to_string(), models::present(n).map(|f| f.display().to_string()))).collect();
+        report.runtime = Some(match ocr_common::runtime() {
+            Ok(_) => "ok".into(),
+            Err(e) => e,
+        });
+        report.readers = model::ENGINES.iter().map(|e| (e.id().to_string(), e.available())).collect();
+    }
+    report
 }
 
 #[derive(Debug, Serialize, Deserialize)]

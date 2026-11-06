@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 model.workspace = true
 models = { path = "../models" }
+ocr-common = { path = "../../engines/ocr-common" }
 layout = { path = "../layout" }
 pipeline.workspace = true
 pdf.workspace = true

@@ -323,14 +323,6 @@ fn selftest() -> i32 {
     say(dir.join(pdfium).is_file(), pdfium);
     say(model::CHECKS.len() >= 7, &format!("{} checks registered", model::CHECKS.len()));
     say(model::exporters().len() >= 3, &format!("{} exporters registered", model::exporters().len()));
-    // The Store package ships no models: they are downloaded on first use.
-    for e in model::ENGINES.iter() {
-        if platform::store::is_packaged() && !e.available() {
-            info(&format!("engine {} not downloaded yet", e.id()));
-        } else {
-            say(e.available(), &format!("engine {}", e.id()));
-        }
-    }
 
     // Build and Store mode.
     let packaged = platform::store::is_packaged();
@@ -394,6 +386,7 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
         read_file: Some(secret.display().to_string()),
         write_file: Some(data.join("selftest-written.txt").display().to_string()),
         spawn: true,
+        readers: false,
     };
     let control = worker::probe_here(&worker::Probe { write_file: None, ..probe.clone() });
     let meaningful = control.connect.as_deref() == Some("ok") && control.read_file.as_deref() == Some("ok");
@@ -411,6 +404,8 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
         }
         Err((code, d)) => say(false, &format!("worker probe failed: {code} {d}")),
     }
+    readers_test(&exe, say);
+    models_folder_test(&exe, say);
     // The readers must work from inside the sandbox, not only be registered here.
     let req = worker::Request { name: Some("selftest.png".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
     match worker::convert_in_child(&exe, &worker::synthetic_scan_png(), &req) {
@@ -421,8 +416,6 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
                 &format!("worker read a synthetic scan in the sandbox: {cells} cells, {} rows, {} open flags", o.doc.summary.rows, o.doc.summary.open),
             );
         }
-        // Refusing is right while a Store install has no models yet.
-        Err((code, d)) if code == "no_engine" && platform::store::is_packaged() => println!("info worker refuses a scan until the models are downloaded: {d}"),
         Err((code, d)) => say(false, &format!("worker could not read a synthetic scan in the sandbox: {code} {d}")),
     }
     // A file of the user's, outside anything the app owns.
@@ -441,4 +434,54 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
     }
     let _ = std::fs::remove_file(&secret);
     let _ = std::fs::remove_file(data.join("selftest-written.txt"));
+}
+
+/// Every reader, asked inside the sandboxed worker: that is where they run, and this process
+/// never loads ONNX Runtime or opens a model. Both builds ship the readers, the package in its
+/// own `models` folder, so a missing one fails the selftest.
+fn readers_test(exe: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
+    let r = match worker::probe_in_child(exe, worker::Probe { readers: true, ..Default::default() }) {
+        Ok((_, r)) => r,
+        Err((code, d)) => return say(false, &format!("the worker could not report its readers: {code} {d}")),
+    };
+    let runtime = r.runtime.as_deref().unwrap_or("no answer");
+    say(runtime == "ok", &format!("worker loaded ONNX Runtime: {runtime}"));
+    for e in model::ENGINES.iter() {
+        say(r.readers.iter().any(|(id, ok)| id == e.id() && *ok), &format!("engine {}", e.id()));
+    }
+    // In a package the first folder searched must be the one that holds them.
+    let folder = exe_dir().join("models").display().to_string().to_lowercase();
+    for (name, path) in &r.models {
+        let found = path.as_deref().unwrap_or("not found");
+        if platform::store::is_packaged() {
+            say(found.to_lowercase().starts_with(&folder), &format!("worker finds {name} in the package: {found}"));
+        } else {
+            println!("info worker finds {name}: {found}");
+        }
+    }
+}
+
+/// `<exe dir>\models` must be readable and not writable from the sandbox. A package always has
+/// the folder; a portable install has it when it ships the readers.
+fn models_folder_test(exe: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
+    let folder = exe_dir().join("models");
+    if !folder.is_dir() {
+        if platform::store::is_packaged() {
+            say(false, &format!("{} is missing from the package", folder.display()));
+        }
+        return;
+    }
+    let Some(file) = models::spec("onnxruntime").map(|s| folder.join(s.file)) else { return };
+    let written = folder.join("selftest-written.txt");
+    let probe = worker::Probe { read_file: Some(file.display().to_string()), write_file: Some(written.display().to_string()), ..Default::default() };
+    match worker::probe_in_child(exe, probe) {
+        Ok((_, r)) => {
+            // The read shows the path is right, so a refused write is the sandbox's doing.
+            say(r.read_file.as_deref() == Some("ok"), &format!("worker can read the models folder: {:?}", r.read_file));
+            let denied = r.write_file.as_deref().is_some_and(|w| w.starts_with("denied"));
+            say(denied && !written.exists(), &format!("worker cannot write into the models folder: {:?}", r.write_file));
+        }
+        Err((code, d)) => say(false, &format!("worker probe failed: {code} {d}")),
+    }
+    let _ = std::fs::remove_file(&written);
 }
