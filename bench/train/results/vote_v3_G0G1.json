@@ -1,0 +1,75 @@
+{
+ "rules": "v3",
+ "sets": {
+  "calibB": "d97c8f97f05c2fb017db9e7b3f332eaa25f74ed902e2eee284be69d4cc9fcff3",
+  "gateB_num": "64776fe68671cfc21998e56f0489a0de633574f79241211687ae5ff2587b6d6f"
+ },
+ "groups": {
+  "G0_base": {
+   "tau": {
+    "ar-Indic": 0.9748323426971436,
+    "en-Western": 0.9993021951446533,
+    "ar-Western": 0.9995377527008057,
+    "en-Indic": 0.9683399663696289
+   },
+   "voters": [],
+   "files": [
+    "/home/user/ic-models/deployed/runs/base_calibB.jsonl",
+    "/home/user/ic-models/deployed/runs/base_gateB_num.jsonl"
+   ],
+   "ar": {
+    "n": 20189,
+    "accuracy": 0.59849,
+    "flag_rate": 0.95889,
+    "false_alarm_rate": 0.93131,
+    "silent": 0,
+    "silent_cp_upper": 0.0001484,
+    "pass": true
+   },
+   "en": {
+    "n": 20411,
+    "accuracy": 0.75543,
+    "flag_rate": 0.89207,
+    "false_alarm_rate": 0.85712,
+    "silent": 0,
+    "silent_cp_upper": 0.0001468,
+    "pass": true
+   },
+   "accept": true,
+   "silent_items": []
+  },
+  "G1_r1w": {
+   "tau": {
+    "ar-Indic": 0.9784343109855652,
+    "en-Western": 0.999917672706604,
+    "ar-Western": 0.9999373422393799,
+    "en-Indic": 0.9683399663696289
+   },
+   "voters": [],
+   "files": [
+    "/home/user/ic-models/deployed/runs/r1w07_calibB.jsonl",
+    "/home/user/ic-models/deployed/runs/r1w07_gateB_num.jsonl"
+   ],
+   "ar": {
+    "n": 20189,
+    "accuracy": 0.61504,
+    "flag_rate": 0.83892,
+    "false_alarm_rate": 0.7381,
+    "silent": 0,
+    "silent_cp_upper": 0.0001484,
+    "pass": true
+   },
+   "en": {
+    "n": 20411,
+    "accuracy": 0.79369,
+    "flag_rate": 0.72069,
+    "false_alarm_rate": 0.64809,
+    "silent": 0,
+    "silent_cp_upper": 0.0001468,
+    "pass": true
+   },
+   "accept": true,
+   "silent_items": []
+  }
+ }
+}
