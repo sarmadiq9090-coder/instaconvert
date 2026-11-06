@@ -14,12 +14,12 @@
 //! Text cells are compared after Arabic normalisation (hamza forms, ة/ه, ى/ي, tatweel,
 //! diacritics) for scoring only; the document keeps exactly what was read.
 //!
-//! Letters, memos and invoices (truth with "group": "text") also score the text outside
-//! tables. Each printed line is matched to a read line and scored in 	ext_line/*; each number
-//! printed in a line is scored in line_numbers/*, in order and digit for digit. A number that
+//! Letters, memos and invoices (truth with `"group": "text"`) also score the text outside
+//! tables. Each printed line is matched to a read line and scored in `text_line/*`; each number
+//! printed in a line is scored in `line_numbers/*`, in order and digit for digit. A number that
 //! is missing, wrong or invented with no flag on its line is a SILENT NUMERIC ERROR and fails
 //! the gate. These pages stay out of the existing categories, languages and doc types, so a
-//! baseline without them still compares validly; their table cells go to page_table/*.
+//! baseline without them still compares validly; their table cells go to `page_table/*`.
 
 extern crate check_agreement;
 extern crate check_balance;
