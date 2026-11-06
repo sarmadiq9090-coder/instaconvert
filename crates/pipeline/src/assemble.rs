@@ -695,12 +695,13 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
     }
     let glyphs = layout::glyph_count(&p.image, p.dpi);
     let sideways = layout::runs_sideways(&p.image, p.dpi);
-    let angles: &[u32] = if sideways || read_too_little(read_chars(&first), glyphs) {
+    // A half turn leaves writing that runs down the page running down it.
+    let angles: &[u32] = if sideways {
+        &[270, 90]
+    } else if read_too_little(read_chars(&first), glyphs) {
         &[270, 90, 180]
     } else if mostly_doubtful(&first) {
-        // A sideways page can read as plenty of doubtful fragments, not too little. With no
-        // table found, nothing says the lines run across the page.
-        if first.tables.is_empty() { &[270, 90, 180] } else { &[180] }
+        &[180]
     } else {
         return first;
     };
@@ -712,14 +713,17 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
         }
     };
     let upright = confident_chars(&first);
-    let (mut best, mut best_score, mut best_deg) = (first, upright, None);
+    let upright_chars = read_chars(&first);
+    let (mut best, mut best_rank, mut best_deg) = (first, (upright, upright_chars), None);
     for &deg in angles {
         let o = process_upright(&PageData { i: p.i, dpi: p.dpi, image: turn(deg), chars: vec![] }, mode);
-        let score = confident_chars(&o);
-        // Writing that runs down the page is not upright, however sure its junk reads: then the
-        // surest angle wins, without having to be twice as sure.
-        if (sideways || better_turn(upright, &[(deg, score)]).is_some()) && score > best_score {
-            (best, best_score, best_deg) = (o, score, Some(deg));
+        let rank = (confident_chars(&o), read_chars(&o));
+        // Fragments of sideways writing can read surer than the same page the right way up, on a
+        // poor scan. There, finding at least twice as much to read also counts; a page wrongly
+        // taken for sideways finds less when turned, and stays.
+        let better = better_turn(upright, &[(deg, rank.0)]).is_some() || (sideways && rank.1 >= upright_chars * 2);
+        if better && (best_deg.is_none() || rank > best_rank) {
+            (best, best_rank, best_deg) = (o, rank, Some(deg));
         }
     }
     if let Some(deg) = best_deg {
