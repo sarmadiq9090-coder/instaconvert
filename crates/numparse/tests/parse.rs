@@ -52,7 +52,55 @@ fn flagged_amounts() {
     assert_eq!(ok("1.234,56", 2), (Money::new(123456, 2), vec![Issue::AmbiguousSeparator]));
     assert_eq!(ok("1,5", 2).1, vec![Issue::AmbiguousSeparator, Issue::BadGrouping]);
     assert_eq!(ok("100.50", 0).1, vec![Issue::TooManyDecimals]);
-    assert_eq!(ok("100.00", 0).1, vec![], "IQD .00 is harmless");
+    assert_eq!(ok("100.00", 0).1, vec![], "JPY .00 is harmless");
+}
+
+/// ISO 4217 minor units: IQD has three (1 dinar = 1000 fils), like KWD.
+#[test]
+fn currency_minor_units() {
+    let dec = |c: Option<&str>| CurrencyRules::for_code(c).decimals;
+    assert_eq!([dec(Some("IQD")), dec(Some("iqd")), dec(Some("KWD")), dec(Some("USD")), dec(Some("JPY")), dec(None)], [3, 3, 3, 2, 0, 2]);
+    assert!(CurrencyRules::whole_units_in_practice(Some("IQD")) && CurrencyRules::whole_units_in_practice(Some(" iqd ")));
+    assert!(!CurrencyRules::whole_units_in_practice(Some("KWD")) && !CurrencyRules::whole_units_in_practice(None));
+}
+
+/// IQD amounts at the figures' own scale: whole dinars stay whole, fils are exact minor units.
+#[test]
+fn iqd_whole_dinars_and_fils() {
+    let iqd = |s: &str| {
+        let a = parse_amount(s, CurrencyRules::for_code(Some("IQD"))).unwrap_or_else(|e| panic!("{s:?}: {e:?}"));
+        (a.money, a.issues)
+    };
+    // Whole dinars, as statements write them.
+    assert_eq!(iqd("1,500,000"), (Money::new(1_500_000, 0), vec![]));
+    assert_eq!(iqd("١٬٥٠٠٬٠٠٠"), (Money::new(1_500_000, 0), vec![]));
+    assert_eq!(iqd("1,500,000 IQD"), (Money::new(1_500_000, 0), vec![]));
+    // Fils: 1000 dinars 500 fils is 1000500 minor units at scale 3.
+    let (m, issues) = iqd("1,000.500");
+    assert_eq!((m.minor_string(), m.scale, issues), ("1000500".to_string(), 3, vec![]));
+    assert!(m.same_value(Money::new(10_005, 1)));
+    assert_eq!(iqd("١٬٠٠٠٫٥٠٠"), (Money::new(1_000_500, 3), vec![]));
+    assert_eq!(iqd("1,500.125"), (Money::new(1_500_125, 3), vec![]));
+    assert_eq!(iqd("100.50"), (Money::new(10_050, 2), vec![]), "500 fils, no longer too many decimals");
+    assert_eq!(iqd("100.5005").1, vec![Issue::TooManyDecimals]);
+    assert_eq!(iqd("100.5000").1, vec![], "trailing zeros are harmless");
+    // "1,000" / "1.000" parse by the market default (the numbers check flags the doubt):
+    // the value never depends on the currency's minor unit, only on the text.
+    assert_eq!(iqd("1,000"), (Money::new(1000, 0), vec![]));
+    assert_eq!(iqd("1.000"), (Money::new(1000, 3), vec![]));
+}
+
+#[test]
+fn kwd_and_usd_unchanged() {
+    let p = |s: &str, c: &str| {
+        let a = parse_amount(s, CurrencyRules::for_code(Some(c))).unwrap();
+        (a.money, a.issues)
+    };
+    assert_eq!(p("5.250", "KWD"), (Money::new(5250, 3), vec![]));
+    assert_eq!(p("5.2505", "KWD").1, vec![Issue::TooManyDecimals]);
+    assert_eq!(p("1,234.50", "USD"), (Money::new(123_450, 2), vec![]));
+    assert_eq!(p("100.505", "USD").1, vec![Issue::TooManyDecimals]);
+    assert_eq!(p("100.50", "JPY").1, vec![Issue::TooManyDecimals]);
 }
 
 #[test]

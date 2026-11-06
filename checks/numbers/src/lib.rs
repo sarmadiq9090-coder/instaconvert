@@ -8,7 +8,11 @@
 //!   column/currency/document decides: mixed → `num_ambiguous_sep` on the cells that
 //!   read both ways; European → `num_sep_convention` on each cell the parser read the
 //!   English way (with the European value as a suggestion). Whole-thousands statements
-//!   ("25,000") get no cell flags. "1.000" in a no-decimals currency is always flagged.
+//!   ("25,000") get no cell flags, except in IQD (below). "1.000" in a no-decimals
+//!   currency (JPY) is always flagged.
+//! - IQD has three decimals (1000 fils) but is written in whole dinars, so a lone "1,000" or
+//!   "1.000" is `num_ambiguous_sep`, never guessed, unless the document settles it: "," groups
+//!   in an English column, "." is the decimal mark only in a column that shows fils ("1,000.500").
 //! - a cell with a different number of decimals from the rest of its column (the
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
 //! - a column of money that no rule above looks at, because it was not read as money: one open
@@ -276,6 +280,14 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             .filter_map(|r| r.cell(&col.key).map(|c| (r, c)))
             .filter(|(_, c)| !c.raw.trim().is_empty())
             .collect();
+        let whole = CurrencyRules::whole_units_in_practice(col.cur.as_deref());
+        // The column shows the minor unit in a form that reads one way only ("1,000.500", «٥٠٠٫٢٥٠»).
+        let shows_minor = whole
+            && cells.iter().any(|(_, c)| {
+                let raw = c.raw.trim();
+                !matches!(separator_use(raw), SepUse::Ambiguous(_))
+                    && parse_amount(raw, rules).is_ok_and(|a| a.issues.is_empty() && a.money.scale == rules.decimals)
+            });
         let mut scales: Vec<(usize, u8)> = Vec::new();
         for (i, (r, c)) in cells.iter().enumerate() {
             let raw = c.raw.trim();
@@ -285,13 +297,25 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
                 scales.push((i, a.money.scale));
                 continue;
             };
+            // IQD: "1,000" / "1.000" is 1000 dinars or 1 dinar (three fils digits). Only the
+            // document decides: "," groups in an English column, and "." is the decimal mark
+            // only where the column shows fils. Otherwise ask; never assume.
+            let settled = match (conv, sep) {
+                (Convention::English, ',') => true,
+                (Convention::English | Convention::Assumed, _) => sep == '.' && shows_minor,
+                _ => true, // European and mixed columns: the rules below.
+            };
+            if whole && !settled {
+                out.push(f("num_ambiguous_sep"));
+                continue;
+            }
             // The parser read ',' as grouping and '.' as decimal. A currency with no
-            // decimals makes "." grouping whatever the convention ("1.000" IQD ≠ 1).
+            // decimals makes "." grouping whatever the convention ("1.000" JPY ≠ 1).
             let other_reading = match conv {
                 _ if rules.decimals == 0 && sep == '.' => true,
                 Convention::English => false,
                 Convention::Assumed => {
-                    // In a no-decimals currency (IQD) "," can only group: nothing assumed.
+                    // In a no-decimals currency (JPY) "," can only group: nothing assumed.
                     assumed |= rules.decimals > 0;
                     false
                 }
@@ -638,13 +662,16 @@ mod tests {
         Numbers.run(&doc(vec![t])).into_iter().map(|f| (f.cell.unwrap_or_default(), f.reason)).collect()
     }
 
-    /// The market default: an Iraqi statement of whole thousands gets no cell flags.
+    /// The market default: a statement of whole thousands gets no cell flags.
     #[test]
     fn iraqi_whole_thousands_are_not_flagged() {
         let amounts = ["25,000", "1,500", "250,000", "75,000", "3,000", "12,000"];
         let note = vec![("t0".to_string(), "num_sep_default".to_string())];
-        // IQD has no decimals: "," can only group, nothing was assumed.
-        assert!(col(&amounts, Some("IQD")).is_empty());
+        // IQD has three decimals (fils): with nothing in the document to settle it, each one
+        // could be dinars or fils, and is asked (see `iqd_fils_are_never_guessed`).
+        let iqd = col(&amounts, Some("IQD"));
+        assert_eq!(iqd.len(), amounts.len());
+        assert!(iqd.iter().all(|x| x.1 == "num_ambiguous_sep"), "{iqd:?}");
         // Otherwise: no cell flag, one info note for the table (never open).
         assert_eq!(col(&amounts, None), note, "no currency: same default");
         assert_eq!(col(&amounts, Some("SAR")), note);
@@ -653,8 +680,64 @@ mod tests {
         let f = Numbers.run(&doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr)]));
         assert!(f.iter().all(|x| x.severity == model::Severity::Info && !x.is_open()));
         assert!(col(&["1,234", "35.13", "1,250,000"], Some("USD")).is_empty());
-        // "1.000" in a no-decimals currency is never one dinar.
-        assert_eq!(col(&["1.000"], Some("IQD")), vec![("t0/r0/a".into(), "num_sep_convention".into())]);
+        // "1.000" in a no-decimals currency is never one yen.
+        assert_eq!(col(&["1.000"], Some("JPY")), vec![("t0/r0/a".into(), "num_sep_convention".into())]);
+    }
+
+    /// IQD: 1 dinar = 1000 fils (ISO 4217), statements in whole dinars. "1,000" and "1.000" are
+    /// 1000 dinars or 1 dinar: asked unless the document settles it, never guessed.
+    #[test]
+    fn iqd_fils_are_never_guessed() {
+        let iqd = Some("IQD");
+        let ask = |r: &str| (format!("t0/{r}/a"), "num_ambiguous_sep".to_string());
+        // Alone, either reading is possible.
+        assert_eq!(col(&["1,000"], iqd), vec![ask("r0")]);
+        assert_eq!(col(&["1.000"], iqd), vec![ask("r0")]);
+        assert_eq!(col(&["25,000", "1.000"], iqd), vec![ask("r0"), ask("r1")], "no note: nothing was assumed");
+        // Whole dinars with grouping evidence ("1,500,000"): "," groups, no flag.
+        assert!(col(&["1,500,000", "250,000", "25,000", "1,000", "12,500,000"], iqd).is_empty());
+        // ...but "." is the decimal mark only where the column shows fils.
+        assert_eq!(col(&["1,500,000", "1.000"], iqd), vec![ask("r1")]);
+        // A column with fils: "1,000.500" is 1000 dinars 500 fils, and settles "." too.
+        assert!(col(&["1,000.500"], iqd).is_empty());
+        assert!(col(&["1,000.500", "250.750", "1.000", "1,000"], iqd).is_empty());
+        assert!(col(&["1,500,000", "2,750,000", "1,000.500"], iqd).is_empty());
+        assert!(col(&["١٬٥٠٠٬٠٠٠", "١٬٠٠٠٫٥٠٠"], iqd).is_empty(), "Arabic separators read one way only");
+        // A European IQD column: "1.000" groups (1000 dinars), with that as the suggestion.
+        let rows: Vec<Vec<&str>> = [["1.500.000"], ["1.000"]].iter().map(|r| r.to_vec()).collect();
+        let rr: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr);
+        t.columns[0].cur = iqd.map(String::from);
+        let f = Numbers.run(&doc(vec![t]));
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!((f[0].cell.as_deref(), f[0].reason.as_str(), f[0].suggestion.as_deref()), (Some("t0/r1/a"), "num_sep_convention", Some("1000")));
+        // A column mixing both conventions asks, as for any currency.
+        assert!(col(&["1,234,567.500", "1.234.567", "2,500"], iqd).contains(&ask("r2")));
+        // The document settles it: the balance column's "1,525,000" makes "," group in the debit column.
+        let cols = [("debit", Role::Debit), ("bal", Role::Balance)];
+        let rows: &[&[&str]] = &[&["25,000", "1,525,000"], &["1,000", "1,524,000"]];
+        let mut t = table("t0", Shape::Balance, &cols, rows);
+        for c in &mut t.columns {
+            c.cur = iqd.map(String::from);
+        }
+        assert!(Numbers.run(&doc(vec![t])).is_empty());
+        // Every IQD question is open: the document cannot read as consistent.
+        let rows: &[&[&str]] = &[&["1,000"]];
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], rows);
+        t.columns[0].cur = iqd.map(String::from);
+        let f = Numbers.run(&doc(vec![t]));
+        assert!(f[0].is_open() && f[0].suggestion.is_none(), "{f:?}");
+    }
+
+    /// KWD (three decimals, fils used) and USD keep the market default.
+    #[test]
+    fn kwd_and_usd_keep_the_market_default() {
+        let note = vec![("t0".to_string(), "num_sep_default".to_string())];
+        assert_eq!(col(&["1,000", "25,000"], Some("KWD")), note);
+        assert_eq!(col(&["1.000", "5.250"], Some("KWD")), note);
+        assert!(col(&["1,250.500", "1.000"], Some("KWD")).is_empty());
+        assert_eq!(col(&["1,000", "25,000"], Some("USD")), note);
+        assert!(col(&["1,500,000", "1,000", "35.13"], Some("USD")).is_empty());
     }
 
     #[test]

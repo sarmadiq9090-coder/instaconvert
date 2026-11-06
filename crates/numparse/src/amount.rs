@@ -19,7 +19,7 @@ pub enum Issue {
     BidiMarks,
     /// Sign given as trailing `-`, parentheses or Cr/Dr: read correctly, but worth a look.
     UnusualSign,
-    /// More fraction digits than the currency allows (IQD has none).
+    /// More fraction digits than the currency allows (JPY has none, USD two, IQD and KWD three).
     TooManyDecimals,
 }
 
@@ -40,19 +40,28 @@ pub struct Amount {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CurrencyRules {
-    /// Fraction digits the currency uses (IQD 0, USD 2, KWD 3).
+    /// Fraction digits the currency uses, its ISO 4217 minor unit (JPY 0, USD 2, IQD 3, KWD 3).
     pub decimals: u8,
 }
 
 impl CurrencyRules {
     pub fn for_code(code: Option<&str>) -> Self {
         let decimals = match code.map(|c| c.to_ascii_uppercase()) {
-            Some(c) if c == "IQD" || c == "JPY" => 0,
-            Some(c) if matches!(c.as_str(), "KWD" | "BHD" | "OMR" | "JOD" | "TND" | "LYD") => 3,
+            Some(c) if c == "JPY" => 0,
+            // 1 Iraqi dinar = 1000 fils.
+            Some(c) if matches!(c.as_str(), "IQD" | "KWD" | "BHD" | "OMR" | "JOD" | "TND" | "LYD") => 3,
             Some(c) if c == "ANY" => 6,
             _ => 2,
         };
         Self { decimals }
+    }
+
+    /// Currencies that have a minor unit but whose statements are written in whole units: IQD
+    /// (1000 fils to the dinar, no fils in circulation; "1,500,000", never "1,500,000.000").
+    /// There a lone "1,000" or "1.000" reads as 1000 dinars or as 1 dinar, and only the rest of
+    /// the document can say which.
+    pub fn whole_units_in_practice(code: Option<&str>) -> bool {
+        code.is_some_and(|c| c.trim().eq_ignore_ascii_case("IQD"))
     }
 }
 
