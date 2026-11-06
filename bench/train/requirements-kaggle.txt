@@ -1,0 +1,8 @@
+# Kaggle GPU image: torch, numpy and CUDA stay as Kaggle ships them; these are installed on top.
+fonttools==4.68.0
+onnx==1.23.2
+onnxruntime==1.31.1
+pillow==13.0.0
+python-bidi==0.6.12
+pyyaml==6.0.3
+scipy==1.18.1

@@ -1,0 +1,14 @@
+# bench/train, exact pins (local CPU runs; the versions the v3 sets and gates were made with,
+# except pillow, raised to 13.0.0 for its security advisories).
+# Torch CPU wheels: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
+fonttools==4.68.0
+numpy==2.5.4
+onnx==1.23.2
+onnxruntime==1.31.1
+pillow==13.0.0
+python-bidi==0.6.12
+pyyaml==6.0.3
+scipy==1.18.1
+# installed with --no-deps (it pins an old torch); barely maintained, see the brain risk note
+onnx2torch==1.5.15
+# reportlab is used by bench/gen (not bench/train); it is pinned there by its owner.
