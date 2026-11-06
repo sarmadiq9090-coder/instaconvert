@@ -39,6 +39,14 @@ pub fn run(url: &str, webview_dir: &std::path::Path, setup: impl FnOnce(EventLoo
     let app_url = url.to_string();
 
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
+        // Packaged only: the worker can reach the package's data folder (known limit, --selftest),
+        // where this profile lives, so nothing of a session should stay in it. The profile folder
+        // itself stays as given above. NOT TESTED until someone runs a real package on real
+        // Windows (packaging/msix/test-install.ps1 checks that WebView2 started; a person must
+        // see the window draw the app and a page image in Review). If it goes blank, or the app
+        // exits at start, this line is the first suspect. WebView2 older than 101.0.1210.39
+        // ignores it silently.
+        .with_incognito(platform::store::is_packaged())
         .with_url(url)
         .with_background_color((238, 241, 237, 255))
         // External links open in the default browser instead of inside the app.
