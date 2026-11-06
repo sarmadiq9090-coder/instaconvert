@@ -1,0 +1,16 @@
+[package]
+name = "check-invoice"
+description = "Invoices: qty x price = line total, subtotal + VAT = total, VAT rate, number and date"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+
+
+[lints]
+workspace = true

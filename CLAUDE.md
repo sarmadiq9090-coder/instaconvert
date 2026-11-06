@@ -38,18 +38,19 @@ MIT). Adopted by the owner on 2026-11-06. The owner's live message and the rules
 ## What this is
 
 InstaConvert: an offline Windows app that converts PDFs and images (bank statements, ledgers,
-scanned tables, phone photos; Arabic, English, mixed) into Excel/Word/text with **zero silent
-errors on numbers**: every uncertain value is flagged, totals and running balances are reconciled,
+scanned tables, phone photos; Arabic, English, mixed) into Excel, Word, PowerPoint, JPG/PNG page
+images, text and searchable PDF (never CSV) with **zero silent errors on numbers**: every uncertain value is flagged, totals and running balances are reconciled,
 and the original is always shown next to any fix.
 
 ## Frozen names (never rename; they are compatibility contracts)
 
 All in `crates/model/src/registry.rs` (`model::ids`) and `model::SCHEMA`:
 repo `sarmadiq9090-coder/instaconvert`; `instaconvert.exe` (`--worker`, `--cli`, `--serve`,
-`--selftest`); `instaconvert-shell.dll`; data `%LOCALAPPDATA%\InstaConvert\` (override
+`--selftest`); `instaconvert-worker.exe` (GUI-free sandboxed worker); `instaconvert-shell.dll`; data `%LOCALAPPDATA%\InstaConvert\` (override
 `INSTACONVERT_DATA_DIR`); mutex `Local\FastKiwi.InstaConvert.SingleInstance`; pipe
 `\\.\pipe\FastKiwi.InstaConvert.<SID>`; schema `instaconvert/doc@1`; MSIX test identity
-`FastKiwi.InstaConvert.Test`. The marketing name lives ONLY in `model::APP_NAME` (the UI reads it
+`FastKiwi.InstaConvert.Test`; AppContainer `FastKiwi.InstaConvert.Worker`; Explorer menu CLSID
+`{44161E1D-BD2A-4125-92BC-4C063ADC9DDB}`; StartupTask `InstaConvertStartup`. The marketing name lives ONLY in `model::APP_NAME` (the UI reads it
 from `/api/app/info`).
 
 ## Layout
@@ -58,7 +59,7 @@ from `/api/app/info`).
 crates/   model (contract + traits + registries)  numparse  ooxml  layout  pdf  pipeline
           worker (sandboxed process)  platform  server (axum)  app (instaconvert.exe)
 checks/   one crate per check (numbers dates serials totals balance agreement completeness …)
-exporters/ one crate per format (xlsx docx txt …)
+exporters/ one crate per format (xlsx docx pptx images txt pdf-ocr)
 engines/  one crate per reader (text layer is in pipeline; OCR readers here)
 ui/       index.html main.js core/ (shared)  features/<name>/{feature.json,<name>.js,.css,strings.js}
 bench/    synthetic corpus generator, calibration and held-out gate, accuracy.json
@@ -107,7 +108,7 @@ page PNGs → `server` keeps it in memory → UI Review → `model::apply_decisi
 cargo test --workspace
 cargo xtask sync --check && cargo xtask lint && cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run -p app -- --serve 8791          # prints the URL and the API token
+cargo run -p app -- --serve 8791          # prints http://127.0.0.1:8791/?k=<key> token=<token>; open that URL
 INSTACONVERT_DATA_DIR=<tmp> …             # keep tests away from real user data
 ```
 

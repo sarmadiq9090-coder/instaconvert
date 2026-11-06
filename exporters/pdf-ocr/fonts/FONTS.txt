@@ -1,0 +1,12 @@
+# Embedded fonts (SIL Open Font License 1.1)
+
+Used only for the invisible text layer of the searchable PDF; krilla embeds a subset with a
+ToUnicode map, so copying text from the PDF gives the original characters.
+
+| File | Font | Copyright | Source |
+|---|---|---|---|
+| NotoNaskhArabic-Regular.ttf | Noto Naskh Arabic Regular (v2.x, fontversion 131334) | 2015-2020 Google LLC | https://github.com/notofonts/arabic |
+| NotoSans-Regular.ttf | Noto Sans Regular (fontversion 131334) | 2015-2020 Google LLC | https://github.com/notofonts/latin-greek-cyrillic |
+
+Licence text: OFL.txt (copied from the Debian fonts-noto-core package). The fonts are not
+modified; krilla subsets them inside each PDF, which OFL allows.

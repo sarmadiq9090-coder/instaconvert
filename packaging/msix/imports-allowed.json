@@ -1,0 +1,38 @@
+{
+  "_comment": "What the package's binaries may import from outside the package (check_imports.py, run by make_layout.py). A clean Windows has the DLLs in `system`, and api-ms-win-* / ext-ms-win-* are the OS's own. Only `per_binary` holds something else, and each entry says what provides it. Before adding a DLL here, ask where a clean PC would get it.",
+  "system": [
+    "advapi32.dll",
+    "bcryptprimitives.dll",
+    "combase.dll",
+    "comctl32.dll",
+    "crypt32.dll",
+    "dbghelp.dll",
+    "dwmapi.dll",
+    "dxgi.dll",
+    "gdi32.dll",
+    "imm32.dll",
+    "kernel32.dll",
+    "ntdll.dll",
+    "ole32.dll",
+    "oleaut32.dll",
+    "setupapi.dll",
+    "shell32.dll",
+    "shlwapi.dll",
+    "user32.dll",
+    "userenv.dll",
+    "winhttp.dll",
+    "ws2_32.dll"
+  ],
+  "_max_linker": "The linker that built a binary using the VC runtime. Microsoft: the runtime must be at least as new as the build tools of what uses it. A new ONNX Runtime built by a newer linker needs a higher MinVersion in AppxManifest.xml first: raise both together.",
+  "max_linker": {
+    "models/onnxruntime.dll": "14.40"
+  },
+  "per_binary": {
+    "models/onnxruntime.dll": {
+      "msvcp140.dll": "Microsoft.VCLibs.140.00.UWPDesktop, the PackageDependency in AppxManifest.xml",
+      "msvcp140_1.dll": "Microsoft.VCLibs.140.00.UWPDesktop, the PackageDependency in AppxManifest.xml",
+      "vcruntime140.dll": "Microsoft.VCLibs.140.00.UWPDesktop, the PackageDependency in AppxManifest.xml",
+      "vcruntime140_1.dll": "Microsoft.VCLibs.140.00.UWPDesktop, the PackageDependency in AppxManifest.xml"
+    }
+  }
+}

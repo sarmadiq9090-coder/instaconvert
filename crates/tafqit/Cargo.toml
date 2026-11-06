@@ -1,0 +1,16 @@
+[package]
+name = "tafqit"
+description = "Amounts in words (Arabic, English): port of InstaWords tafqit, plus a strict words-to-number reader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

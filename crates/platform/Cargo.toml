@@ -1,15 +1,57 @@
 [package]
 name = "platform"
-description = "Windows integration: data folder, single instance, Job object for the worker, crash log, UI language"
+description = "Windows integration: data folder, single instance + file pipe, worker sandbox (AppContainer + Job), Store mode, signed manifests, downloads, updater, crash log, UI language"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build.rs"
+
+[features]
+default = []
+# The portable build's self-updater (exe/DLL swap). The Store (MSIX) build is
+# compiled without it: `cargo build -p app --no-default-features --features store`.
+updater = []
+# Debug builds only: trust the PUBLIC test key in tests/fixtures/signing
+# (CI's portable-updater test). A release build with it does not compile.
+test-update-key = []
 
 [dependencies]
 model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+minisign-verify = "0.3.0"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_WindowsAndMessaging", "Win32_Globalization", "Win32_UI_Shell", "Win32_System_Com"] }
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Isolation",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Console",
+  "Win32_System_StationsAndDesktops",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_Kernel",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Pipes",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+  "Win32_Networking_WinHttp",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Globalization",
+  "Win32_UI_Shell",
+  "Win32_System_Com",
+] }
+# WinRT StartupTask (Store build only at run time).
+windows = { version = "0.62.2", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Win32_System_Com", "Win32_System_WinRT"] }
 
 [lints]
 workspace = true

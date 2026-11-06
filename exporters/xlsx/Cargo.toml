@@ -8,9 +8,11 @@ license.workspace = true
 [dependencies]
 model.workspace = true
 linkme.workspace = true
+ooxml.workspace = true
 rust_xlsxwriter.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 zip.workspace = true
 
 [lints]

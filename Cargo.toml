@@ -1,12 +1,12 @@
 # Workspace members are globs: adding a crate never edits this file.
 [workspace]
 resolver = "3"
-members = ["crates/*", "checks/*", "exporters/*", "xtask"]  # engines/* joins when the first engine lands
+members = ["crates/*", "checks/*", "exporters/*", "engines/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 authors = ["Sarmad <https://github.com/sarmadiq9090-coder>"]
 repository = "https://github.com/sarmadiq9090-coder/instaconvert"
 rust-version = "1.90"
@@ -60,5 +60,10 @@ codegen-units = 1
 strip = true
 panic = "unwind"
 
+# Disk is tight on the shared build machine: minimal debug info.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false

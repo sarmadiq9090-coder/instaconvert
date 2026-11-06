@@ -8,7 +8,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{col_letter, display_text, header, t};
-use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, RowKind, Value, reason_text, status_key};
+use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, RowKind, Value, reason_text};
 use rust_xlsxwriter::{Color, ExcelDateTime, Format, FormatAlign, Image, Note, Workbook, Worksheet, XlsxError};
 
 pub struct Xlsx;
@@ -174,8 +174,21 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
             ws.autofilter(0, 0, last - 1, tb.columns.len().saturating_sub(1) as u16)?;
         }
     }
-    if opts.review {
-        review_sheet(&mut wb, doc, opts, &f, &refs)?;
+    if doc.blocks.iter().any(|b| !b.text.trim().is_empty()) {
+        text_sheet(&mut wb, doc, l, &f)?;
+    }
+    if !doc.fields.is_empty() {
+        fields_sheet(&mut wb, doc, l, &f)?;
+    }
+    // With the Review sheet off, cells keep their original as a note and fields in the fields
+    // sheet. A fixed word outside the text sheet has no such place and a page that was not read
+    // has no cell at all, so they stay through a short Review sheet.
+    let flags: Vec<&model::Flag> = ooxml::review_flags(doc, opts.review)
+        .into_iter()
+        .filter(|fl| opts.review || matches!(fl.target(), Some(model::Target::Word(..))) || ooxml::whole_page(fl).is_some())
+        .collect();
+    if opts.review || !flags.is_empty() {
+        review_sheet(&mut wb, doc, &flags, opts, &f, &refs)?;
     }
     wb.save_to_buffer()
 }
@@ -192,7 +205,103 @@ fn summary_line(doc: &Document, l: Lang) -> String {
     format!("{}: {}", model::APP_NAME, reason_text(&doc.summary.match_bar, &args, l))
 }
 
-fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fmts, refs: &std::collections::HashMap<String, String>) -> Result<(), XlsxError> {
+/// Letters and memos: every printed line of the non-table blocks, in reading order, as text
+/// (never a formula, never "corrected"). A line with a word the user fixed shows the fix, is
+/// coloured like a fixed cell and has the original in a note; one with a flagged word is amber.
+fn text_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<(), XlsxError> {
+    let ws = wb.add_worksheet();
+    ws.set_name(sheet_name(&t("exp_text", l), 1, 1))?;
+    ws.set_right_to_left(l == Lang::Ar);
+    ws.set_column_width(0, 100)?;
+    let mut r = 0u32;
+    let lines = ooxml::block_lines(doc);
+    for (b, printed) in doc.blocks.iter().zip(&lines).filter(|(b, _)| b.kind != model::BlockKind::Table) {
+        let bold = matches!(b.kind, model::BlockKind::Letterhead | model::BlockKind::Heading);
+        for line in printed {
+            let text = ooxml::line_text(line);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let state = if line.iter().any(|p| p.mark == ooxml::Mark::Open) {
+                Some(&f.open)
+            } else if line.iter().any(|p| p.mark == ooxml::Mark::Fixed) {
+                Some(&f.fixed)
+            } else {
+                None
+            };
+            match (bold, state) {
+                (false, None) => ws.write_string(r, 0, &text)?,
+                (true, None) => ws.write_string_with_format(r, 0, &text, &f.head)?,
+                (false, Some(s)) => ws.write_string_with_format(r, 0, &text, s)?,
+                (true, Some(s)) => ws.write_string_with_format(r, 0, &text, &f.head.clone().merge(s))?,
+            };
+            let notes: Vec<String> = line
+                .iter()
+                .flat_map(|p| {
+                    let why = p.flag.map(|i| reason_text(&doc.flags[i].reason, &doc.flags[i].args, l));
+                    let orig = p.original.as_ref().map(|o| format!("{}: {o} \u{2192} {}", t("exp_original", l), p.text));
+                    [why, orig]
+                })
+                .flatten()
+                .collect();
+            if !notes.is_empty() {
+                ws.insert_note(r, 0, &Note::new(notes.join("\n")).set_author(model::APP_NAME))?;
+            }
+            r += 1;
+        }
+    }
+    // A document with no table has no other place for the open count.
+    if doc.tables.is_empty() && doc.summary.open > 0 {
+        ws.write_string(r + 1, 0, summary_line(doc, l))?;
+    }
+    Ok(())
+}
+
+/// Named values (invoice number and date, totals, reference number…): label, value used
+/// (typed when it is money), and the original as read when a fix changed it.
+fn fields_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<(), XlsxError> {
+    let ws = wb.add_worksheet();
+    ws.set_name(sheet_name(&t("exp_fields", l), 1, 1))?;
+    ws.set_right_to_left(l == Lang::Ar);
+    for (i, h) in ["exp_field", "exp_value", "exp_original"].iter().enumerate() {
+        ws.write_string_with_format(0, i as u16, t(h, l), &f.head)?;
+    }
+    for (i, w) in [24.0, 28.0, 28.0].iter().enumerate() {
+        ws.set_column_width(i as u16, *w)?;
+    }
+    for (i, fd) in doc.fields.iter().enumerate() {
+        let r = 1 + i as u32;
+        let key = format!("fld_{}", fd.key);
+        let label = t(&key, l);
+        ws.write_string(r, 0, if label == key { fd.key.clone() } else { label })?;
+        let (value, raw) = match &fd.fix {
+            Some(fx) => (Some(&fx.value), fx.raw.as_str()),
+            None => (fd.value.as_ref(), fd.raw.as_str()),
+        };
+        let cell = model::Cell { col: String::new(), raw: raw.to_string(), value: value.cloned(), crop_ref: None, reads: vec![], fix: None };
+        let state = if doc.flags.iter().any(|x| x.is_open() && x.cell.as_deref() == Some(&format!("field/{}", fd.key))) {
+            Some(&f.open)
+        } else if fd.fix.is_some() {
+            Some(&f.fixed)
+        } else {
+            None
+        };
+        write_cell(ws, r, 1, &cell, f, state)?;
+        if fd.fix.is_some() {
+            ws.write_string(r, 2, &fd.raw)?;
+        }
+    }
+    Ok(())
+}
+
+fn review_sheet(
+    wb: &mut Workbook,
+    doc: &Document,
+    flags: &[&model::Flag],
+    opts: &ExportOpts<'_>,
+    f: &Fmts,
+    refs: &std::collections::HashMap<String, String>,
+) -> Result<(), XlsxError> {
     let l = opts.lang;
     let ws = wb.add_worksheet();
     ws.set_name(sheet_name(&t("exp_review", l), 1, 1))?;
@@ -205,20 +314,24 @@ fn review_sheet(wb: &mut Workbook, doc: &Document, opts: &ExportOpts<'_>, f: &Fm
     for (i, w) in [22.0, 18.0, 18.0, 60.0, 18.0, 30.0].iter().enumerate() {
         ws.set_column_width(i as u16, *w)?;
     }
-    if doc.flags.is_empty() {
+    if flags.is_empty() {
         ws.write_string(3, 0, t("exp_no_flags", l))?;
         return Ok(());
     }
-    for (i, fl) in doc.flags.iter().enumerate() {
+    for (i, fl) in flags.iter().enumerate() {
         let r = 3 + i as u32;
-        let cell = fl.cell_ref().and_then(|x| doc.cell(&x));
-        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).or_else(|| fl.cell.clone()).unwrap_or_default();
+        let (_, orig, used) = ooxml::review_texts(doc, fl);
+        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).unwrap_or_else(|| ooxml::review_where(fl, l));
         ws.write_string(r, 0, at)?;
-        ws.write_string(r, 1, cell.map(|c| c.raw.as_str()).unwrap_or(""))?;
-        ws.write_string(r, 2, cell.map(display_text).unwrap_or(""))?;
+        ws.write_string(r, 1, orig)?;
+        ws.write_string(r, 2, used)?;
         ws.write_string(r, 3, reason_text(&fl.reason, &fl.args, l))?;
-        let st = if fl.is_open() { &f.open } else { &f.fixed };
-        ws.write_string_with_format(r, 4, t(status_key(&fl.status), l), st)?;
+        // Info notes are neither open (amber) nor decided (green): plain text.
+        let label = ooxml::status_label(fl, l);
+        match fl.severity {
+            model::Severity::Info => ws.write_string(r, 4, label)?,
+            _ => ws.write_string_with_format(r, 4, label, if fl.is_open() { &f.open } else { &f.fixed })?,
+        };
         if let (Some(img), Some(crop)) = (opts.images, fl.crop_ref.as_ref())
             && let Some(png) = img.crop_png(crop)
             && let Ok(im) = Image::new_from_buffer(&png)

@@ -1,0 +1,18 @@
+[package]
+name = "engine-chat-handoff"
+description = "Online reader: the user copies a prompt and a page image into their own chat tool and pastes the answer back. The app sends nothing."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[package.metadata.instaconvert]
+# `cargo xtask sync` links this into the app only, never into the sandboxed worker.
+parent-only = true
+
+[dependencies]
+model.workspace = true
+online = { path = "../../crates/online" }
+linkme.workspace = true
+
+[lints]
+workspace = true

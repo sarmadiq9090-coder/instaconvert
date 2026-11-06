@@ -1,0 +1,22 @@
+[package]
+name = "models"
+description = "Model manifest (pinned URL, sha256, size, licence) and a resumable, sha256-checked downloader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sha2.workspace = true
+zip = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+
+[features]
+# The downloader (spawns curl). Off in engines and the worker: they only read the cache.
+fetch = ["dep:zip", "dep:flate2"]
+
+[[bin]]
+name = "fetch-models"
+required-features = ["fetch"]
+
+[lints]
+workspace = true

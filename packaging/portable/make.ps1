@@ -8,10 +8,13 @@ $name = "InstaConvert-$Version-portable-x64"
 $dir = Join-Path $Out $name
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 Copy-Item target/release/instaconvert.exe $dir
+# The GUI-free sandboxed worker (the app refuses to convert without it).
+Copy-Item target/release/instaconvert-worker.exe $dir
 Copy-Item (Join-Path $Pdfium "pdfium.dll") $dir
 New-Item -ItemType Directory -Force -Path "$dir/licenses" | Out-Null
 Copy-Item -Recurse (Join-Path $Pdfium "licenses/pdfium") "$dir/licenses/"
-Copy-Item LICENSE, NOTICES.md "$dir/licenses/"
+Copy-Item LICENSE, NOTICE, NOTICES.md, TRADEMARKS.md "$dir/licenses/"
+Copy-Item ui/core/fonts/OFL.txt "$dir/licenses/OFL-fonts.txt"
 if (Test-Path dist-models) { Copy-Item -Recurse dist-models "$dir/models" }
 $zip = Join-Path $Out "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip }

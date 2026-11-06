@@ -1,0 +1,18 @@
+[package]
+name = "exporter-pptx"
+description = "Exports the canonical document to .pptx: one slide per table page, columns in visual order"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+linkme.workspace = true
+ooxml.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

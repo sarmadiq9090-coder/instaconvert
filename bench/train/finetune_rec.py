@@ -1,0 +1,316 @@
+"""Method 1: CPU fine-tune of a PP-OCR recogniser (default: PP-OCRv5 Arabic mobile) on synthetic
+financial / letter / memo / invoice line crops (make_rec_data.py), Arabic and English mixed 50/50.
+
+Recipe (CPU-feasible, ~minutes per epoch on 3 threads):
+ * split the ONNX at the backbone output (p2o.pd_op.pool2d.2.0); the backbone stays FROZEN and runs
+   in onnxruntime once per crop to cache features (fp16, in RAM);
+ * the neck (SVTR) + CTC head (~0.33 M params) is converted ONNX -> PyTorch with onnx2torch (no
+   Paddle, no pickle; parity checked to 1e-5) and fine-tuned with CTC loss on VISUAL-order targets
+   (synth/order.py), AdamW + cosine, L2-SP pull toward the original weights (limits forgetting);
+ * model selection on a held-out slice of TRAIN fonts (never calib/gate);
+ * export head -> ONNX, merge with the frozen backbone, append Softmax, copy the 'character'
+   metadata: same I/O as the original, drop-in for the app's model manifest.
+
+usage: python bench/train/finetune_rec.py DATA_DIR OUT.onnx [--base BASE.onnx] [--epochs 8]
+       [--lr 5e-4] [--l2sp 1e-3] [--threads 3] [--limit N]
+"""
+import argparse, json, math, pathlib, random, sys, time
+import numpy as np
+
+HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE))
+from synth.order import visual  # noqa: E402
+
+CUT = "p2o.pd_op.pool2d.2.0"       # backbone output (N, 480, 1, T)
+LOGITS = "p2o.pd_op.add.100.0"      # pre-softmax logits (N, T, C)
+RANK = {"x": 4, CUT: 4, LOGITS: 3}
+
+
+def extract(base, out, ins, outs):
+    """onnx.utils.extract_model, minus value_info entries that shape inference left without a shape
+    (the opset-17 rewrite of the official PaddleOCR export has some; the checker rejects them)."""
+    import onnx, onnx.utils
+    e = onnx.utils.Extractor(onnx.load(base))
+    m = e.extract_model(ins, outs)
+    keep = [v for v in m.graph.value_info if v.type.tensor_type.HasField("shape")]
+    del m.graph.value_info[:]; m.graph.value_info.extend(keep)
+    for v in list(m.graph.input) + list(m.graph.output):  # graph I/O must carry a shape: N,C,H,W / N,T,C
+        t = v.type.tensor_type
+        if not t.HasField("shape"):
+            for k in range(RANK[v.name]):
+                t.shape.dim.add().dim_param = f"{v.name}_d{k}"
+    onnx.checker.check_model(m); onnx.save(m, out)
+
+
+def split_model(base, work):
+    import onnx
+    m = onnx.load(base)
+    inp = m.graph.input[0].name
+    bb, hd = f"{work}/backbone.onnx", f"{work}/head_logits.onnx"
+    extract(base, bb, [inp], [CUT])
+    extract(base, hd, [CUT], [LOGITS])
+    chars = dict((p.key, p.value) for p in m.metadata_props)["character"]
+    return bb, hd, inp, chars, m
+
+
+def load_img(d, split, rid):
+    from PIL import Image
+    im = np.asarray(Image.open(f"{d}/{split}/img/{rid}.png").convert("RGB"))[:, :, ::-1]
+    return (im.astype(np.float32).transpose(2, 0, 1) / 255.0 - 0.5) / 0.5
+
+
+class Crops:
+    """Batches of padded image tensors for --full, decoded in DataLoader worker processes."""
+    def __init__(self, d, rows):
+        self.d, self.ids = d, [r["id"] for r in rows]
+
+    def __call__(self, idx):
+        ims = [_load_id(self.d, self.ids[i]) for i in idx]
+        x = np.zeros((len(idx), 3, 48, max(320, max(im.shape[2] for im in ims))), np.float32)
+        for j, im in enumerate(ims):
+            x[j, :, :, : im.shape[2]] = im
+        return x
+
+
+def _load_id(d, rid):
+    return load_img(d, "train", rid)
+
+
+def loader(fn, batches, workers):
+    """Iterate fn(b) for b in batches, in order, prefetched by worker processes."""
+    import torch.utils.data as tud
+
+    class DS(tud.Dataset):
+        def __len__(self): return len(batches)
+        def __getitem__(self, k): return fn(batches[k])
+    return tud.DataLoader(DS(), batch_size=None, shuffle=False, num_workers=workers, pin_memory=True,
+                          persistent_workers=False, prefetch_factor=4 if workers else None)
+
+
+def features(bb, inp, d, split, rows, threads):
+    """Backbone features exactly as at inference: batches sorted by width, zero-padded to >= 320."""
+    import onnxruntime as ort
+    so = ort.SessionOptions(); so.intra_op_num_threads = threads
+    s = ort.InferenceSession(bb, so, providers=["CPUExecutionProvider"])
+    from PIL import Image
+    widths = [Image.open(f"{d}/{split}/img/{r['id']}.png").size[0] for r in rows]
+    order = sorted(range(len(rows)), key=lambda i: widths[i])
+    feats = [None] * len(rows); t0 = time.time()
+    for k in range(0, len(order), 32):
+        idx = order[k:k + 32]
+        ims = [load_img(d, split, rows[i]["id"]) for i in idx]
+        W = max(320, max(im.shape[2] for im in ims))
+        x = np.zeros((len(ims), 3, 48, W), np.float32)
+        for j, im in enumerate(ims):
+            x[j, :, :, : im.shape[2]] = im
+        f = s.run(None, {inp: x})[0]  # N,480,1,T
+        for j, i in enumerate(idx):
+            T = max(40, math.ceil(widths[i] / 8))
+            feats[i] = f[j, :, 0, :T].astype(np.float16)
+        if k % 3200 == 0:
+            print(f"  feats {split} {k}/{len(rows)} {time.time() - t0:.0f}s", flush=True)
+    pad = s.run(None, {inp: np.zeros((1, 3, 48, 320), np.float32)})[0][0, :, 0, 20].astype(np.float16)
+    return feats, pad
+
+
+def make_trainable_and_map(net, head_model):
+    """onnx2torch keeps MatMul/Add/Mul constants as buffers: promote float tensors (numel > 1) to
+    Parameters, then map every Parameter to the ONNX initializer holding the same values."""
+    import torch
+    from onnx import numpy_helper
+    mod = net.initializers
+    for name, b in list(mod.named_buffers(recurse=False)):
+        if b.is_floating_point() and b.numel() > 1:
+            delattr(mod, name)
+            mod.register_parameter(name, torch.nn.Parameter(b.detach().clone()))
+    inits = [(i.name, numpy_helper.to_array(i)) for i in head_model.graph.initializer]
+    used, pmap = set(), {}
+    for pname, p in net.named_parameters():
+        a = p.detach().numpy()
+        hits = [n for n, v in inits if n not in used and v.shape == a.shape and v.dtype == a.dtype and np.array_equal(v, a)]
+        if not hits:
+            raise SystemExit(f"no ONNX initializer matches {pname} {a.shape}")
+        used.add(hits[0]); pmap[pname] = hits[0]
+    return pmap
+
+
+def encode(rows, chars):
+    idx = {c: i + 1 for i, c in enumerate(chars)}
+    idx[" "] = len(chars) + 1
+    out, miss = [], {}
+    for r in rows:
+        t = visual(r["text"])
+        ids = [idx.get(c) for c in t]
+        if None in ids:
+            for c in t:
+                if c not in idx:
+                    miss[c] = miss.get(c, 0) + 1
+            out.append(None)
+        else:
+            out.append(ids)
+    return out, miss
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("data"); ap.add_argument("out")
+    ap.add_argument("--base", default="/home/user/ic-models/arabic_PP-OCRv5_rec_mobile.onnx")
+    ap.add_argument("--epochs", type=int, default=8); ap.add_argument("--lr", type=float, default=5e-4)
+    ap.add_argument("--l2sp", type=float, default=1e-3); ap.add_argument("--threads", type=int, default=3)
+    ap.add_argument("--bs", type=int, default=64); ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--val", type=int, default=1500); ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--full", action="store_true", help="unfreeze the backbone (GPU recommended)")
+    ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
+    ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
+    a = ap.parse_args()
+    import torch, onnx
+    from onnx2torch import convert
+    torch.set_num_threads(a.threads); torch.manual_seed(a.seed); random.seed(a.seed)
+    work = pathlib.Path(a.out).with_suffix("").as_posix() + ".work"; pathlib.Path(work).mkdir(exist_ok=True)
+    bb, hd, inp, chars_s, base_model = split_model(a.base, work)
+    chars = chars_s.splitlines()
+    rows = [json.loads(x) for x in open(f"{a.data}/train/labels.jsonl", encoding="utf-8")]
+    if a.limit:
+        rows = rows[: a.limit]
+    targets, miss = encode(rows, chars)
+    print("chars missing from the dictionary (samples skipped):", miss, flush=True)
+    keep = [i for i, t in enumerate(targets) if t is not None]
+    rows = [rows[i] for i in keep]; targets = [targets[i] for i in keep]
+    t0 = time.time()
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if a.full:  # end-to-end (backbone unfrozen): images in, meant for a GPU (Kaggle/Colab)
+        from PIL import Image
+        hd = f"{work}/full_logits.onnx"; extract(a.base, hd, [inp], [LOGITS])
+        widths = [Image.open(f"{a.data}/train/img/{r['id']}.png").size[0] for r in rows]
+        Tlen = [max(40, math.ceil(w / 8)) for w in widths]
+    else:
+        feats, pad = features(bb, inp, a.data, "train", rows, a.threads)
+        Tlen = [f.shape[1] for f in feats]
+    print(f"inputs ready: {len(rows)} crops in {time.time() - t0:.0f}s (full={a.full}, device={dev})", flush=True)
+    need = lambda t: len(t) + sum(1 for x, y in zip(t, t[1:]) if x == y)  # CTC: repeats need a blank
+    ok = [i for i in range(len(rows)) if need(targets[i]) <= Tlen[i]]
+    print(f"usable {len(ok)}/{len(rows)} (label fits CTC length)", flush=True)
+    # model-selection slice: last docs of TRAIN fonts/seeds (never calib or gate)
+    val, tr = ok[-a.val:], ok[: -a.val]
+
+    net = convert(onnx.load(hd))
+    pmap = make_trainable_and_map(net, onnx.load(hd))
+    net.to(dev)
+    print(f"trainable tensors {len(pmap)}, params {sum(p.numel() for p in net.parameters())}", flush=True)
+    init = {k: v.detach().clone() for k, v in net.named_parameters()}  # L2-SP anchor
+    for m in net.modules():
+        if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+            m.eval()  # frozen BN statistics (small batches of cached features)
+    opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=0.0)
+    steps = a.epochs * math.ceil(len(tr) / a.bs)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1, anneal_strategy="cos")
+    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
+
+    def batch(ids):
+        if a.full:
+            ims = [load_img(a.data, "train", rows[i]["id"]) for i in ids]
+            x = np.zeros((len(ids), 3, 48, max(320, max(im.shape[2] for im in ims))), np.float32)
+            for j, im in enumerate(ims):
+                x[j, :, :, : im.shape[2]] = im
+            return torch.from_numpy(x).to(dev)
+        T = max(Tlen[i] for i in ids)
+        x = np.empty((len(ids), 480, 1, T), np.float32); x[:] = pad[None, :, None, None]
+        for j, i in enumerate(ids):
+            x[j, :, 0, : Tlen[i]] = feats[i]
+        return torch.from_numpy(x).to(dev)
+
+    crops = Crops(a.data, rows) if a.full else None
+
+    def stream(bl):
+        if a.full:
+            for b, x in zip(bl, loader(crops, bl, a.workers)):
+                yield b, x.to(dev, non_blocking=True)
+        else:
+            for b in bl:
+                yield b, batch(b)
+
+    def evaluate(ids):
+        net.eval(); good = 0; ed = 0; n = 0
+        with torch.no_grad():
+            srt = sorted(ids, key=lambda i: Tlen[i])
+            for b, x in stream([srt[k:k + 128] for k in range(0, len(srt), 128)]):
+                am = net(x).argmax(-1).cpu().numpy()
+                for j, i in enumerate(b):
+                    seq, prev = [], -1
+                    for c in am[j]:
+                        if c != prev and c != 0:
+                            seq.append(int(c))
+                        prev = c
+                    good += seq == targets[i]; n += 1
+        net.train()
+        for m in net.modules():
+            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+                m.eval()
+        return good / max(1, n)
+
+    base_val = evaluate(val)
+    print(f"val exact (train-font slice) before: {base_val:.4f}", flush=True)
+    best, best_state, step = base_val, None, 0
+    hist = []
+    for ep in range(a.epochs):
+        # length-bucketed shuffled batches
+        srt = sorted(tr, key=lambda i: Tlen[i] + random.random() * 6)
+        bl = [srt[k:k + a.bs] for k in range(0, len(srt), a.bs)]; random.shuffle(bl)
+        t1 = time.time(); tot = 0.0
+        for b, x in stream(bl):
+            lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
+            tg = torch.tensor(sum((targets[i] for i in b), []))
+            loss = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
+                       torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev),
+                       torch.tensor([len(targets[i]) for i in b]).to(dev))
+            if a.l2sp:
+                loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
+            opt.zero_grad(); loss.backward()
+            torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
+            opt.step(); sched.step(); step += 1; tot += loss.item()
+        v = evaluate(val)
+        hist.append({"epoch": ep + 1, "loss": round(tot / len(bl), 4), "val_exact": round(v, 4), "s": round(time.time() - t1)})
+        print(json.dumps(hist[-1]), flush=True)
+        if v > best:
+            best = v; best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
+        if a.hours and time.time() - t0 > a.hours * 3600:
+            print(f"time budget {a.hours} h reached after epoch {ep + 1}", flush=True)
+            break
+    if best_state is None:
+        print("no improvement on the train-font slice; not exporting", flush=True)
+        return
+    net.load_state_dict(best_state); net.eval()
+
+    # write the trained tensors into a copy of the FULL base model (same graph, Softmax, metadata)
+    from onnx import numpy_helper
+    full = onnx.load(a.base)
+    byname = {i.name: i for i in full.graph.initializer}
+    sd = dict(net.named_parameters())
+    for pname, iname in pmap.items():
+        byname[iname].CopyFrom(numpy_helper.from_array(sd[pname].detach().cpu().numpy().astype(np.float32), iname))
+    full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
+        {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic phase-1 crops",
+         "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "train_crops": len(tr), "val_exact_before": round(base_val, 4),
+         "val_exact_after": round(best, 4)})))
+    onnx.checker.check_model(full)
+    onnx.save(full, a.out)
+    # parity: exported ONNX == torch (backbone feats -> trained head -> softmax) at several widths
+    import onnxruntime as ort
+    s_full = ort.InferenceSession(a.out, providers=["CPUExecutionProvider"])
+    s_bb = ort.InferenceSession(bb, providers=["CPUExecutionProvider"])
+    worst = 0.0
+    for w in (320, 560, 960):
+        x = (np.random.default_rng(w).random((2, 3, 48, w), dtype=np.float32) * 2 - 1)
+        y1 = s_full.run(None, {inp: x})[0]
+        with torch.no_grad():
+            xin = x if a.full else s_bb.run(None, {inp: x})[0]
+            y2 = torch.softmax(net(torch.from_numpy(xin).to(dev)), -1).cpu().numpy()
+        worst = max(worst, float(np.abs(y1 - y2).max()))
+    print("exported", a.out, "parity max|diff|", worst, flush=True)
+    assert worst < 1e-3, "export parity failed"
+    json.dump({"history": hist, "val_before": base_val, "val_best": best, "train_crops": len(tr),
+               "missing_chars": miss}, open(pathlib.Path(a.out).with_suffix(".train.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
+if __name__ == "__main__":
+    main()

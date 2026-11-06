@@ -6,3 +6,5 @@
 !packaging/**/*.dll.sha256
 /bench/out
 /.instaconvert-data
+__pycache__/
+*.pyc

@@ -27,6 +27,10 @@ impl Check for Completeness {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         let data_rows = doc.tables.iter().flat_map(|t| &t.rows).filter(|r| r.kind == RowKind::Data).count();
+        // A letter or memo (blocks/fields, no tables) is a valid document, not a failure.
+        if data_rows == 0 && doc.tables.is_empty() && (!doc.blocks.is_empty() || !doc.fields.is_empty()) {
+            return out;
+        }
         if data_rows == 0 {
             out.push(Flag::new("completeness", "cmp_no_rows"));
             return out;

@@ -1,0 +1,41 @@
+# instaconvert-shell.dll: the Explorer right-click verb of the MSIX package
+# ("Convert with InstaConvert"), an IExplorerCommand served by packaged COM
+# (com:SurrogateServer in packaging/msix/AppxManifest.xml).
+#
+# A separate workspace on purpose: a cdylib with the `windows` crate that only
+# the MSIX build needs. Build: cargo build --release --manifest-path packaging/shell-ext/Cargo.toml
+# (the DLL is target/release/instaconvert_shell.dll; make_layout.py renames it).
+[package]
+name = "instaconvert-shell"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "instaconvert_shell"
+crate-type = ["cdylib", "rlib"]
+
+[workspace]
+
+[dependencies]
+model = { path = "../../crates/model" }
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Ole",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+] }
+windows-core = "0.62.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

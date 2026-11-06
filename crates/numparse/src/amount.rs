@@ -261,3 +261,65 @@ fn push(v: &mut Vec<Issue>, i: Issue) {
         v.push(i);
     }
 }
+
+/// What one amount's text says about the separator convention of its column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SepUse {
+    /// Comma groups, dot is decimal ("1,234,567", "35.13", "1,234.50").
+    English,
+    /// Dot groups, comma is decimal ("1.234.567", "35,13", "1.234,50").
+    European,
+    /// One ',' or '.' followed by exactly three digits: "1,234" / "1.234" read either way.
+    Ambiguous(char),
+    /// Nothing to tell (no separator, Arabic ٬ ٫, or not a number).
+    Silent,
+}
+
+/// The separator convention one amount's text settles, if any. Read per column by the
+/// numbers check: "1.234" is 1.234 in an English column and 1234 in a European one.
+pub fn separator_use(raw: &str) -> SepUse {
+    let mut seps: Vec<(char, usize)> = Vec::new();
+    let mut n = 0usize;
+    for c in raw.chars() {
+        if digit_value(c).is_some() {
+            n += 1;
+        } else if matches!(c, ',' | '.') && n > 0 {
+            seps.push((c, n));
+        }
+    }
+    let commas = seps.iter().filter(|s| s.0 == ',').count();
+    let dots = seps.len() - commas;
+    let after_last = seps.last().map_or(0, |s| n - s.1);
+    match (commas, dots) {
+        (0, 0) => SepUse::Silent,
+        (c, d) if c > 0 && d > 0 => match seps.last().map(|s| s.0) {
+            Some('.') => SepUse::English,
+            _ => SepUse::European,
+        },
+        (c, 0) if c >= 2 => SepUse::English,
+        (0, d) if d >= 2 => SepUse::European,
+        (1, 0) | (0, 1) if after_last == 3 => SepUse::Ambiguous(seps[0].0),
+        (1, 0) if (1..=2).contains(&after_last) => SepUse::European,
+        (0, 1) if (1..=2).contains(&after_last) => SepUse::English,
+        _ => SepUse::Silent,
+    }
+}
+
+#[cfg(test)]
+mod sep_tests {
+    use super::*;
+
+    #[test]
+    fn separator_use_per_cell() {
+        assert_eq!(separator_use("1,234,567"), SepUse::English);
+        assert_eq!(separator_use("35.13"), SepUse::English);
+        assert_eq!(separator_use("1,234.50"), SepUse::English);
+        assert_eq!(separator_use("1.234.567"), SepUse::European);
+        assert_eq!(separator_use("1.234,50"), SepUse::European);
+        assert_eq!(separator_use("35,13"), SepUse::European);
+        assert_eq!(separator_use("1,234"), SepUse::Ambiguous(','));
+        assert_eq!(separator_use("(1.234)"), SepUse::Ambiguous('.'));
+        assert_eq!(separator_use("١٢٬٥٠٠٫٧٥"), SepUse::Silent);
+        assert_eq!(separator_use("845000"), SepUse::Silent);
+    }
+}

@@ -17,6 +17,9 @@ use crate::{CropRef, Document, Flag, Read, Role};
 pub mod ids {
     pub const REPO: &str = "sarmadiq9090-coder/instaconvert";
     pub const EXE: &str = "instaconvert.exe";
+    /// The GUI-free sandboxed worker (no user32/gdi32/WebView2), spawned by full path from the
+    /// exe folder. `instaconvert.exe --worker` stays accepted for compatibility.
+    pub const WORKER_EXE: &str = "instaconvert-worker.exe";
     pub const DATA_DIR: &str = "InstaConvert";
     pub const DATA_ENV: &str = "INSTACONVERT_DATA_DIR";
     pub const MUTEX: &str = "Local\\FastKiwi.InstaConvert.SingleInstance";
@@ -25,6 +28,12 @@ pub mod ids {
     pub const MSIX_TEST_ID: &str = "FastKiwi.InstaConvert.Test";
     pub const URI_SCHEME: &str = "fastkiwi-instaconvert";
     pub const SUPPORT_URL: &str = "https://fastkiwi.app/support/";
+    /// AppContainer profile name of the sandboxed worker.
+    pub const APPCONTAINER: &str = "FastKiwi.InstaConvert.Worker";
+    /// COM CLSID of the Explorer "Convert with InstaConvert" command (instaconvert-shell.dll).
+    pub const SHELL_CLSID: &str = "{44161E1D-BD2A-4125-92BC-4C063ADC9DDB}";
+    /// MSIX StartupTask id (off by default).
+    pub const STARTUP_TASK: &str = "InstaConvertStartup";
 }
 
 /// A translatable message: `key` is global, so prefix it with the module id.
@@ -73,7 +82,9 @@ pub fn reason_text(key: &str, args: &std::collections::BTreeMap<String, String>,
     let base = all_reasons().find(|r| r.key == key).map(|r| r.text(lang)).unwrap_or(key);
     let mut s = base.to_string();
     for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+        // A reader is named for the user, not by its slot.
+        let slot = (k == "slot").then(|| format!("slot_{v}")).and_then(|sk| all_reasons().find(|r| r.key == sk));
+        s = s.replace(&format!("{{{k}}}"), slot.map_or(v.as_str(), |r| r.text(lang)));
     }
     s
 }
@@ -170,6 +181,12 @@ pub trait Engine: Sync {
     /// False when its model files are missing; the pipeline then flags instead of guessing.
     fn available(&self) -> bool {
         true
+    }
+    /// What the app's parent process may ask (`/info`): are its files here? At most a hash
+    /// check. A reader whose `available` loads a runtime or opens a model must override this:
+    /// models are parsed only in the worker.
+    fn installed(&self) -> bool {
+        self.available()
     }
     fn read(&self, page: &PageInput<'_>, hints: &Hints, out: &mut dyn ReadSink) -> Result<(), String>;
 }

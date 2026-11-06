@@ -10,8 +10,9 @@ fn main() {
     names.sort();
     let mut s = String::new();
     for n in &names {
-        let path = std::fs::canonicalize(dir.join(format!("{n}.rs"))).unwrap();
-        writeln!(s, "#[path = {:?}]\npub mod {n};", path.display().to_string()).unwrap();
+        // Not canonicalize(): on Windows that yields \\?\ verbatim paths.
+        let path = format!("{}/src/routes/{n}.rs", std::env::var("CARGO_MANIFEST_DIR").unwrap());
+        writeln!(s, "#[path = {path:?}]\npub mod {n};").unwrap();
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out.join("routes_gen.rs"), s).unwrap();

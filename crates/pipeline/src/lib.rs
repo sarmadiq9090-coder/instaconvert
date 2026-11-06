@@ -5,12 +5,14 @@
 //! Nothing here "corrects" a value: values come from readers, checks add flags.
 
 mod assemble;
+mod blocks;
+pub mod harvest;
 mod read;
 mod roles;
 mod text;
 mod validate;
 
-pub use assemble::{Options, PageData, convert};
+pub use assemble::{FinishedPage, Options, PageData, PageFailure, PageRow, Stream, TAU_TEXT, convert, convert_with};
 pub use roles::{Keywords, role_from_header};
 pub use text::cell_text;
 pub use validate::{parse_value, revalidate};

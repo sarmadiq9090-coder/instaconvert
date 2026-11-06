@@ -1,6 +1,8 @@
 //! Two readers must agree on every number they both read. In tables with no
 //! running balance (totals only / no total) every OCR'd amount must have been
 //! read twice: misreads that cancel out in a total cannot hide then.
+//! An online reader is not one of the two: `checks/online` compares it and names it. An online
+//! reading that agrees still counts as the second read.
 
 use linkme::distributed_slice;
 use model::walk::cells_with;
@@ -74,7 +76,9 @@ impl Check for Agreement {
         let mut out = Vec::new();
         let roles = [Role::Amount, Role::Debit, Role::Credit, Role::Balance, Role::Serial, Role::Date];
         for v in cells_with(&doc.tables, &roles) {
-            let reads = &v.cell.reads;
+            let online = |r: &&model::Read| r.reader.starts_with("online-");
+            let online_reads: Vec<&model::Read> = v.cell.reads.iter().filter(online).collect();
+            let reads: Vec<&model::Read> = v.cell.reads.iter().filter(|r| !online(r)).collect();
             if reads.is_empty() || reads.iter().any(|r| is_text_layer(&r.reader)) {
                 continue;
             }
@@ -83,14 +87,14 @@ impl Check for Agreement {
             }
             let rules = CurrencyRules::for_code(v.column.cur.as_deref());
             let f = |k: &str| Flag::new("agreement", k).at(&v.cref()).crop(v.cell.crop_ref.as_ref());
-            let first = &reads[0];
+            let first = reads[0];
             if let Some(other) = reads[1..].iter().find(|r| !same(v.column.role, &first.raw, &r.raw, rules)) {
                 let mut fl = f("agr_disagree").arg("a", &first.raw).arg("b", &other.raw);
                 fl.confusable = confusable(&first.raw, &other.raw);
                 out.push(fl);
                 continue;
             }
-            if reads.len() >= 2 {
+            if reads.len() >= 2 || online_reads.iter().any(|r| same(v.column.role, &first.raw, &r.raw, rules)) {
                 continue; // agreed
             }
             let needs_two = v.column.role.is_money() && v.table.shape != Shape::Balance;

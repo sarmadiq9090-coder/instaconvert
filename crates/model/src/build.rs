@@ -23,6 +23,7 @@ pub fn table(id: &str, shape: Shape, cols: &[(&str, Role)], rows: &[&[&str]]) ->
             .collect(),
         printed_total: None,
         opening_balance: None,
+        words: None,
     }
 }
 

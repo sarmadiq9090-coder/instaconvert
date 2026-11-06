@@ -1,0 +1,5 @@
+# Pinned so CI, workers and release builds use the same compiler and lints.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc"]

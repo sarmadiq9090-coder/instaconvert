@@ -1,0 +1,31 @@
+/* Processing view (design 2-processing). Shares .cmd/.strip/.pg/.match/.grid with review.css. */
+.view[data-view="processing"] { position: relative; }
+.pr-strip { margin-top: 0; }
+.pr-strip::after { background: linear-gradient(90deg, var(--accent) 0 var(--pr, 0%), var(--subtle-2) var(--pr, 0%)); }
+html[dir="rtl"] .pr-strip::after { background: linear-gradient(270deg, var(--accent) 0 var(--pr, 0%), var(--subtle-2) var(--pr, 0%)); }
+.pg .w60 { width: 60%; margin-inline-start: auto; }
+.pg .w70 { width: 70%; }
+.pg b.bad { background: var(--bad); }
+.pg.cur .beam.run { top: 0; animation: pr-beam 1.8s ease-in-out infinite alternate; }
+@keyframes pr-beam { from { top: 6%; } to { top: 92%; } }
+.cmd .state .spin, .match .st.busy .spin { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: pr-spin 1s linear infinite; }
+.match .st.busy .spin { width: 22px; height: 22px; border-width: 3px; }
+@keyframes pr-spin { to { transform: rotate(360deg); } }
+.pr-body { flex: 1; min-height: 0; display: flex; padding: 0 12px; }
+.pr-body > .pane { flex: 1; }
+.pr-wait { align-items: center; justify-content: center; text-align: center; gap: 8px; padding: 24px; }
+.pr-wait h2 { margin: 14px 0 0; font-size: 19px; font-weight: 600; }
+.pr-wait p { margin: 0; max-width: 560px; color: var(--text-2); font-size: 13.5px; line-height: 1.6; }
+.pr-wait .sheet { padding: 6px; }
+.paper-mini { position: relative; width: 150px; height: 196px; border-radius: 6px; background: var(--paper); box-shadow: 0 0 0 1px rgb(0 0 0 / .12), 0 10px 24px -12px rgb(0 0 0 / .35); padding: 18px 16px; overflow: visible; }
+.paper-mini i { display: block; height: 3px; margin: 7px 0; background: #cfcabd; border-radius: 2px; }
+.paper-mini .w60 { width: 60%; margin-inline-start: auto; }
+.paper-mini .w70 { width: 70%; }
+.paper-mini .scan { position: absolute; left: -12px; right: -12px; height: 4px; border-radius: 2px; background: var(--beam); box-shadow: 0 0 14px 4px rgb(198 244 50 / .55); animation: pr-scan 2.4s ease-in-out infinite alternate; }
+@keyframes pr-scan { from { top: 8px; } to { top: calc(100% - 10px); } }
+.pr-live .tbl { overflow: auto; }
+.pr-live .bar .lbl { display: inline-flex; align-items: center; gap: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .pg.cur .beam.run, .paper-mini .scan { animation: none; top: 50%; }
+  .cmd .state .spin, .match .st.busy .spin { animation: none; border-top-color: currentColor; opacity: .7; }
+}

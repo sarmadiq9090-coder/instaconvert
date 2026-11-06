@@ -1,0 +1,30 @@
+/* Online reading: the Settings card and the dialogs that ask before anything is sent. */
+.onl-form { display: grid; gap: 8px; padding: 10px 0 14px; border-bottom: 1px solid var(--stroke); }
+.onl-form:last-child { border-bottom: 0; }
+.onl-form .hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; font-size: 14px; }
+.onl-form p { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.55; }
+.onl-form label { display: grid; gap: 3px; font-size: 12.5px; color: var(--text-2); }
+.onl-form input { font: inherit; height: 32px; padding: 0 10px; color: var(--text); background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: 6px; }
+.onl-form .acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* `.btn.sm` in home.css sets the accent as text colour: on a primary button that hides the label. */
+.onl-form .btn.primary { color: var(--on-accent); }
+.onl-tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11.5px; font-weight: 600; }
+.onl-tag.private { background: var(--info-soft); color: var(--info); }
+.onl-tag.public { background: var(--bad-soft); color: var(--bad); }
+.onl-tag.depends { background: var(--layer-alt); color: var(--text-2); }
+.onl-list { display: grid; gap: 8px; margin: 12px 0 0; }
+.onl-pick { display: grid; gap: 4px; width: 100%; padding: 10px 12px; text-align: start; font: inherit; color: inherit; background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: var(--r); cursor: pointer; }
+.onl-pick:hover:not([disabled]) { border-color: var(--accent); }
+.onl-pick[disabled] { opacity: .6; cursor: default; }
+.onl-pick b { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.onl-pick small { color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
+.onl-facts { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13.5px; }
+.onl-facts dt { color: var(--text-3); }
+.onl-facts dd { margin: 0; }
+.onl-warn { margin-top: 12px; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.55; background: var(--info-soft); }
+.onl-warn.public { background: var(--bad-soft); }
+.onl-warn b { display: block; }
+.onl-ack { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 13.5px; }
+.onl-steps { display: grid; gap: 10px; margin-top: 12px; font-size: 13.5px; }
+.onl-steps .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.onl-steps textarea { width: 100%; min-height: 130px; font: 12.5px/1.5 var(--font-mono, monospace); padding: 8px; color: var(--text); background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: 6px; resize: vertical; }
