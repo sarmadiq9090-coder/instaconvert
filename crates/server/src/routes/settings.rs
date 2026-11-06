@@ -17,18 +17,7 @@ async fn read(State(st): State<AppState>) -> Json<Settings> {
 }
 
 async fn write(State(st): State<AppState>, Json(mut s): Json<Settings>) -> Result<Json<Settings>, StatusCode> {
-    let pick = |v: &str, ok: &[&str], d: &str| if ok.contains(&v) { v.to_string() } else { d.to_string() };
-    s.lang = pick(&s.lang, &["auto", "ar", "en"], "auto");
-    s.theme = pick(&s.theme, &["auto", "light", "dark"], "auto");
-    s.mode = pick(&s.mode, &["fast", "accurate"], "fast");
-    if model::exporter(&s.format).is_none() {
-        s.format = "xlsx".into();
-    }
-    // The key goes where this points: only an address of the documented form is kept.
-    s.azure_endpoint = online::clean_azure_endpoint(&s.azure_endpoint).unwrap_or_default();
-    if !online::valid_model(&s.gemini_model) {
-        s.gemini_model = online::DEFAULT_GEMINI_MODEL.into();
-    }
+    s.clean();
     // Under the lock: a learning in progress cannot outlive a switch to off.
     let mut cur = st.settings.write().await;
     s.save(&st.paths.settings).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

@@ -21,7 +21,13 @@ pub fn routes_parse_for_target(doc: &model::Document, target: &model::Target, ra
 
 use std::sync::mpsc;
 
-use axum::{Router, extract::DefaultBodyLimit, middleware};
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, Request},
+    http::{HeaderValue, header},
+    middleware::{self, Next},
+    response::Response,
+};
 use linkme::distributed_slice;
 
 #[allow(clippy::all)]
@@ -45,7 +51,20 @@ pub fn app(state: AppState, port: u16) -> Router {
         .fallback(assets::serve)
         .layer(DefaultBodyLimit::max(worker::MAX_INPUT))
         .layer(middleware::from_fn_with_state(guard::Guarded { port, token: state.token.clone() }, guard::check))
+        // Outermost: the guard's refusals count too.
+        .layer(middleware::from_fn(no_store_api))
         .with_state(state)
+}
+
+/// Nothing under `/api/` stays in the browser's disk cache: no page image, document or setting
+/// lands in the WebView2 profile, which sits in the data folder a packaged worker can reach.
+async fn no_store_api(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    let mut resp = next.run(req).await;
+    if api {
+        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    resp
 }
 
 /// `AppState::worker_exe == None` converts in this process, unsandboxed: allowed

@@ -34,7 +34,11 @@ fn router() -> Router<AppState> {
 
 fn latest(st: &AppState) -> (usize, String) {
     let list = platform::crash::list(&st.paths.crash);
-    let latest = list.first().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let latest = list
+        .first()
+        .and_then(|p| platform::data::read_capped(p, platform::data::MAX_CRASH_FILE))
+        .and_then(|b| String::from_utf8(b).ok())
+        .unwrap_or_default();
     (list.len(), latest)
 }
 

@@ -304,7 +304,7 @@ async fn doc(State(st): State<AppState>, Path(id): Path<String>) -> Response {
 }
 
 fn png(bytes: Vec<u8>) -> Response {
-    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response()
+    ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
 }
 
 async fn page(State(st): State<AppState>, Path((id, n)): Path<(String, String)>) -> Response {

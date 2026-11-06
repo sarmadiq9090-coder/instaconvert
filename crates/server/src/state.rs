@@ -56,8 +56,27 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// What was saved, under the same checks as the settings route: the file is in the data
+    /// folder, which is not only ours (`platform::data::read_capped`).
     pub fn load(p: &std::path::Path) -> Self {
-        std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let mut s: Self = platform::data::read_capped(p, platform::data::MAX_SETTINGS_FILE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        s.clean();
+        s
+    }
+    /// Every value that is not one of the allowed ones goes back to its default.
+    pub fn clean(&mut self) {
+        let pick = |v: &str, ok: &[&str], d: &str| if ok.contains(&v) { v.to_string() } else { d.to_string() };
+        self.lang = pick(&self.lang, &["auto", "ar", "en"], "auto");
+        self.theme = pick(&self.theme, &["auto", "light", "dark"], "auto");
+        self.mode = pick(&self.mode, &["fast", "accurate"], "fast");
+        if model::exporter(&self.format).is_none() {
+            self.format = "xlsx".into();
+        }
+        // The key goes where this points: only an address of the documented form is kept.
+        self.azure_endpoint = online::clean_azure_endpoint(&self.azure_endpoint).unwrap_or_default();
+        if !online::valid_model(&self.gemini_model) {
+            self.gemini_model = online::DEFAULT_GEMINI_MODEL.into();
+        }
     }
     pub fn save(&self, p: &std::path::Path) -> std::io::Result<()> {
         let tmp = p.with_extension("json.tmp");
@@ -374,6 +393,28 @@ mod tests {
         let mut d = model::build::doc(vec![]);
         d.pages = (0..n).map(|i| Page { i, dpi: 150, width: 40, height: 30, ..Default::default() }).collect();
         Entry::new(d, (0..n).map(|_| png(40, 30)).collect())
+    }
+
+    #[test]
+    fn settings_from_disk_get_the_routes_checks() {
+        let d = std::env::temp_dir().join(format!("ic-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("settings.json");
+        std::fs::write(
+            &p,
+            r#"{"lang":"xx","theme":"<b>","mode":"nope","format":"csv","azure_endpoint":"https://evil.example/","gemini_model":"../../x","review":false}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert_eq!((s.lang.as_str(), s.theme.as_str(), s.mode.as_str()), ("auto", "auto", "fast"));
+        assert_eq!((s.format.as_str(), s.azure_endpoint.as_str()), ("xlsx", ""));
+        assert_eq!(s.gemini_model, online::DEFAULT_GEMINI_MODEL);
+        assert!(!s.review, "a valid value is kept");
+        // Over the cap: not read at all.
+        let big = format!(r#"{{"review":false,"lang":"{}"}}"#, "x".repeat(platform::data::MAX_SETTINGS_FILE as usize));
+        std::fs::write(&p, big).unwrap();
+        assert_eq!(Settings::load(&p), Settings::default());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

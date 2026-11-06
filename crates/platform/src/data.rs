@@ -1,9 +1,26 @@
 //! `%LOCALAPPDATA%\InstaConvert\` (override: `INSTACONVERT_DATA_DIR`). Never moved or renamed.
 //! The Store (MSIX) build uses the package's `LocalCache` instead ([`crate::store::data_dir`]).
 
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 
 use model::ids;
+
+/// Largest settings.json this process reads.
+pub const MAX_SETTINGS_FILE: u64 = 64 * 1024;
+/// Largest history index this process reads (200 items with long file names fit well inside).
+pub const MAX_HISTORY_FILE: u64 = 1024 * 1024;
+/// Largest crash report this process reads.
+pub const MAX_CRASH_FILE: u64 = 64 * 1024;
+
+/// A small file of the data folder, or `None` when it is missing, unreadable or over `max`
+/// bytes. In a package the sandboxed worker can reach this folder (known limit, `--selftest`),
+/// so what is read from it must not cost this process unbounded memory.
+pub fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    std::fs::File::open(path).ok()?.take(max.saturating_add(1)).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= max).then_some(buf)
+}
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -71,4 +88,21 @@ fn documents() -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_over_the_cap_is_not_read() {
+        let d = std::env::temp_dir().join(format!("ic-capped-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("f.json");
+        std::fs::write(&p, vec![b'x'; 10]).unwrap();
+        assert_eq!(read_capped(&p, 10).map(|b| b.len()), Some(10));
+        assert_eq!(read_capped(&p, 9), None);
+        assert_eq!(read_capped(&d.join("missing"), 10), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

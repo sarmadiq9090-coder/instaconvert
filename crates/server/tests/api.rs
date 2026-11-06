@@ -210,6 +210,32 @@ fn job_ids_are_server_made_unique_and_cleaned_up() {
     assert!(cancel.is_cancelled());
 }
 
+/// Page images and documents never reach the browser's disk cache, refusals included.
+#[tokio::test]
+async fn every_api_response_is_no_store() {
+    let st = state("nostore");
+    let id = with_doc(&st).await;
+    let get = |uri: String, token: bool| {
+        let (app, tok) = (server::app(st.clone(), PORT), st.token.clone());
+        async move {
+            let mut req = Request::get(uri).header("host", format!("127.0.0.1:{PORT}"));
+            if token {
+                req = req.header(server::guard::TOKEN_HEADER, tok);
+            }
+            let resp = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            (resp.status(), resp.headers().get("cache-control").map(|v| v.to_str().unwrap().to_string()))
+        }
+    };
+    let no_store = Some("no-store".to_string());
+    for uri in ["/api/app/info".to_string(), format!("/api/app/docs/{id}"), format!("/api/app/docs/{id}/page/0"), "/api/app/no-such-route".to_string()] {
+        assert_eq!(get(uri.clone(), true).await.1, no_store, "{uri}");
+    }
+    let (s, cache) = get("/api/app/info".into(), false).await;
+    assert_eq!((s, cache), (StatusCode::FORBIDDEN, no_store.clone()), "the guard's refusal");
+    // Outside /api/ the assets keep their own rule.
+    assert_ne!(get("/main.js".into(), false).await.1, no_store);
+}
+
 #[tokio::test]
 async fn the_page_with_the_token_needs_the_launch_key() {
     let st = state("key");
