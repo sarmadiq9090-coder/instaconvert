@@ -1,5 +1,10 @@
 {
- "source": "tafket tests/golden/cases.json (ar and en cases for the units in src/units.rs)",
+ "source": "InstaWords (tafket) tests/golden/cases.json, all 107 cases G01-G107, copied unchanged. A case with `skip` is not converted here (the reason says why); its `cleaned` is still checked against numparse.",
+ "defaults": {
+  "hundredsForm": "مائة",
+  "prefix": "",
+  "suffix": ""
+ },
  "cases": [
   {
    "id": "G01",
@@ -585,6 +590,421 @@
     "suffix": "Only"
    },
    "expected": "Say Two Thousand Five Hundred Saudi Riyals Only"
+  },
+  {
+   "id": "G70",
+   "input": "0",
+   "unit": "MAD",
+   "cleaned": "0",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "zéro dirham marocain",
+   "review": [
+    "FR4"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G71",
+   "input": "1",
+   "unit": "MAD",
+   "cleaned": "1",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un dirham marocain",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G72",
+   "input": "2",
+   "unit": "MAD",
+   "cleaned": "2",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G73",
+   "input": "21",
+   "unit": "MAD",
+   "cleaned": "21",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "vingt et un dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G74",
+   "input": "71",
+   "unit": "MAD",
+   "cleaned": "71",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "soixante et onze dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G75",
+   "input": "80",
+   "unit": "MAD",
+   "cleaned": "80",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "quatre-vingts dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G76",
+   "input": "81",
+   "unit": "MAD",
+   "cleaned": "81",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "quatre-vingt-un dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G77",
+   "input": "91",
+   "unit": "MAD",
+   "cleaned": "91",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "quatre-vingt-onze dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G78",
+   "input": "100",
+   "unit": "MAD",
+   "cleaned": "100",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "cent dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G79",
+   "input": "200",
+   "unit": "MAD",
+   "cleaned": "200",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux cents dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G80",
+   "input": "201",
+   "unit": "MAD",
+   "cleaned": "201",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux cent un dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G81",
+   "input": "1000",
+   "unit": "MAD",
+   "cleaned": "1000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "mille dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G82",
+   "input": "2000",
+   "unit": "MAD",
+   "cleaned": "2000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux mille dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G83",
+   "input": "200000",
+   "unit": "MAD",
+   "cleaned": "200000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux cent mille dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G84",
+   "input": "1000000",
+   "unit": "MAD",
+   "cleaned": "1000000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un million de dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G85",
+   "input": "2000000",
+   "unit": "EUR",
+   "cleaned": "2000000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux millions d'euros",
+   "review": [
+    "FR5",
+    "FR6"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G86",
+   "input": "1001005",
+   "unit": "MAD",
+   "cleaned": "1001005",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un million mille cinq dirhams marocains",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G87",
+   "input": "1250.75",
+   "unit": "MAD",
+   "cleaned": "1250.75",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "mille deux cent cinquante dirhams marocains et soixante-quinze centimes",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G88",
+   "input": "1250.75",
+   "unit": "SAR",
+   "cleaned": "1250.75",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "mille deux cent cinquante riyals saoudiens et soixante-quinze halalas",
+   "review": [
+    "FR9"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G89",
+   "input": "5.250",
+   "unit": "KWD",
+   "cleaned": "5.25",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "cinq dinars koweïtiens et deux cent cinquante fils",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G90",
+   "input": "1.999",
+   "unit": "TND",
+   "cleaned": "1.999",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un dinar tunisien et neuf cent quatre-vingt-dix-neuf millimes",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G91",
+   "input": "21",
+   "unit": "EGP",
+   "cleaned": "21",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "vingt et une livres égyptiennes",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G92",
+   "input": "1.01",
+   "unit": "EGP",
+   "cleaned": "1.01",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "une livre égyptienne et une piastre",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G93",
+   "input": "81",
+   "unit": "lira",
+   "cleaned": "81",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "quatre-vingt-une livres",
+   "review": [
+    "FR9"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G94",
+   "input": "21000",
+   "unit": "EGP",
+   "cleaned": "21000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "vingt et un mille livres égyptiennes",
+   "review": [
+    "FR3"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G95",
+   "input": "10.125",
+   "unit": "SAR",
+   "cleaned": "10.125",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "dix riyals saoudiens et treize halalas",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G96",
+   "input": "12.05",
+   "unit": "none",
+   "cleaned": "12.05",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "douze virgule zéro cinq",
+   "review": [
+    "FR7"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G97",
+   "input": "80000000",
+   "unit": "none",
+   "cleaned": "80000000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "quatre-vingts millions",
+   "review": [
+    "FR2"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G98",
+   "input": "21",
+   "unit": "km_per_hour",
+   "cleaned": "21",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "vingt et un kilomètres par heure",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G99",
+   "input": "1000000.5",
+   "unit": "EUR",
+   "cleaned": "1000000.5",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un million d'euros et cinquante centimes",
+   "review": [
+    "FR9"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G100",
+   "input": "2,500",
+   "unit": "MAD",
+   "cleaned": "2500",
+   "options": {
+    "language": "fr",
+    "prefix": "Arrêtée la présente facture à la somme de",
+    "suffix": "TTC"
+   },
+   "expected": "Arrêtée la présente facture à la somme de deux mille cinq cents dirhams marocains TTC",
+   "review": [
+    "FR10"
+   ],
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
+  },
+  {
+   "id": "G101",
+   "input": "1",
+   "unit": "MRU",
+   "cleaned": "1",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un ouguiya mauritanien",
+   "skip": "language fr is not implemented here (ar and en only), and unit MRU is not in src/units.rs"
+  },
+  {
+   "id": "G102",
+   "input": "21",
+   "unit": "MRU",
+   "cleaned": "21",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "vingt et un ouguiyas mauritaniens",
+   "skip": "language fr is not implemented here (ar and en only), and unit MRU is not in src/units.rs"
+  },
+  {
+   "id": "G103",
+   "input": "1000000",
+   "unit": "MRU",
+   "cleaned": "1000000",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "un million d'ouguiyas mauritaniens",
+   "skip": "language fr is not implemented here (ar and en only), and unit MRU is not in src/units.rs"
+  },
+  {
+   "id": "G104",
+   "input": "200.02",
+   "unit": "USD",
+   "cleaned": "200.02",
+   "options": {
+    "language": "fr"
+   },
+   "expected": "deux cents dollars américains et deux cents",
+   "skip": "language fr: this crate implements ar and en only (InstaWords src/lang/fr.ts and the units' French forms are not ported)"
   },
   {
    "id": "G105",
