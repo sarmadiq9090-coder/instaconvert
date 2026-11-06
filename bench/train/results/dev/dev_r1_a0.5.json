@@ -1,0 +1,1443 @@
+{
+ "model": "r1_a0.5.onnx",
+ "sha256": "7aa50ee9726f4b3fe488068a2f59d522a39dce6cfb1b48187fec372e6d4fa338",
+ "split": "dev",
+ "tau": 0.9713669882545471,
+ "conf": "pmin_del",
+ "order": "visual",
+ "s_per_crop_batched": 0.0194,
+ "calib": {
+  "all": {
+   "n": 3000,
+   "exact": 0.869,
+   "cer": 0.0232,
+   "word_acc": 0.9187,
+   "num_n": 1140,
+   "num_silent": 0,
+   "num_wrong": 92,
+   "num_flag_rate": 0.4456,
+   "indic_n": 402,
+   "indic_exact": 0.5796,
+   "occ_n": 358,
+   "occ_wrong_unflagged": 0
+  },
+  "ar": {
+   "n": 1507,
+   "exact": 0.7777,
+   "cer": 0.0385,
+   "word_acc": 0.8674,
+   "num_n": 577,
+   "num_silent": 0,
+   "num_wrong": 79,
+   "num_flag_rate": 0.5026,
+   "indic_n": 402,
+   "indic_exact": 0.5796,
+   "occ_n": 172,
+   "occ_wrong_unflagged": 0
+  },
+  "en": {
+   "n": 1493,
+   "exact": 0.9612,
+   "cer": 0.007,
+   "word_acc": 0.9761,
+   "num_n": 563,
+   "num_silent": 0,
+   "num_wrong": 13,
+   "num_flag_rate": 0.3872,
+   "occ_n": 186,
+   "occ_wrong_unflagged": 0
+  }
+ },
+ "gate": {
+  "all": {
+   "n": 5200,
+   "exact": 0.8675,
+   "cer": 0.0231,
+   "word_acc": 0.9181,
+   "num_n": 1556,
+   "num_silent": 0,
+   "num_wrong": 127,
+   "num_flag_rate": 0.4184,
+   "indic_n": 497,
+   "indic_exact": 0.6157,
+   "occ_n": 612,
+   "occ_wrong_unflagged": 2
+  },
+  "ar": {
+   "n": 2589,
+   "exact": 0.7899,
+   "cer": 0.0376,
+   "word_acc": 0.8696,
+   "num_n": 789,
+   "num_silent": 0,
+   "num_wrong": 106,
+   "num_flag_rate": 0.455,
+   "indic_n": 497,
+   "indic_exact": 0.6157,
+   "occ_n": 319,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/invoice": {
+   "n": 489,
+   "exact": 0.8119,
+   "cer": 0.042,
+   "word_acc": 0.8549,
+   "num_n": 313,
+   "num_silent": 0,
+   "num_wrong": 43,
+   "num_flag_rate": 0.3834,
+   "indic_n": 176,
+   "indic_exact": 0.5739,
+   "occ_n": 59,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/invoice/kind:amount": {
+   "n": 182,
+   "exact": 0.7802,
+   "cer": 0.0453,
+   "word_acc": 0.8056,
+   "num_n": 182,
+   "num_silent": 0,
+   "num_wrong": 40,
+   "num_flag_rate": 0.5604,
+   "indic_n": 69,
+   "indic_exact": 0.4348,
+   "occ_n": 18,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/invoice/kind:field": {
+   "n": 97,
+   "exact": 0.5979,
+   "cer": 0.0398,
+   "word_acc": 0.8318,
+   "indic_n": 51,
+   "indic_exact": 0.3725,
+   "occ_n": 17,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/invoice/kind:mixed": {
+   "n": 9,
+   "exact": 0.6667,
+   "cer": 0.0347,
+   "word_acc": 0.8421,
+   "indic_n": 1,
+   "indic_exact": 0.0,
+   "occ_n": 2,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/invoice/kind:ref": {
+   "n": 7,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "indic_n": 2,
+   "indic_exact": 1.0
+  },
+  "ar/invoice/kind:serial": {
+   "n": 131,
+   "exact": 0.9771,
+   "cer": 0.0269,
+   "word_acc": 0.9771,
+   "num_n": 131,
+   "num_silent": 0,
+   "num_wrong": 3,
+   "num_flag_rate": 0.1374,
+   "indic_n": 53,
+   "indic_exact": 0.9434,
+   "occ_n": 12,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/invoice/kind:text": {
+   "n": 63,
+   "exact": 0.8889,
+   "cer": 0.0554,
+   "word_acc": 0.8678,
+   "occ_n": 10,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:amount": {
+   "n": 419,
+   "exact": 0.7971,
+   "cer": 0.0415,
+   "word_acc": 0.825,
+   "num_n": 419,
+   "num_silent": 0,
+   "num_wrong": 85,
+   "num_flag_rate": 0.5704,
+   "indic_n": 168,
+   "indic_exact": 0.5238,
+   "occ_n": 51,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:date": {
+   "n": 118,
+   "exact": 0.8644,
+   "cer": 0.0256,
+   "word_acc": 0.8701,
+   "num_n": 118,
+   "num_silent": 0,
+   "num_wrong": 16,
+   "num_flag_rate": 0.7288,
+   "indic_n": 40,
+   "indic_exact": 0.725,
+   "occ_n": 18,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:field": {
+   "n": 337,
+   "exact": 0.7092,
+   "cer": 0.0377,
+   "word_acc": 0.8415,
+   "indic_n": 150,
+   "indic_exact": 0.56,
+   "occ_n": 53,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:mixed": {
+   "n": 272,
+   "exact": 0.5294,
+   "cer": 0.0404,
+   "word_acc": 0.8385,
+   "indic_n": 43,
+   "indic_exact": 0.3023,
+   "occ_n": 27,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:pseudo_word": {
+   "n": 291,
+   "exact": 0.6976,
+   "cer": 0.0454,
+   "word_acc": 0.8068,
+   "occ_n": 36,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:ref": {
+   "n": 7,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "indic_n": 2,
+   "indic_exact": 1.0
+  },
+  "ar/kind:serial": {
+   "n": 252,
+   "exact": 0.9802,
+   "cer": 0.0184,
+   "word_acc": 0.9802,
+   "num_n": 252,
+   "num_silent": 0,
+   "num_wrong": 5,
+   "num_flag_rate": 0.1349,
+   "indic_n": 94,
+   "indic_exact": 0.9574,
+   "occ_n": 22,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:text": {
+   "n": 582,
+   "exact": 0.8591,
+   "cer": 0.0359,
+   "word_acc": 0.907,
+   "occ_n": 75,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/kind:unseen_word": {
+   "n": 311,
+   "exact": 0.865,
+   "cer": 0.03,
+   "word_acc": 0.9308,
+   "occ_n": 37,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/letter": {
+   "n": 483,
+   "exact": 0.7288,
+   "cer": 0.0381,
+   "word_acc": 0.8612,
+   "indic_n": 72,
+   "indic_exact": 0.6389,
+   "occ_n": 52,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/letter/kind:field": {
+   "n": 104,
+   "exact": 0.8077,
+   "cer": 0.041,
+   "word_acc": 0.8523,
+   "indic_n": 46,
+   "indic_exact": 0.8043,
+   "occ_n": 12,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/letter/kind:mixed": {
+   "n": 151,
+   "exact": 0.4901,
+   "cer": 0.0402,
+   "word_acc": 0.8341,
+   "indic_n": 26,
+   "indic_exact": 0.3462,
+   "occ_n": 12,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/letter/kind:text": {
+   "n": 228,
+   "exact": 0.8509,
+   "cer": 0.0334,
+   "word_acc": 0.9089,
+   "occ_n": 28,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/memo": {
+   "n": 511,
+   "exact": 0.7769,
+   "cer": 0.0358,
+   "word_acc": 0.8715,
+   "num_n": 86,
+   "num_silent": 0,
+   "num_wrong": 11,
+   "num_flag_rate": 0.4419,
+   "indic_n": 95,
+   "indic_exact": 0.6211,
+   "occ_n": 68,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/memo/kind:amount": {
+   "n": 57,
+   "exact": 0.807,
+   "cer": 0.0268,
+   "word_acc": 0.8356,
+   "num_n": 57,
+   "num_silent": 0,
+   "num_wrong": 11,
+   "num_flag_rate": 0.614,
+   "indic_n": 29,
+   "indic_exact": 0.6552,
+   "occ_n": 7,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/memo/kind:field": {
+   "n": 90,
+   "exact": 0.7889,
+   "cer": 0.0222,
+   "word_acc": 0.8686,
+   "indic_n": 40,
+   "indic_exact": 0.65,
+   "occ_n": 14,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/memo/kind:mixed": {
+   "n": 112,
+   "exact": 0.5714,
+   "cer": 0.0409,
+   "word_acc": 0.8449,
+   "indic_n": 16,
+   "indic_exact": 0.25,
+   "occ_n": 13,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/memo/kind:serial": {
+   "n": 29,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "num_n": 29,
+   "num_silent": 0,
+   "num_wrong": 0,
+   "num_flag_rate": 0.1034,
+   "indic_n": 10,
+   "indic_exact": 1.0,
+   "occ_n": 6,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/memo/kind:text": {
+   "n": 223,
+   "exact": 0.8386,
+   "cer": 0.0366,
+   "word_acc": 0.9052,
+   "occ_n": 28,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/statement": {
+   "n": 504,
+   "exact": 0.8472,
+   "cer": 0.0373,
+   "word_acc": 0.8735,
+   "num_n": 390,
+   "num_silent": 0,
+   "num_wrong": 52,
+   "num_flag_rate": 0.5154,
+   "indic_n": 154,
+   "indic_exact": 0.6494,
+   "occ_n": 67,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/statement/kind:amount": {
+   "n": 180,
+   "exact": 0.8111,
+   "cer": 0.0426,
+   "word_acc": 0.8411,
+   "num_n": 180,
+   "num_silent": 0,
+   "num_wrong": 34,
+   "num_flag_rate": 0.5667,
+   "indic_n": 70,
+   "indic_exact": 0.5571,
+   "occ_n": 26,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/statement/kind:date": {
+   "n": 118,
+   "exact": 0.8644,
+   "cer": 0.0256,
+   "word_acc": 0.8701,
+   "num_n": 118,
+   "num_silent": 0,
+   "num_wrong": 16,
+   "num_flag_rate": 0.7288,
+   "indic_n": 40,
+   "indic_exact": 0.725,
+   "occ_n": 18,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/statement/kind:field": {
+   "n": 46,
+   "exact": 0.5652,
+   "cer": 0.0511,
+   "word_acc": 0.8128,
+   "indic_n": 13,
+   "indic_exact": 0.1538,
+   "occ_n": 10,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/statement/kind:serial": {
+   "n": 92,
+   "exact": 0.9783,
+   "cer": 0.0092,
+   "word_acc": 0.9783,
+   "num_n": 92,
+   "num_silent": 0,
+   "num_wrong": 2,
+   "num_flag_rate": 0.1413,
+   "indic_n": 31,
+   "indic_exact": 0.9677,
+   "occ_n": 4,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/statement/kind:text": {
+   "n": 68,
+   "exact": 0.9265,
+   "cer": 0.0314,
+   "word_acc": 0.9341,
+   "occ_n": 9,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/style:naskh": {
+   "n": 1719,
+   "exact": 0.7522,
+   "cer": 0.0492,
+   "word_acc": 0.834,
+   "num_n": 536,
+   "num_silent": 0,
+   "num_wrong": 71,
+   "num_flag_rate": 0.4757,
+   "indic_n": 329,
+   "indic_exact": 0.6018,
+   "occ_n": 204,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/style:sans": {
+   "n": 870,
+   "exact": 0.8644,
+   "cer": 0.0138,
+   "word_acc": 0.9409,
+   "num_n": 253,
+   "num_silent": 0,
+   "num_wrong": 35,
+   "num_flag_rate": 0.4111,
+   "indic_n": 168,
+   "indic_exact": 0.6429,
+   "occ_n": 115,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/vocab_heldout": {
+   "n": 602,
+   "exact": 0.7841,
+   "cer": 0.037,
+   "word_acc": 0.8832,
+   "occ_n": 73,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/vocab_heldout/kind:pseudo_word": {
+   "n": 291,
+   "exact": 0.6976,
+   "cer": 0.0454,
+   "word_acc": 0.8068,
+   "occ_n": 36,
+   "occ_wrong_unflagged": 0
+  },
+  "ar/vocab_heldout/kind:unseen_word": {
+   "n": 311,
+   "exact": 0.865,
+   "cer": 0.03,
+   "word_acc": 0.9308,
+   "occ_n": 37,
+   "occ_wrong_unflagged": 0
+  },
+  "en": {
+   "n": 2611,
+   "exact": 0.9445,
+   "cer": 0.0087,
+   "word_acc": 0.9702,
+   "num_n": 767,
+   "num_silent": 0,
+   "num_wrong": 21,
+   "num_flag_rate": 0.3807,
+   "occ_n": 293,
+   "occ_wrong_unflagged": 2
+  },
+  "en/invoice": {
+   "n": 513,
+   "exact": 0.9669,
+   "cer": 0.0083,
+   "word_acc": 0.9767,
+   "num_n": 296,
+   "num_silent": 0,
+   "num_wrong": 11,
+   "num_flag_rate": 0.3581,
+   "occ_n": 54,
+   "occ_wrong_unflagged": 0
+  },
+  "en/invoice/kind:amount": {
+   "n": 173,
+   "exact": 0.9422,
+   "cer": 0.0222,
+   "word_acc": 0.9484,
+   "num_n": 173,
+   "num_silent": 0,
+   "num_wrong": 10,
+   "num_flag_rate": 0.5838,
+   "occ_n": 18,
+   "occ_wrong_unflagged": 0
+  },
+  "en/invoice/kind:field": {
+   "n": 123,
+   "exact": 0.9512,
+   "cer": 0.0038,
+   "word_acc": 0.9755,
+   "occ_n": 10,
+   "occ_wrong_unflagged": 0
+  },
+  "en/invoice/kind:mixed": {
+   "n": 2,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0
+  },
+  "en/invoice/kind:ref": {
+   "n": 9,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "occ_n": 1,
+   "occ_wrong_unflagged": 0
+  },
+  "en/invoice/kind:serial": {
+   "n": 123,
+   "exact": 0.9919,
+   "cer": 0.0041,
+   "word_acc": 0.9919,
+   "num_n": 123,
+   "num_silent": 0,
+   "num_wrong": 1,
+   "num_flag_rate": 0.0407,
+   "occ_n": 15,
+   "occ_wrong_unflagged": 0
+  },
+  "en/invoice/kind:text": {
+   "n": 83,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "occ_n": 10,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:amount": {
+   "n": 402,
+   "exact": 0.9577,
+   "cer": 0.0138,
+   "word_acc": 0.9598,
+   "num_n": 402,
+   "num_silent": 0,
+   "num_wrong": 17,
+   "num_flag_rate": 0.5323,
+   "occ_n": 37,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:date": {
+   "n": 121,
+   "exact": 0.9917,
+   "cer": 0.0008,
+   "word_acc": 0.9931,
+   "num_n": 121,
+   "num_silent": 0,
+   "num_wrong": 1,
+   "num_flag_rate": 0.5702,
+   "occ_n": 14,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:field": {
+   "n": 379,
+   "exact": 0.9525,
+   "cer": 0.0059,
+   "word_acc": 0.9717,
+   "occ_n": 36,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:mixed": {
+   "n": 289,
+   "exact": 0.9204,
+   "cer": 0.0075,
+   "word_acc": 0.977,
+   "occ_n": 36,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:pseudo_word": {
+   "n": 312,
+   "exact": 0.8686,
+   "cer": 0.0171,
+   "word_acc": 0.9379,
+   "occ_n": 40,
+   "occ_wrong_unflagged": 2
+  },
+  "en/kind:ref": {
+   "n": 9,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "occ_n": 1,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:serial": {
+   "n": 244,
+   "exact": 0.9877,
+   "cer": 0.0065,
+   "word_acc": 0.9877,
+   "num_n": 244,
+   "num_silent": 0,
+   "num_wrong": 3,
+   "num_flag_rate": 0.0369,
+   "occ_n": 27,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:text": {
+   "n": 569,
+   "exact": 0.9473,
+   "cer": 0.0089,
+   "word_acc": 0.97,
+   "occ_n": 74,
+   "occ_wrong_unflagged": 0
+  },
+  "en/kind:unseen_word": {
+   "n": 286,
+   "exact": 0.958,
+   "cer": 0.0068,
+   "word_acc": 0.9767,
+   "occ_n": 28,
+   "occ_wrong_unflagged": 0
+  },
+  "en/letter": {
+   "n": 497,
+   "exact": 0.9396,
+   "cer": 0.0066,
+   "word_acc": 0.9768,
+   "occ_n": 60,
+   "occ_wrong_unflagged": 0
+  },
+  "en/letter/kind:field": {
+   "n": 116,
+   "exact": 0.9741,
+   "cer": 0.0033,
+   "word_acc": 0.9797,
+   "occ_n": 10,
+   "occ_wrong_unflagged": 0
+  },
+  "en/letter/kind:mixed": {
+   "n": 178,
+   "exact": 0.927,
+   "cer": 0.0048,
+   "word_acc": 0.9811,
+   "occ_n": 19,
+   "occ_wrong_unflagged": 0
+  },
+  "en/letter/kind:text": {
+   "n": 203,
+   "exact": 0.931,
+   "cer": 0.0115,
+   "word_acc": 0.9672,
+   "occ_n": 31,
+   "occ_wrong_unflagged": 0
+  },
+  "en/memo": {
+   "n": 521,
+   "exact": 0.9386,
+   "cer": 0.0108,
+   "word_acc": 0.9656,
+   "num_n": 110,
+   "num_silent": 0,
+   "num_wrong": 1,
+   "num_flag_rate": 0.2909,
+   "occ_n": 58,
+   "occ_wrong_unflagged": 0
+  },
+  "en/memo/kind:amount": {
+   "n": 64,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "num_n": 64,
+   "num_silent": 0,
+   "num_wrong": 0,
+   "num_flag_rate": 0.4844,
+   "occ_n": 1,
+   "occ_wrong_unflagged": 0
+  },
+  "en/memo/kind:field": {
+   "n": 90,
+   "exact": 0.9444,
+   "cer": 0.009,
+   "word_acc": 0.9643,
+   "occ_n": 9,
+   "occ_wrong_unflagged": 0
+  },
+  "en/memo/kind:mixed": {
+   "n": 109,
+   "exact": 0.9083,
+   "cer": 0.0122,
+   "word_acc": 0.9695,
+   "occ_n": 17,
+   "occ_wrong_unflagged": 0
+  },
+  "en/memo/kind:serial": {
+   "n": 46,
+   "exact": 0.9783,
+   "cer": 0.0217,
+   "word_acc": 0.9783,
+   "num_n": 46,
+   "num_silent": 0,
+   "num_wrong": 1,
+   "num_flag_rate": 0.0217,
+   "occ_n": 6,
+   "occ_wrong_unflagged": 0
+  },
+  "en/memo/kind:text": {
+   "n": 212,
+   "exact": 0.9245,
+   "cer": 0.0114,
+   "word_acc": 0.9553,
+   "occ_n": 25,
+   "occ_wrong_unflagged": 0
+  },
+  "en/statement": {
+   "n": 482,
+   "exact": 0.973,
+   "cer": 0.0057,
+   "word_acc": 0.9768,
+   "num_n": 361,
+   "num_silent": 0,
+   "num_wrong": 9,
+   "num_flag_rate": 0.4266,
+   "occ_n": 53,
+   "occ_wrong_unflagged": 0
+  },
+  "en/statement/kind:amount": {
+   "n": 165,
+   "exact": 0.9576,
+   "cer": 0.0103,
+   "word_acc": 0.9559,
+   "num_n": 165,
+   "num_silent": 0,
+   "num_wrong": 7,
+   "num_flag_rate": 0.497,
+   "occ_n": 18,
+   "occ_wrong_unflagged": 0
+  },
+  "en/statement/kind:date": {
+   "n": 121,
+   "exact": 0.9917,
+   "cer": 0.0008,
+   "word_acc": 0.9931,
+   "num_n": 121,
+   "num_silent": 0,
+   "num_wrong": 1,
+   "num_flag_rate": 0.5702,
+   "occ_n": 14,
+   "occ_wrong_unflagged": 0
+  },
+  "en/statement/kind:field": {
+   "n": 50,
+   "exact": 0.92,
+   "cer": 0.0101,
+   "word_acc": 0.9609,
+   "occ_n": 7,
+   "occ_wrong_unflagged": 0
+  },
+  "en/statement/kind:serial": {
+   "n": 75,
+   "exact": 0.9867,
+   "cer": 0.0057,
+   "word_acc": 0.9867,
+   "num_n": 75,
+   "num_silent": 0,
+   "num_wrong": 1,
+   "num_flag_rate": 0.04,
+   "occ_n": 6,
+   "occ_wrong_unflagged": 0
+  },
+  "en/statement/kind:text": {
+   "n": 71,
+   "exact": 1.0,
+   "cer": 0.0,
+   "word_acc": 1.0,
+   "occ_n": 8,
+   "occ_wrong_unflagged": 0
+  },
+  "en/style:mono": {
+   "n": 793,
+   "exact": 0.9382,
+   "cer": 0.0069,
+   "word_acc": 0.9698,
+   "num_n": 231,
+   "num_silent": 0,
+   "num_wrong": 7,
+   "num_flag_rate": 0.3333,
+   "occ_n": 90,
+   "occ_wrong_unflagged": 1
+  },
+  "en/style:naskh": {
+   "n": 141,
+   "exact": 0.9291,
+   "cer": 0.0088,
+   "word_acc": 0.9548,
+   "num_n": 40,
+   "num_silent": 0,
+   "num_wrong": 2,
+   "num_flag_rate": 0.375,
+   "occ_n": 15,
+   "occ_wrong_unflagged": 0
+  },
+  "en/style:sans": {
+   "n": 877,
+   "exact": 0.9578,
+   "cer": 0.0086,
+   "word_acc": 0.9776,
+   "num_n": 265,
+   "num_silent": 0,
+   "num_wrong": 5,
+   "num_flag_rate": 0.4302,
+   "occ_n": 91,
+   "occ_wrong_unflagged": 1
+  },
+  "en/style:serif": {
+   "n": 800,
+   "exact": 0.9387,
+   "cer": 0.0105,
+   "word_acc": 0.9651,
+   "num_n": 231,
+   "num_silent": 0,
+   "num_wrong": 7,
+   "num_flag_rate": 0.3723,
+   "occ_n": 97,
+   "occ_wrong_unflagged": 0
+  },
+  "en/vocab_heldout": {
+   "n": 598,
+   "exact": 0.9114,
+   "cer": 0.011,
+   "word_acc": 0.9602,
+   "occ_n": 68,
+   "occ_wrong_unflagged": 2
+  },
+  "en/vocab_heldout/kind:pseudo_word": {
+   "n": 312,
+   "exact": 0.8686,
+   "cer": 0.0171,
+   "word_acc": 0.9379,
+   "occ_n": 40,
+   "occ_wrong_unflagged": 2
+  },
+  "en/vocab_heldout/kind:unseen_word": {
+   "n": 286,
+   "exact": 0.958,
+   "cer": 0.0068,
+   "word_acc": 0.9767,
+   "occ_n": 28,
+   "occ_wrong_unflagged": 0
+  }
+ },
+ "errors_sample": [
+  {
+   "id": "dev-0000000",
+   "kind": "field",
+   "truth": "80192473846 :يبيرضلا مقرلا",
+   "read": "80192473846 :يبيرضلا مقرلا",
+   "p_min": 0.857
+  },
+  {
+   "id": "dev-0000001",
+   "kind": "text",
+   "truth": "يراجتلا ةحاولا فرصم",
+   "read": "يراجتلا ةحاولا فرصم",
+   "p_min": 0.984
+  },
+  {
+   "id": "dev-0000003",
+   "kind": "text",
+   "truth": "ةيرشبلا دراوملا مسق -",
+   "read": "ةيرشبلا دراوملا مسق -",
+   "p_min": 0.521
+  },
+  {
+   "id": "dev-0000004",
+   "kind": "text",
+   "truth": "يدعسلا دمحأ نيسح",
+   "read": "يدعسلا دمحأ نيسح",
+   "p_min": 0.864
+  },
+  {
+   "id": "dev-0000005",
+   "kind": "text",
+   "truth": "مكنواعت نيركاش",
+   "read": "مكنواعت نيركاش",
+   "p_min": 0.797
+  },
+  {
+   "id": "dev-0000006",
+   "kind": "field",
+   "truth": "٨٦٥٠٠ :ددعلا",
+   "read": "٨٦٥٠٠ :ددعلا",
+   "p_min": 0.922
+  },
+  {
+   "id": "dev-0000007",
+   "kind": "field",
+   "truth": "2024 سرام 24 :خيراتلا",
+   "read": "2024 سرام 24 :خيراتلا",
+   "p_min": 0.53
+  },
+  {
+   "id": "dev-0000008",
+   "kind": "field",
+   "truth": "2024 سرام 24 :خيراتلا",
+   "read": "2024 سرام 24 :خيراتلا",
+   "p_min": 0.774
+  },
+  {
+   "id": "dev-0000009",
+   "kind": "text",
+   "truth": "ماعلا ريدملا بتكم :ىلإ",
+   "read": "ماعلا ريدملا بتكم :ىلإ",
+   "p_min": 0.814
+  },
+  {
+   "id": "dev-0000010",
+   "kind": "mixed",
+   "truth": ".نم ةخسن ايط مكل قفرن نم ةخسن ايط مكل قفرن",
+   "read": ".نم ةخسن ايط مكل قفرن نم ةخسن ايط مكل قفرن",
+   "p_min": 0.605
+  },
+  {
+   "id": "dev-0000011",
+   "kind": "field",
+   "truth": "2024 سرام 24 :خيراتلا",
+   "read": "2024 سرام 24 :خيراتلا",
+   "p_min": 0.822
+  },
+  {
+   "id": "dev-0000013",
+   "kind": "field",
+   "truth": "٢٠-٠٨-٢٠٢٧ ىلإ ٠٥/٠٤/٢٠١٧ نم ةرتفلا",
+   "read": "٣٨-٣٧ ىل ٠٥٧٢ نم رعللا",
+   "p_min": 0.217
+  },
+  {
+   "id": "dev-0000015",
+   "kind": "date",
+   "truth": "٢٢/٠٢/٢٠١٧",
+   "read": "٢٢٪٠٢/٢٠١٧",
+   "p_min": 0.226
+  },
+  {
+   "id": "dev-0000016",
+   "kind": "amount",
+   "truth": "٤٢٬٧٢٦٫١٠",
+   "read": "٤٢٠٧٢٦٫١٠",
+   "p_min": 0.724
+  },
+  {
+   "id": "dev-0000020",
+   "kind": "field",
+   "truth": "Invoice No.: TRX27090724",
+   "read": "Invoice NdN:72X27090724",
+   "p_min": 0.36
+  },
+  {
+   "id": "dev-0000033",
+   "kind": "text",
+   "truth": "ةيرشبلا دراوملا مسق",
+   "read": "ةيرشتلا دراوملا مسيق",
+   "p_min": 0.388
+  },
+  {
+   "id": "dev-0000034",
+   "kind": "text",
+   "truth": "مكنواعت نيركاش",
+   "read": "مكنواعت نيركاش",
+   "p_min": 0.716
+  },
+  {
+   "id": "dev-0000035",
+   "kind": "text",
+   "truth": "مكنواعت نيركاش",
+   "read": "مكنواعت نيركاش",
+   "p_min": 0.521
+  },
+  {
+   "id": "dev-0000039",
+   "kind": "amount",
+   "truth": "ع.د 31.533",
+   "read": "ع.د 31.533",
+   "p_min": 0.598
+  },
+  {
+   "id": "dev-0000040",
+   "kind": "text",
+   "truth": "ةدراولاو ةرداصلا ةبعش :نم",
+   "read": "ةدراولاو ةرداصلا ةبعش :نم",
+   "p_min": 0.582
+  },
+  {
+   "id": "dev-0000049",
+   "kind": "mixed",
+   "truth": "Balance the amounts listed below;",
+   "read": "Balaner the anomins Iisted be low",
+   "p_min": 0.387
+  },
+  {
+   "id": "dev-0000050",
+   "kind": "mixed",
+   "truth": "09/07/2023 With reference to your letter No.;",
+   "read": "09/07 /2023 With reference to your letter No.;",
+   "p_min": 0.538
+  },
+  {
+   "id": "dev-0000055",
+   "kind": "field",
+   "truth": "Date: 2016-10-11",
+   "read": "Date: 2016-i0-11",
+   "p_min": 0.531
+  },
+  {
+   "id": "dev-0000061",
+   "kind": "field",
+   "truth": "2020 ربمسيد 18 :خيراتلا",
+   "read": "2020 ربمسيد 18 :خيراتلا",
+   "p_min": 0.567
+  },
+  {
+   "id": "dev-0000066",
+   "kind": "mixed",
+   "truth": ":ةفاضملا ةميقلا ةبيرض يدان تانيمأت IBAN انيلإ ةيلصألا ةخسنلا داعتو",
+   "read": ":ةفاضملا ةميقلا ةبيرض يدان تانيمأت IBAN انيلإ ةيلصألا ةخسنلا داعتو",
+   "p_min": 0.49
+  },
+  {
+   "id": "dev-0000067",
+   "kind": "text",
+   "truth": "تاباسحلا ريدم",
+   "read": "تاباسحلا ريدم",
+   "p_min": 0.755
+  },
+  {
+   "id": "dev-0000068",
+   "kind": "field",
+   "truth": "٢٠١٧/٠٣/٢٤ :خيراتلا",
+   "read": "٢٠١٧/٠٣/٢٤ :خيراتلا",
+   "p_min": 0.725
+  },
+  {
+   "id": "dev-0000069",
+   "kind": "text",
+   "truth": "نايبلا هايم خاسنتساو ةعابط ةيموي لامع روجأ :عوضوملا",
+   "read": "نايبلا هايم خاسنتساو ةعابط ةيموي لامع روجأ :عوضوملا",
+   "p_min": 0.564
+  },
+  {
+   "id": "dev-0000070",
+   "kind": "text",
+   "truth": "نايبلا هايم خاسنتساو ةعابط ةيموي لامع روجأ :عوضوملا",
+   "read": "نايبلا هايم خاسنتساو ةعابط ةيموي لامع روجأ :عوضوملا",
+   "p_min": 0.578
+  },
+  {
+   "id": "dev-0000071",
+   "kind": "mixed",
+   "truth": "ىلوأ ةداهش ع.د انيلإ ةيلصألا ةخسنلا داعتو",
+   "read": "ىلوأ ةداهش ع.د انيلإ ةيلصألا ةخسنلا داعتو",
+   "p_min": 0.735
+  },
+  {
+   "id": "dev-0000072",
+   "kind": "mixed",
+   "truth": "ىلوأ ةداهش ع.د انيلإ ةيلصألا ةخسنلا داعتو",
+   "read": "ىلوأ ةداهش ع.د انيلإ ةيلصألا ةخسنلا داعتو",
+   "p_min": 0.648
+  },
+  {
+   "id": "dev-0000075",
+   "kind": "text",
+   "truth": "فيظنت روجأ",
+   "read": "فيظنت روجأ",
+   "p_min": 0.841
+  },
+  {
+   "id": "dev-0000076",
+   "kind": "text",
+   "truth": "يدوعس لاير تنرتنإ كارتشا",
+   "read": "يدوعس لاير تنرتنإ كارتشا",
+   "p_min": 0.538
+  },
+  {
+   "id": "dev-0000095",
+   "kind": "field",
+   "truth": "٢٥/٠١/٢٠٢٢ :خيراتلا",
+   "read": "٢٥/٠١/٧٠٣٢ خيراتلا",
+   "p_min": 0.473
+  },
+  {
+   "id": "dev-0000096",
+   "kind": "text",
+   "truth": "خرؤملا نيمرتحملا ثحب يدان ةيساطرق تايرتشم /م",
+   "read": "خرؤملا نيمرتحملا ثحب يدان ةيساطرق تايرتشم /م",
+   "p_min": 0.788
+  },
+  {
+   "id": "dev-0000097",
+   "kind": "text",
+   "truth": "ةدراولاو ةرداصلا ةبعش :نم",
+   "read": "ةدراولاو ةرداصلا ةبعش نم",
+   "p_min": 0.547
+  },
+  {
+   "id": "dev-0000098",
+   "kind": "text",
+   "truth": "يزنعلا ةيآ ةمطاف",
+   "read": "يزنعلا ةيآ ةمطاف",
+   "p_min": 0.913
+  },
+  {
+   "id": "dev-0000099",
+   "kind": "text",
+   "truth": "ةركذم",
+   "read": "ةركذم",
+   "p_min": 0.988
+  },
+  {
+   "id": "dev-0000100",
+   "kind": "text",
+   "truth": "ةدراولاو ةرداصلا ةبعش :نم",
+   "read": "ةدراولاو ةرداصلا ةبعش :نم",
+   "p_min": 0.753
+  },
+  {
+   "id": "dev-0000115",
+   "kind": "field",
+   "truth": "٢٤٥٣١٤١٣٦٤١ :يبيرضلا مقرلا",
+   "read": "٢٤٥٣١٤١٣٦٤١ يبيرضلا مقرلا",
+   "p_min": 0.787
+  },
+  {
+   "id": "dev-0000117",
+   "kind": "field",
+   "truth": "٦٢٥٦٩ :ددعلا",
+   "read": "٦٢٥٦٩ :ددعلا",
+   "p_min": 0.948
+  },
+  {
+   "id": "dev-0000118",
+   "kind": "text",
+   "truth": "نامع ةنطلس",
+   "read": "نامع ةنطلس",
+   "p_min": 0.78
+  },
+  {
+   "id": "dev-0000119",
+   "kind": "mixed",
+   "truth": "ىوتسم هايم ذاتسألا رتفد .3",
+   "read": "ىوتسم هايم ذاتسألا رتفد .3",
+   "p_min": 0.779
+  },
+  {
+   "id": "dev-0000120",
+   "kind": "mixed",
+   "truth": "ىوتسم هايم ذاتسألا رتفد .3",
+   "read": "ىرتسم هايمذاتسألا رتف .3",
+   "p_min": 0.683
+  },
+  {
+   "id": "dev-0000121",
+   "kind": "mixed",
+   "truth": "ةمزاللا تاءارجإلا لامكإ ضرغل مالتسا",
+   "read": "ةمزاللا تاءارجإلا لامكإ ضرغل مالتسا",
+   "p_min": 0.544
+  },
+  {
+   "id": "dev-0000122",
+   "kind": "field",
+   "truth": "24-08-2021 :خيراتلا",
+   "read": "24-08-2021 :خيراaلا",
+   "p_min": 0.336
+  },
+  {
+   "id": "dev-0000123",
+   "kind": "field",
+   "truth": "24-08-2021 :خيراتلا",
+   "read": "24-08-2021 :خيراتلا",
+   "p_min": 0.648
+  },
+  {
+   "id": "dev-0000125",
+   "kind": "text",
+   "truth": "يدوعس لاير بتارلا ىلع ةفلس",
+   "read": "يدوعس لاير بتارلا ىلع ةفلس",
+   "p_min": 0.694
+  },
+  {
+   "id": "dev-0000127",
+   "kind": "field",
+   "truth": "34.571.369,74 :يماتخلا ديصرلا",
+   "read": "34.571.369,74 :يماتخلا ديصرلا",
+   "p_min": 0.692
+  },
+  {
+   "id": "dev-0000146",
+   "kind": "field",
+   "truth": "86094.431 :يعرفلا عومجملا",
+   "read": "860943أ ينلا عرمجسلا",
+   "p_min": 0.438
+  },
+  {
+   "id": "dev-0000148",
+   "kind": "text",
+   "truth": "ةيبيرض ةروتاف",
+   "read": "ةيبيرض ةروتاف",
+   "p_min": 0.916
+  },
+  {
+   "id": "dev-0000149",
+   "kind": "field",
+   "truth": "771.246.647 :٪١٥ ةفاضملا ةميقلا ةبيرض",
+   "read": "771246.647 :٪١٥ ةفاضملا ةبيقلا ةبيرض",
+   "p_min": 0.543
+  },
+  {
+   "id": "dev-0000150",
+   "kind": "text",
+   "truth": "يرمشلا دلاخ فسوي",
+   "read": "يرمشلا دلاخ فسوي",
+   "p_min": 0.91
+  },
+  {
+   "id": "dev-0000151",
+   "kind": "mixed",
+   "truth": ".ءابرهك ةروتاف ديدست ةيحالص نيمأت ةثالث ةدم ةرازولا ةيوست متخ ةرايز",
+   "read": "ءابرهك ةروتاف ديدست ةيحالص نيمأت ةثالث ةدم ةرازولا ةيوست متخ ةرايز",
+   "p_min": 0.612
+  },
+  {
+   "id": "dev-0000152",
+   "kind": "text",
+   "truth": "... ةيحتلا دعب",
+   "read": "... ةيحتلا دعب",
+   "p_min": 0.64
+  },
+  {
+   "id": "dev-0000153",
+   "kind": "field",
+   "truth": "480/ح م :ددعلا",
+   "read": "480/ح م ةددعلا",
+   "p_min": 0.344
+  },
+  {
+   "id": "dev-0000154",
+   "kind": "text",
+   "truth": "ةركذم",
+   "read": "ةركذم",
+   "p_min": 0.65
+  },
+  {
+   "id": "dev-0000156",
+   "kind": "text",
+   "truth": "يوسوملا ثيغ ثيغ",
+   "read": "يوسوملا ثيغ ثيغ",
+   "p_min": 0.957
+  },
+  {
+   "id": "dev-0000159",
+   "kind": "text",
+   "truth": "ىرخأ تاداريإ ةمدخلا ةياهن ةأفاكم",
+   "read": "ىرخأ تدريإ ةمدلا ةياهنتأففكم",
+   "p_min": 0.323
+  },
+  {
+   "id": "dev-0000161",
+   "kind": "amount",
+   "truth": "٣٣٫٦٨٨ KWD",
+   "read": "٣٣٫٦٨٨ KWD",
+   "p_min": 0.807
+  },
+  {
+   "id": "dev-0000174",
+   "kind": "field",
+   "truth": "٨٢٤١٧٩٣٦٤٨ :يبيرضلا مقرلا",
+   "read": "٨٢٤١٧٩٣٦٤٨ :يبيرضلا مقرلا",
+   "p_min": 0.694
+  },
+  {
+   "id": "dev-0000176",
+   "kind": "amount",
+   "truth": "٦٦٫٦١",
+   "read": "ر٦١٦٦",
+   "p_min": 0.727
+  },
+  {
+   "id": "dev-0000178",
+   "kind": "mixed",
+   "truth": ":لامكإ ضرغل تالجسلا عم ةقباطملا تمت دقو",
+   "read": ":لامكإ ضرغل تالجسلا عم ةقباطملا تمت دقو",
+   "p_min": 0.683
+  },
+  {
+   "id": "dev-0000179",
+   "kind": "field",
+   "truth": "136/ح م :ددعلا",
+   "read": "136/ح م ددعلا",
+   "p_min": 0.343
+  },
+  {
+   "id": "dev-0000180",
+   "kind": "field",
+   "truth": "07/17/2021 :خيراتلا",
+   "read": "07/17/2021 :خيراتلا",
+   "p_min": 0.771
+  },
+  {
+   "id": "dev-0000181",
+   "kind": "text",
+   "truth": "تاقحتسم دروملا باسح ىلإ ليوحت بتاور :عوضوملا",
+   "read": "تاقحتسم دروملا باسح ىلإ ليوحت بتاور عوضوملا",
+   "p_min": 0.692
+  },
+  {
+   "id": "dev-0000182",
+   "kind": "field",
+   "truth": "٢٠٢٠/٠٥/١٦ :خيراتلا",
+   "read": "٢٠٢٠/٠٥/١٦ :خيراتلا",
+   "p_min": 0.607
+  },
+  {
+   "id": "dev-0000183",
+   "kind": "text",
+   "truth": "ةركذم",
+   "read": "ةركذم",
+   "p_min": 0.985
+  },
+  {
+   "id": "dev-0000185",
+   "kind": "field",
+   "truth": "يوسوملا ميرم ةمطاف :ليمعلا مسا",
+   "read": "يوسوملا ميرم ةمطاف :ليمعلا مسا",
+   "p_min": 0.633
+  },
+  {
+   "id": "dev-0000191",
+   "kind": "mixed",
+   "truth": "due to the expiry of the contract as approved by",
+   "read": "due to the explry of the contract as approved by",
+   "p_min": 0.539
+  },
+  {
+   "id": "dev-0000201",
+   "kind": "field",
+   "truth": "10964 :ددعلا",
+   "read": "10964 :ددعلا",
+   "p_min": 0.989
+  },
+  {
+   "id": "dev-0000202",
+   "kind": "field",
+   "truth": "10964 :ددعلا",
+   "read": "10964 :ددعلا",
+   "p_min": 0.914
+  },
+  {
+   "id": "dev-0000203",
+   "kind": "field",
+   "truth": "٢٤/٠٤/٢٠٢٧ :خيراتلا",
+   "read": "٢٤/٠٤/٢٠٢٧ :خيراتلا",
+   "p_min": 0.634
+  },
+  {
+   "id": "dev-0000204",
+   "kind": "amount",
+   "truth": "ع.د (١١٧)",
+   "read": "ع.د ١١٧)",
+   "p_min": 0.525
+  },
+  {
+   "id": "dev-0000207",
+   "kind": "field",
+   "truth": "ع.د ٩,٣٥٧ :يماتخلا ديصرلا",
+   "read": "ع.د ٩٫٣٥٧ :يماتخلا ديصرلا",
+   "p_min": 0.495
+  },
+  {
+   "id": "dev-0000227",
+   "kind": "text",
+   "truth": "تيوكلا ةلود",
+   "read": "تيوكلا ةلود",
+   "p_min": 0.64
+  },
+  {
+   "id": "dev-0000228",
+   "kind": "text",
+   "truth": "ريدملا نواعم",
+   "read": "ريدملا نواعم",
+   "p_min": 0.488
+  },
+  {
+   "id": "dev-0000229",
+   "kind": "mixed",
+   "truth": "مهرد ةمدخلا ةياهن ةأفاكم رمأ فيكم حيلصت ىوتسم ةراشإ ةنئاد ممذ",
+   "read": "مهرد ةمدخلا ةياهن ةأفاكم رمأ فيكم حيلصت ىوتسم ةراشإ ةنئد ممذ",
+   "p_min": 0.508
+  },
+  {
+   "id": "dev-0000230",
+   "kind": "text",
+   "truth": "مسقلا سيئر",
+   "read": "مسقلا سيئر",
+   "p_min": 0.935
+  },
+  {
+   "id": "dev-0000231",
+   "kind": "mixed",
+   "truth": "مهرد ةمدخلا ةياهن ةأفاكم رمأ فيكم حيلصت ىوتسم ةراشإ ةنئاد ممذ",
+   "read": "مهرد مدخلا ةاهن ةافاك رمأ فكم حيلصت ىوتس ةراإ ةنئاد مذ",
+   "p_min": 0.381
+  }
+ ],
+ "verdict": "ACCEPT",
+ "hard_failures": [],
+ "regressions": [],
+ "drops_within_tolerance": []
+}
