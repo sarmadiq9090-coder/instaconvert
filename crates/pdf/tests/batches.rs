@@ -243,8 +243,8 @@ fn lib_dir() -> Option<PathBuf> {
     c.into_iter().find(|d| d.join(name).is_file())
 }
 
-fn opts(kind: SourceKind, pages: u32) -> Options {
-    Options { mode: Mode::Fast, source: Source { sha256: "0".repeat(64), kind, pages, locked: false, name: Some("batches.pdf".into()) } }
+fn opts(mode: Mode, kind: SourceKind, pages: u32) -> Options {
+    Options { mode, source: Source { sha256: "0".repeat(64), kind, pages, locked: false, name: Some("batches.pdf".into()) } }
 }
 
 /// How long a page took is the one thing that may differ.
@@ -255,9 +255,9 @@ fn without_times(mut d: Document) -> Document {
     d
 }
 
-fn in_batches(bytes: &[u8], dir: &std::path::Path, limit: BatchLimit) -> (Document, Vec<GrayImage>, pipeline::harvest::HarvestStats) {
+fn in_batches(mode: Mode, bytes: &[u8], dir: &std::path::Path, limit: BatchLimit) -> (Document, Vec<GrayImage>, pipeline::harvest::HarvestStats) {
     let mut reader = Reader::open(bytes, None, dir).expect("open");
-    let mut stream = Stream::new(Mode::Fast);
+    let mut stream = Stream::new(mode);
     let mut images = Vec::new();
     loop {
         let batch = reader.next_batch(limit).expect("render");
@@ -270,7 +270,7 @@ fn in_batches(bytes: &[u8], dir: &std::path::Path, limit: BatchLimit) -> (Docume
             images.push(p.output);
         }
     }
-    let (doc, st) = stream.finish(&opts(reader.kind(), reader.pages()));
+    let (doc, st) = stream.finish(&opts(mode, reader.kind(), reader.pages()));
     (without_times(doc), images, st)
 }
 
@@ -285,7 +285,7 @@ fn batches_make_the_same_document_as_all_at_once() {
     let whole = pdf::decode(&bytes, None, &dir).expect("decode");
     assert_eq!(whole.pages.len(), 11);
     assert_eq!(whole.kind, SourceKind::Scan);
-    let (doc, images) = convert(&whole.pages, &opts(whole.kind, 11));
+    let (doc, images) = convert(&whole.pages, &opts(Mode::Fast, whole.kind, 11));
     let doc = without_times(doc);
 
     // The fixture exercises what batching could break.
@@ -306,10 +306,32 @@ fn batches_make_the_same_document_as_all_at_once() {
         BatchLimit { pages: 32, pixels: 4_000_000 },
         BatchLimit::DEFAULT,
     ] {
-        let (d, imgs, st) = in_batches(&bytes, &dir, limit);
+        let (d, imgs, st) = in_batches(Mode::Fast, &bytes, &dir, limit);
         assert_eq!(st.pages_skipped, 0);
         assert!(imgs == images, "{limit:?}: page images");
         assert_eq!(d.pages, doc.pages, "{limit:?}: pages");
+        assert_eq!(d.tables, doc.tables, "{limit:?}: tables");
+        assert_eq!(d.flags, doc.flags, "{limit:?}: flags");
+        assert_eq!(d, doc, "{limit:?}: document");
+    }
+}
+
+/// High accuracy reads every number again, from pixels kept after the page images are gone.
+#[test]
+fn high_accuracy_in_batches_is_the_same_document_too() {
+    let Some(dir) = lib_dir() else {
+        eprintln!("skip: pdfium not found (set PDFIUM_DIR)");
+        return;
+    };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = mixed_pdf();
+    let whole = pdf::decode(&bytes, None, &dir).expect("decode");
+    let (doc, _, st) = pipeline::convert_with(&whole.pages, &opts(Mode::Accurate, whole.kind, 11), true);
+    assert!(st.audited > 0, "the audit ran: {st:?}");
+    let doc = without_times(doc);
+    for limit in [BatchLimit { pages: 1, pixels: u64::MAX }, BatchLimit { pages: 3, pixels: u64::MAX }, BatchLimit::DEFAULT] {
+        let (d, _, s) = in_batches(Mode::Accurate, &bytes, &dir, limit);
+        assert_eq!((s.audited, s.audit_votes, s.audit_flags, s.pages_skipped), (st.audited, st.audit_votes, st.audit_flags, 0), "{limit:?}");
         assert_eq!(d.tables, doc.tables, "{limit:?}: tables");
         assert_eq!(d.flags, doc.flags, "{limit:?}: flags");
         assert_eq!(d, doc, "{limit:?}: document");

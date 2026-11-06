@@ -13,10 +13,10 @@ Source of truth: `origin/claude/train-2026-11-06`. Nothing is merged to `main`.
 
 ## Known gaps
 - Gate with default Windows fonts fails only on Indic flag rate (corpus font differs); 0 silent errors. With CI fonts it passes.
-- High-accuracy mode reads like fast. Online modes and chat hand-off do not exist. JPG/PNG tile is disabled.
+- High accuracy differs from fast now, but on the scanned quick corpus it is no better on any number. Its measured gain is on text-layer PDFs (corrupted digits: 9 silent numeric errors in fast, 1 in accurate). Online modes and chat hand-off do not exist.
 - `pdf::decode` renders every page into memory first, so long scans exceed the job limit.
 - A page with ink and nothing read refuses the whole document: strict, and a decision is pending.
-- Open MSIX item: the deny on the package data folder is proven only by the CI msix job.
+- MSIX limit, decision pending: the packaged worker's container is a child of the package's, and Windows lets it read and write the package's own data folder even with an explicit deny entry (CI msix job). The user's home is refused. A compromised worker could read or change that folder's history, settings and learned layouts. Moving the data outside the package would change the frozen data path and needs a restricted capability.
 
 ## Owner's hands
 - `packaging/msix/test-install.ps1` on this PC: adds a throwaway certificate to the machine trust store, so only the owner runs it, when the msix job is green.

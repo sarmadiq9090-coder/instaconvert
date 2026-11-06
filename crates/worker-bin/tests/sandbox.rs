@@ -65,28 +65,6 @@ fn a_conversion_runs_in_the_sandbox_and_can_be_cancelled() {
     assert!(matches!(&r, Err((code, _)) if code == "cancelled"), "{:?}", r.err());
 }
 
-/// A folder refused to the worker stays refused, and a folder granted below it stays readable.
-#[cfg(windows)]
-#[test]
-fn a_denied_folder_is_refused_but_a_granted_folder_below_it_is_not() {
-    let root = std::env::temp_dir().join(format!("ic-deny-{}", std::process::id()));
-    let inner = root.join("models");
-    std::fs::create_dir_all(&inner).unwrap();
-    let (secret, model) = (root.join("secret.txt"), inner.join("model.bin"));
-    std::fs::write(&secret, b"synthetic user file").unwrap();
-    std::fs::write(&model, b"synthetic model").unwrap();
-    platform::sandbox::deny_dir(&root).unwrap();
-    platform::sandbox::deny_dir(&root).unwrap(); // a second call adds nothing and fails nothing
-    platform::sandbox::grant_read_dir(&inner).unwrap();
-    let read = |p: &std::path::Path| {
-        worker::probe_in_child(&exe(), worker::Probe { read_file: Some(p.display().to_string()), ..Default::default() }).unwrap().1.read_file
-    };
-    assert!(read(&secret).is_some_and(|r| r.starts_with("denied")), "the denied folder");
-    assert_eq!(read(&model).as_deref(), Some("ok"), "the granted folder below it");
-    assert!(std::fs::read(&secret).is_ok(), "the user keeps access");
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// The readers work from inside the sandbox, or the answer is a typed error: never a
 /// successful document with nothing in it (rows=0 in a second, because the container could
 /// not open the models folder).

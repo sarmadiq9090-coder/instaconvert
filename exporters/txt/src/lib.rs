@@ -71,13 +71,15 @@ pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
         l,
     )));
     o.push_str("\r\n");
-    if opts.review && !doc.flags.is_empty() {
+    // With the Review option off the section still lists every fix, so the original stays in the file.
+    let flags = ooxml::review_flags(doc, opts.review);
+    if !flags.is_empty() {
         o.push_str("\r\n");
         o.push_str(&t("exp_review", l));
         o.push_str("\r\n");
         o.push_str(&[t("exp_cell", l), t("exp_original", l), t("exp_value", l), t("exp_reason", l), t("exp_status", l)].join("\t"));
         o.push_str("\r\n");
-        for f in &doc.flags {
+        for f in flags {
             let (at, orig, val) = ooxml::review_texts(doc, f);
             o.push_str(&[at, clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), ooxml::status_label(f, l)].join("\t"));
             o.push_str("\r\n");

@@ -15,18 +15,39 @@ registerStrings("export", strings);
 
 // The six formats, in the design's order. `ext` is what the user sees; availability comes
 // from /api/app/info `exporters` (a format whose exporter is not linked is shown disabled).
+// A tile is one exporter, except Images: exporters `jpg` and `png`, listed in `ids`.
 export const FORMATS = [
   { id: "xlsx", label: "fmt_xlsx", d: "ex_xlsx_d", ext: ".xlsx", color: "#1f7a46", icon: "table" },
   { id: "docx", label: "fmt_docx", d: "ex_docx_d", ext: ".docx", color: "#2b5797", icon: "document_text" },
   { id: "pptx", label: "fmt_pptx", d: "ex_pptx_d", ext: ".pptx", color: "#c4512b", icon: "slide_text" },
   { id: "pdf", label: "ex_pdf", d: "ex_pdf_d", ext: ".pdf", color: "#b42318", icon: "document_pdf" },
-  { id: "images", label: "ex_images", d: "ex_images_d", ext: ".jpg · .png", color: "#6b4fa3", icon: "image" },
+  { id: "images", ids: ["jpg", "png"], label: "ex_images", d: "ex_images_d", ext: ".jpg · .png", color: "#6b4fa3", icon: "image" },
   { id: "txt", label: "ex_txt", d: "ex_txt_d", ext: ".txt", color: "#5b6670", icon: "document" },
 ];
-const REVIEW_FMTS = new Set(["xlsx", "docx"]);
+// Formats that carry a Review part. PDF and page images are the pages themselves.
+const REVIEW_FMTS = new Set(["xlsx", "docx", "pptx", "txt"]);
+// Review parts with an image of each flagged cell.
+const CROP_FMTS = new Set(["xlsx", "docx"]);
 const PREVIEW_ROWS = 4;
 
 let open = false;
+
+/** The exporter ids behind a tile. */
+export const tileIds = (f) => f.ids ?? [f.id];
+
+/** The exporter a tile saves with: the current one when it is this tile's, else its first linked one. */
+export function tileExporter(f, have, current) {
+  const ids = tileIds(f).filter((id) => have.has(id));
+  return ids.includes(current) ? current : ids[0];
+}
+
+/** An export error as words: exporters answer `reason_key` or `reason_key:page`. */
+export function exportError(message) {
+  const m = String(message);
+  const [key, page] = m.split(":");
+  const text = reason(key, { n: n(page ?? "") });
+  return text === key ? m : text;
+}
 
 function available() {
   return new Set((state.info?.exporters || []).map((e) => e.id));
@@ -93,7 +114,8 @@ export async function openExport(id) {
   if (open || !doc || !id) return;
   open = true;
   const have = available();
-  let fmt = have.has(state.settings?.format) ? state.settings.format : FORMATS.find((f) => have.has(f.id))?.id;
+  const tileOf = (id) => FORMATS.find((f) => tileIds(f).includes(id));
+  let fmt = have.has(state.settings?.format) ? state.settings.format : tileExporter(FORMATS.find((f) => tileIds(f).some((id) => have.has(id))) ?? FORMATS[0], have);
   let review = state.settings?.review !== false;
   // Unreviewed = open flags that need a decision; info notes never count (model Flag::is_open).
   const openCount = orderFlags(doc).length;
@@ -102,25 +124,57 @@ export async function openExport(id) {
       box.classList.add("ex-dlg");
       box.setAttribute("aria-labelledby", "ex-title");
       const tiles = h("div", { class: "ex-fmts", role: "radiogroup", "aria-label": t("ex_format") });
-      const reviewSw = h("button", { class: "ex-switch", role: "switch", "aria-checked": String(review), onclick: () => { review = !review; paint(); } });
+      const reviewSw = h("button", { class: "ex-switch", role: "switch", "aria-checked": String(review), "aria-labelledby": "ex-review-t", onclick: () => { review = !review; paint(); } });
+      const reviewT = h("span", { id: "ex-review-t" }), reviewD = h("small");
+      const reviewRow = h("label", { class: "ex-opt" }, h("span", { class: "tx" }, reviewT, reviewD), reviewSw);
+      const kinds = h("div", { class: "ex-kinds", role: "radiogroup", "aria-labelledby": "ex-kind-t" });
+      const kindD = h("small");
+      const kindRow = h("div", { class: "ex-opt ex-kind" }, h("span", { class: "tx" }, h("span", { id: "ex-kind-t" }, t("ex_opt_kind")), kindD), kinds);
+      const previewCol = h("div", {},
+        h("div", { class: "ex-sect" }, h("b", {}, t("ex_preview")), h("span", { class: "faint" }, t("ex_preview_note"))),
+        preview(doc));
+      const cols = h("div", { class: "ex-cols" });
+      const info = h("div", { class: "infobar" });
       const go = h("button", { class: "btn primary lg", onclick: () => run() });
       const status = h("div", { class: "ex-status", role: "status" });
+      // Painting rebuilds the tiles: a keyboard user's focus goes back to the one just chosen.
+      const pick = (id, selector) => { fmt = id; paint(); box.querySelector(selector)?.focus(); };
       const paint = () => {
         tiles.textContent = "";
+        const tile = tileOf(fmt);
         for (const f of FORMATS) {
-          const av = have.has(f.id);
-          tiles.append(h("button", { class: `ex-fmt${fmt === f.id ? " on" : ""}`, role: "radio", "aria-checked": String(fmt === f.id), disabled: !av, onclick: () => { fmt = f.id; paint(); } },
+          const av = tileIds(f).some((id) => have.has(id));
+          const sel = f === tile;
+          tiles.append(h("button", { class: `ex-fmt${sel ? " on" : ""}`, role: "radio", "aria-checked": String(sel), disabled: !av, onclick: () => pick(tileExporter(f, have, fmt), ".ex-fmt.on") },
             h("span", { class: "tile", style: `background:${f.color}`, html: icon(f.icon, 20) }),
             h("span", { class: "tx" }, h("b", {}, t(f.label), " ", h("small", { dir: "ltr" }, f.ext)), h("small", {}, av ? t(f.d) : t("ex_soon"))),
-            fmt === f.id ? h("span", { class: "tick", html: icon("checkmark", 12) }) : null));
+            sel ? h("span", { class: "tick", html: icon("checkmark", 12) }) : null));
         }
-        reviewSw.setAttribute("aria-checked", String(review));
-        reviewSw.classList.toggle("on", review);
-        const name = t(FORMATS.find((f) => f.id === fmt)?.label ?? "fmt_xlsx");
+        kindRow.hidden = !tile?.ids;
+        kinds.textContent = "";
+        for (const id of tile?.ids ?? []) {
+          kinds.append(h("button", { class: fmt === id ? "on" : "", role: "radio", "aria-checked": String(fmt === id), disabled: !have.has(id), dir: "ltr", onclick: () => pick(id, ".ex-kinds .on") }, id.toUpperCase()));
+        }
+        if (tile?.ids) kindD.textContent = t(`ex_kind_${fmt}_d`);
+        const hasReview = REVIEW_FMTS.has(fmt);
+        const on = review && hasReview;
+        reviewSw.setAttribute("aria-checked", String(on));
+        reviewSw.classList.toggle("on", on);
+        reviewSw.disabled = !hasReview;
+        reviewRow.classList.toggle("off", !hasReview);
+        reviewT.textContent = t(CROP_FMTS.has(fmt) || !hasReview ? "ex_opt_review" : "ex_opt_review_plain");
+        reviewD.textContent = t(!hasReview ? "ex_opt_review_na" : !review ? "ex_opt_review_off" : CROP_FMTS.has(fmt) ? "ex_opt_review_d" : "ex_opt_review_plain_d");
+        previewCol.hidden = !hasReview;
+        cols.classList.toggle("single", !hasReview);
+        const warn = openCount > 0;
+        info.className = `infobar${warn ? "" : " ok"}`;
+        info.innerHTML = icon(warn ? "warning_f" : "checkmark_circle_f", 20);
+        info.append(h("div", {}, h("b", {}, warn ? t("ex_open_t", { n: n(openCount) }) : t("ex_clean_t")), " ", t(!hasReview ? "ex_pages_d" : warn ? "ex_open_d" : "ex_clean_d")));
+        const name = tile?.ids ? t("ex_images_kind", { kind: fmt.toUpperCase() }) : t(tile?.label ?? "fmt_xlsx");
         go.textContent = "";
         go.disabled = !fmt;
         go.append(h("span", { html: icon(document.documentElement.dir === "rtl" ? "arrow_export_rtl" : "arrow_export_ltr", 20) }),
-          " ", t(review && REVIEW_FMTS.has(fmt) ? "ex_go_review" : "ex_go", { fmt: name }), " ", h("kbd", {}, "Enter"));
+          " ", t(on ? "ex_go_review" : "ex_go", { fmt: name }), " ", h("kbd", {}, "Enter"));
       };
       const run = async () => {
         if (!fmt || go.disabled) return;
@@ -140,30 +194,29 @@ export async function openExport(id) {
           toast(t("ex_saved", { path: r.path }));
         } catch (e) {
           status.className = "ex-status bad";
-          status.textContent = t("ex_failed", { e: e.message });
+          status.textContent = t("ex_failed", { e: exportError(e.message) });
         } finally {
           go.disabled = false;
         }
       };
       paint();
       const warn = openCount > 0;
+      cols.append(
+        h("div", {},
+          h("div", { class: "ex-sect" }, h("b", {}, t("ex_options"))),
+          h("div", { class: "ex-opts" },
+            kindRow,
+            reviewRow,
+            h("div", { class: "ex-opt" }, h("span", { class: "lk", html: icon("lock_closed") }), h("span", { class: "tx" }, t("ex_opt_guard"), h("small", {}, t("ex_opt_guard_d"))), h("span", { class: "chip ok", html: icon("checkmark", 12) }, " ", t("ex_locked"))))),
+        previewCol);
       box.append(
         h("div", { class: "ex-top" },
           h("div", {}, h("h2", { id: "ex-title" }, t("ex_title")), h("div", { class: "sub" }, h("bdi", {}, doc.source.name || "—"), " — ", t("ex_sub", { pages: t("rv_pages", { n: n(doc.source.pages) }), rows: t("rv_rows", { n: n(doc.summary.rows) }) }))),
           h("span", { class: "grow" }), stateChip(doc)),
         h("div", { class: "ex-sect" }, h("b", {}, t("ex_format")), h("span", { class: "faint" }, t("ex_format_note"))),
         tiles,
-        h("div", { class: "ex-cols" },
-          h("div", {},
-            h("div", { class: "ex-sect" }, h("b", {}, t("ex_options"))),
-            h("div", { class: "ex-opts" },
-              h("label", { class: "ex-opt" }, h("span", { class: "tx" }, t("ex_opt_review"), h("small", {}, t("ex_opt_review_d"))), reviewSw),
-              h("div", { class: "ex-opt" }, h("span", { class: "lk", html: icon("lock_closed") }), h("span", { class: "tx" }, t("ex_opt_guard"), h("small", {}, t("ex_opt_guard_d"))), h("span", { class: "chip ok", html: icon("checkmark", 12) }, " ", t("ex_locked"))))),
-          h("div", {},
-            h("div", { class: "ex-sect" }, h("b", {}, t("ex_preview")), h("span", { class: "faint" }, t("ex_preview_note"))),
-            preview(doc))),
-        h("div", { class: `infobar${warn ? "" : " ok"}`, html: icon(warn ? "warning_f" : "checkmark_circle_f", 20) },
-          h("div", {}, h("b", {}, warn ? t("ex_open_t", { n: n(openCount) }) : t("ex_clean_t")), " ", warn ? t("ex_open_d") : t("ex_clean_d"))),
+        cols,
+        info,
         h("div", { class: "ex-save" }, h("span", { class: "k" }, t("ex_save_in")), h("span", { html: icon("folder") }), " ", t("ex_save_folder")),
         status,
         h("div", { class: "acts" },

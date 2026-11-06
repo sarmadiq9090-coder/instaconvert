@@ -94,6 +94,23 @@ pub fn status_label(f: &model::Flag, l: model::Lang) -> String {
     model::walk::t(key, l)
 }
 
+/// True when the flag's target (cell, field or word) carries a fix.
+pub fn has_fix(doc: &model::Document, f: &model::Flag) -> bool {
+    use model::Target;
+    match f.target() {
+        Some(Target::Cell(r)) => doc.cell(&r).is_some_and(|c| c.fix.is_some()),
+        Some(Target::Field(k)) => doc.fields.iter().any(|x| x.key == k && x.fix.is_some()),
+        Some(Target::Word(p, i)) => doc.pages.iter().find(|pg| pg.i == p).and_then(|pg| pg.words.get(i)).is_some_and(|w| w.fix.is_some()),
+        None => false,
+    }
+}
+
+/// The flags a Review part lists. With the Review option off it still lists every fix, so the
+/// original of a changed value never leaves the file (every fix has a flag: `model::apply_decision`).
+pub fn review_flags(doc: &model::Document, review: bool) -> Vec<&model::Flag> {
+    doc.flags.iter().filter(|f| review || has_fix(doc, f)).collect()
+}
+
 pub fn review_texts(doc: &model::Document, f: &model::Flag) -> (String, String, String) {
     use model::Target;
     let at = f.cell.clone().unwrap_or_default();
@@ -145,6 +162,22 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_review_off_only_fixes_are_listed() {
+        use model::build::{doc, table};
+        let mut d = doc(vec![table("t0", model::Shape::NoTotal, &[("a", model::Role::Amount)], &[&["25,000"], &["1,0O0"]])]);
+        let mut open = model::Flag::new("numbers", "num_unparsed").at(&model::CellRef::new("t0", "r1", "a"));
+        open.id = "f0".into();
+        d.flags.push(open);
+        assert_eq!(review_flags(&d, true).len(), 1);
+        assert!(review_flags(&d, false).is_empty(), "no fix yet");
+        model::user_edit(&mut d, "t0/r0/a", "26,000".into(), model::Value::Money { minor: "26000".into(), scale: 0 }).unwrap();
+        let kept = review_flags(&d, false);
+        assert_eq!(kept.iter().map(|f| f.cell.as_deref().unwrap()).collect::<Vec<_>>(), ["t0/r0/a"]);
+        assert_eq!(review_texts(&d, kept[0]).1, "25,000");
+        assert_eq!(review_flags(&d, true).len(), 2);
+    }
 
     #[test]
     fn bidi_runs() {

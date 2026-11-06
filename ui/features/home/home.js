@@ -8,7 +8,7 @@ import { registerStrings, t, n, getLang } from "../../core/i18n.js";
 import { h, toast } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
 import { convertFiles as runJob, errorText as jobErrorText } from "../processing/processing.js";
-import { FORMATS } from "../export/export.js";
+import { FORMATS, tileIds, tileExporter } from "../export/export.js";
 import { modePill, syncNavPrivacy } from "./modes.js";
 import strings from "./strings.js";
 
@@ -91,8 +91,13 @@ function render() {
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); convertFiles(e.dataTransfer.files); });
-  const fmts = h("div", { class: "fmts", role: "radiogroup", "aria-label": t("home_formats") }, ...FORMATS.map((f) => h("button", { class: `fmt${state.settings.format === f.id ? " on" : ""}`, role: "radio", "aria-checked": String(state.settings.format === f.id), disabled: !have.has(f.id), onclick: () => setFormat(f.id) },
-    h("span", { class: "tile", style: `background:${f.color}`, html: icon(f.icon, 20) }), h("span", {}, h("b", {}, t(f.label)), h("small", { dir: have.has(f.id) ? "ltr" : "auto" }, have.has(f.id) ? f.ext : t("fmt_soon"))))));
+  const fmts = h("div", { class: "fmts", role: "radiogroup", "aria-label": t("home_formats") }, ...FORMATS.map((f) => {
+    const cur = state.settings.format;
+    const on = tileIds(f).includes(cur);
+    const av = tileIds(f).some((id) => have.has(id));
+    return h("button", { class: `fmt${on ? " on" : ""}`, role: "radio", "aria-checked": String(on), disabled: !av, onclick: () => setFormat(tileExporter(f, have, cur)) },
+      h("span", { class: "tile", style: `background:${f.color}`, html: icon(f.icon, 20) }), h("span", {}, h("b", {}, t(f.label)), h("small", { dir: av ? "ltr" : "auto" }, !av ? t("fmt_soon") : on && f.ids ? `.${cur}` : f.ext)));
+  }));
   recentBody = h("tbody");
   root.append(
     h("div", { class: "hello" }, h("div", {}, h("h1", {}, t("home_title")), h("p", {}, t("home_sub"))), h("span", { class: "grow" }), modePill(state.mode)),

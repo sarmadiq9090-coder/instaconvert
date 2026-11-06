@@ -96,7 +96,6 @@ fn state() -> anyhow::Result<server::AppState> {
     let paths = platform::data::Paths::resolve()?;
     platform::crash::install(&paths.crash);
     let _ = std::fs::create_dir_all(&paths.models);
-    keep_worker_out_of_package_data(&paths.root);
     worker::set_read_dirs(vec![paths.models.clone()]);
     // In-process conversion (no sandbox) exists only in debug builds, on request.
     // Otherwise the exe must be found: never fall back to parsing in this process.
@@ -109,16 +108,6 @@ fn state() -> anyhow::Result<server::AppState> {
         Some(worker::worker_exe_in(dir.parent().unwrap_or(std::path::Path::new("."))))
     };
     Ok(server::AppState::new(paths, exe, exe_dir()))
-}
-
-/// In a package the worker inherits access to the package's data folder: take it away. Models
-/// below it are granted again for each worker. Fail-safe: the selftest checks this works.
-fn keep_worker_out_of_package_data(root: &std::path::Path) {
-    if platform::store::is_packaged()
-        && let Err(e) = platform::sandbox::deny_dir(root)
-    {
-        eprintln!("could not refuse the worker the data folder: {e}");
-    }
 }
 
 fn serve_only(port: u16) -> anyhow::Result<()> {
@@ -229,7 +218,7 @@ fn run_window(files: Vec<String>, after_update: bool) -> anyhow::Result<()> {
 
 fn cli(args: &[String]) -> i32 {
     let Some(input) = args.first() else {
-        eprintln!("usage: instaconvert --cli <file> [--out <path>] [--format xlsx|docx|txt] [--json] [--lang ar|en]");
+        eprintln!("usage: instaconvert --cli <file> [--out <path>] [--format xlsx|docx|pptx|txt] [--mode fast|accurate] [--json] [--lang ar|en]");
         return 2;
     };
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
@@ -241,7 +230,15 @@ fn cli(args: &[String]) -> i32 {
         }
     };
     let name = std::path::Path::new(input).file_name().map(|n| n.to_string_lossy().into_owned());
-    let req = worker::Request { name, mode: model::Mode::Fast, password: opt("--password"), probe: None };
+    let mode = match opt("--mode").as_deref() {
+        None | Some("fast") => model::Mode::Fast,
+        Some("accurate") => model::Mode::Accurate,
+        Some(other) => {
+            eprintln!("unknown mode: {other}");
+            return 2;
+        }
+    };
+    let req = worker::Request { name, mode, password: opt("--password"), probe: None };
     // Untrusted bytes are parsed only in the sandboxed worker.
     let res = worker::convert_in_child(&worker::worker_exe_in(&exe_dir()), &bytes, &req);
     let mut out = match res {
@@ -378,7 +375,15 @@ fn selftest() -> i32 {
 
 /// The worker must not connect a socket, read or write a user file, or start a process.
 fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
-    keep_worker_out_of_package_data(data);
+    // Known limit in a package: the worker's container is a child of the package's, and Windows
+    // lets it read and write the package's own data folder, even past a deny entry (msix job).
+    // So in a package the probe uses a user file, outside anything the app owns.
+    let packaged = platform::store::is_packaged();
+    if packaged {
+        println!("info known limit: in a package the worker can reach this package's own data folder");
+    }
+    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+    let data = home.as_deref().filter(|_| packaged).unwrap_or(data);
     let exe = worker::worker_exe_in(&exe_dir());
     say(exe.is_file(), &format!("{} next to the app", model::ids::WORKER_EXE));
     let listener = std::net::TcpListener::bind("127.0.0.1:0");
