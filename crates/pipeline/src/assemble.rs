@@ -54,6 +54,26 @@ pub(crate) static REASONS: &[model::Reason] = &[
         en: "The digits on page {page} may be Arabic-Indic or Western; they were read both ways",
     },
     model::Reason { key: "pipe_total_issue", ar: "المجموع المطبوع «{raw}» غير واضح", en: "The printed total “{raw}” is unclear" },
+    model::Reason {
+        key: "pipe_second_read",
+        ar: "القراءة الأولى «{a}» والقراءة الثانية «{b}» مختلفتان؛ قارنه بالأصل",
+        en: "The first reading “{a}” and the second “{b}” differ; compare it with the original",
+    },
+    model::Reason {
+        key: "pipe_text_unseen",
+        ar: "«{a}» موجود في طبقة النص لكنه لا يظهر في الصفحة؛ قارنه بالأصل",
+        en: "“{a}” is in the PDF's text but does not show on the page; compare it with the original",
+    },
+    model::Reason {
+        key: "pipe_second_missing",
+        ar: "قارئ «{slot}» غير متوفر؛ بعض أرقام الصفحة {page} قُرئت مرة واحدة فقط",
+        en: "The “{slot}” reader is not available; some numbers on page {page} were read only once",
+    },
+    model::Reason {
+        key: "pipe_third_read",
+        ar: "قرأ القارئان «{a}»، لكن أرقام الصفحة نفسها تقرؤه «{b}»؛ قارنه بالأصل",
+        en: "The readers read “{a}”, but the page's own digits read it as “{b}”; compare it with the original",
+    },
 ];
 
 #[linkme::distributed_slice(model::REASONS)]
@@ -83,6 +103,8 @@ struct PCell {
     raw: String,
     reads: Vec<Read>,
     bbox: [u32; 4],
+    /// High accuracy: the text layer has a number here, but the page shows no ink.
+    unseen: bool,
 }
 
 struct PTable {
@@ -253,6 +275,20 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             cols_reads.push(reads);
         }
         prof(p.i, "read columns", t);
+        // Same place in `cols_reads`: grid row - first, logical column.
+        let mut unseen: Vec<(usize, usize)> = Vec::new();
+        if mode == Mode::Accurate {
+            let t = std::time::Instant::now();
+            let second = second_reads(&img, p, &order, &roles, &boxes, first, digits, text_layer, &mut cols_reads);
+            unseen = second.unseen;
+            let mut slots = second.missing;
+            slots.sort_by_key(|s| format!("{s:?}"));
+            slots.dedup();
+            for s in slots {
+                flags.push(Flag::new("pipeline", "pipe_second_missing").arg("slot", format!("{s:?}")).arg("page", p.i + 1).warn());
+            }
+            prof(p.i, "second reads", t);
+        }
         let mut rows = Vec::new();
         for ri in 0..g.rows() - first {
             let gr = ri + first;
@@ -261,7 +297,12 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                 .enumerate()
                 .map(|(li, &c)| {
                     let reads = cols_reads[li][ri].clone();
-                    PCell { raw: reads.first().map(|r| r.raw.clone()).unwrap_or_default(), reads, bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)) }
+                    PCell {
+                        raw: reads.first().map(|r| r.raw.clone()).unwrap_or_default(),
+                        reads,
+                        bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)),
+                        unseen: unseen.contains(&(ri, li)),
+                    }
                 })
                 .collect();
             rows.push((RowKind::Data, cells));
@@ -331,10 +372,102 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         } else {
             vec![]
         };
-        let _ = mode;
         out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, header_words, rows, total, opening });
     }
     (out, flags, img)
+}
+
+/// A reading made only of digits and number punctuation: a number, whatever its column says.
+fn numeric_text(s: &str) -> bool {
+    let s = s.trim();
+    s.chars().any(|c| numparse::digit_value(c).is_some())
+        && s.chars().all(|c| numparse::digit_value(c).is_some() || matches!(c, ',' | '.' | '/' | '-' | '(' | ')' | ' ' | '\u{066B}' | '\u{066C}'))
+}
+
+/// Whether two readings of a number are the same: by value for money, else digit for digit.
+fn same_number(role: Role, a: &str, b: &str) -> bool {
+    let rules = CurrencyRules { decimals: 6 };
+    let digits = |s: &str| -> String { s.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect() };
+    if role.is_money()
+        && let (Ok(x), Ok(y)) = (parse_amount(a, rules), parse_amount(b, rules))
+    {
+        return x.money.same_value(y.money);
+    }
+    digits(a) == digits(b) && !digits(a).is_empty() || a.trim() == b.trim()
+}
+
+/// A reading that nothing else supports: the first read is the value, and no later read has it.
+/// (Two OCR readers failing the same way on a clean text layer say little about it; one of them
+/// siding with it says the layer is fine.)
+fn unsupported_second_read(role: Role, reads: &[Read]) -> Option<&Read> {
+    let (first, rest) = reads.split_first()?;
+    let other = rest.first()?;
+    (!rest.iter().any(|r| same_number(role, &first.raw, &r.raw))).then_some(other)
+}
+
+struct SecondReads {
+    /// (row, logical column) in `cols_reads`.
+    unseen: Vec<(usize, usize)>,
+    missing: Vec<Slot>,
+}
+
+/// High accuracy: the number readers also read each numeric cell the column pass read only once.
+/// Those are every number in a text layer (Fast trusts the layer) and any cell holding nothing but
+/// a number in a text column (Fast reads it as text). The new reads follow the first, which stays
+/// the cell's value, and `Cell::reads` shows them. A text-layer cell chooses the pair by its own
+/// digits; a scanned one by the script of its table.
+#[allow(clippy::too_many_arguments)]
+fn second_reads(
+    img: &GrayImage,
+    p: &PageData,
+    order: &[usize],
+    roles: &[Role],
+    boxes: &[Vec<Option<[u32; 4]>>],
+    first: usize,
+    script: Script,
+    text_layer: bool,
+    cols: &mut [Vec<Vec<Read>>],
+) -> SecondReads {
+    let is_text_role = |r: Role| matches!(r, Role::Details | Role::Other);
+    let mut out = SecondReads { unseen: Vec::new(), missing: Vec::new() };
+    let mut plan: Vec<(Digits, usize, usize, [u32; 4], Role)> = Vec::new();
+    for (li, &c) in order.iter().enumerate() {
+        let role = roles[li];
+        for (ri, reads) in cols[li].iter().enumerate() {
+            let Some(read) = reads.first().filter(|r| !r.raw.trim().is_empty()) else { continue };
+            // In a number column of a text layer, a dash or a word is left to the number check.
+            let has_digit = read.raw.chars().any(|ch| numparse::digit_value(ch).is_some());
+            if !(if is_text_role(role) { numeric_text(&read.raw) } else { text_layer && has_digit }) {
+                continue;
+            }
+            let Some(bbox) = boxes[ri + first][c] else {
+                if text_layer {
+                    out.unseen.push((ri, li));
+                }
+                continue;
+            };
+            // Number readers: a date column's letters need its own role, the rest are plain numbers.
+            let job_role = if is_text_role(role) { Role::Amount } else { role };
+            let indic = read.raw.chars().any(|ch| numparse::digit_value(ch).is_some() && !ch.is_ascii_digit());
+            let passes: &[Digits] = match (text_layer, script) {
+                (true, _) if indic => &[Digits::Indic],
+                (true, _) | (false, Script::Western) => &[Digits::Western],
+                (false, Script::Indic) => &[Digits::Indic],
+                (false, Script::Both) => &[Digits::Indic, Digits::Western],
+            };
+            plan.extend(passes.iter().map(|&d| (d, ri, li, bbox, job_role)));
+        }
+    }
+    for d in [Digits::Indic, Digits::Western] {
+        let part: Vec<_> = plan.iter().filter(|x| x.0 == d).collect();
+        let jobs: Vec<CellJob> = part.iter().enumerate().map(|(i, x)| CellJob { idx: i, bbox: x.3, role: x.4 }).collect();
+        let res = read::run(read::slots_for(Role::Amount, d), p.i, p.dpi, img, &jobs, d);
+        out.missing.extend(res.missing);
+        for (x, mut reads) in part.iter().zip(res.by_cell) {
+            cols[x.2][x.1].append(&mut reads);
+        }
+    }
+    out
 }
 
 /// Which digit readers a table's numbers go through.
@@ -632,6 +765,28 @@ fn col_keys(roles: &[Role]) -> Vec<String> {
         .collect()
 }
 
+/// What the second reads of high accuracy found. A number in a number column can change the
+/// totals, so it is an error; one in a text column a warning. A number two OCR readers read is
+/// left to the agreement check, which skips text-layer cells and text columns.
+fn second_read_flags(table: &Table, unseen: &[(String, String)]) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    for r in &table.rows {
+        for (c, col) in r.cells.iter().zip(&table.columns) {
+            let is_text = matches!(col.role, Role::Details | Role::Other);
+            let level = |f: Flag| if is_text { f.warn() } else { f };
+            let at = model::CellRef::new(&table.id, &r.id, &c.col);
+            if unseen.iter().any(|(row, col)| *row == r.id && *col == c.col) {
+                flags.push(level(Flag::new("pipeline", "pipe_text_unseen").at(&at).crop(c.crop_ref.as_ref()).arg("a", &c.raw)));
+            } else if (is_text || c.reads.first().is_some_and(|x| x.reader == "text-layer"))
+                && let Some(other) = unsupported_second_read(col.role, &c.reads)
+            {
+                flags.push(level(Flag::new("pipeline", "pipe_second_read").at(&at).crop(c.crop_ref.as_ref()).arg("a", &c.raw).arg("b", &other.raw)));
+            }
+        }
+    }
+    flags
+}
+
 /// Convert pages into a validated canonical document. Also returns the page
 /// images actually used (deskewed), for crops and exports.
 pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>) {
@@ -684,6 +839,7 @@ fn convert_base(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>
         let mut rows = Vec::new();
         let mut printed_total = None;
         let mut opening = None;
+        let mut unseen: Vec<(String, String)> = Vec::new();
         for (si, seg) in group.into_iter().enumerate() {
             if si == 0 {
                 opening = seg.opening.clone();
@@ -710,6 +866,9 @@ fn convert_base(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>
                             if !readers.contains(&r.reader) {
                                 readers.push(r.reader.clone());
                             }
+                        }
+                        if c.unseen {
+                            unseen.push((id.clone(), k.clone()));
                         }
                         Cell {
                             col: k.clone(),
@@ -786,6 +945,9 @@ fn convert_base(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>
                 }
             }
         }
+        if opts.mode == Mode::Accurate {
+            flags.extend(second_read_flags(&table, &unseen));
+        }
         doc.tables.push(table);
     }
     // Words of table headers and cells (the searchable PDF needs every word with a box).
@@ -829,10 +991,15 @@ fn convert_base(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>
 }
 
 /// [`convert`], then method 3 (`harvest`): same-page templates give flagged numbers a
-/// third read and, when it sides with reader B, a suggestion (never applied).
+/// third read and, when it sides with reader B, a suggestion (never applied). In high
+/// accuracy they read the other numeric cells too, and can add a flag.
 pub fn convert_with(pages: &[PageData], opts: &Options, harvest: bool) -> (Document, Vec<GrayImage>, crate::harvest::HarvestStats) {
     let (mut doc, images) = convert_base(pages, opts);
-    let st = if harvest { crate::harvest::apply(&mut doc, &images) } else { Default::default() };
+    let st = match (harvest, opts.mode) {
+        (false, _) => Default::default(),
+        (true, Mode::Accurate) => crate::harvest::apply_accurate(&mut doc, &images),
+        (true, _) => crate::harvest::apply(&mut doc, &images),
+    };
     (doc, images, st)
 }
 

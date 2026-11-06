@@ -13,6 +13,14 @@
 //!
 //! Text cells are compared after Arabic normalisation (hamza forms, ة/ه, ى/ي, tatweel,
 //! diacritics) for scoring only; the document keeps exactly what was read.
+//!
+//! `OCR_GATE_MODE=fast|accurate` chooses the reading mode (default fast; the committed baseline
+//! was measured in fast). The corpus is scans only, and high accuracy differs most on text
+//! layers, so `OCR_GATE_TEXT_LAYER=clean|corrupt` gives each page a synthetic text layer made
+//! from its truth, over the scan: `clean` shows what the second readers cost in false flags (on
+//! degraded scans at 200 and 300 dpi, not on a real PDF's clean render at `pdf::TEXT_DPI`, which
+//! has not been measured), `corrupt` changes one digit in about one number in 20 and shows what
+//! is caught. No baseline covers these two.
 
 extern crate check_agreement;
 extern crate check_balance;
@@ -28,7 +36,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use model::{CellRef, Document, Mode, Role, RowKind, Source, SourceKind};
+use model::{CellRef, Document, Mode, Role, RowKind, Source, SourceKind, TextChar};
 use pipeline::{Options, PageData, convert, convert_with};
 use rayon::prelude::*;
 use serde_json::{Value as J, json};
@@ -196,6 +204,113 @@ struct PageResult {
     silent: Vec<String>,
     /// Text cells: (correct, p_min of the read, "want | got").
     text_p: Vec<(bool, f32, String)>,
+    /// Flags only high accuracy raises, each with whether its cell was right.
+    accurate_flags: Vec<J>,
+    numeric_cells: u64,
+    harvest: pipeline::harvest::HarvestStats,
+    corrupted: u64,
+}
+
+/// `OCR_GATE_MODE`: `None` when it names no mode.
+fn gate_mode() -> Option<Mode> {
+    match std::env::var("OCR_GATE_MODE").as_deref() {
+        Err(_) | Ok("fast") => Some(Mode::Fast),
+        Ok("accurate") => Some(Mode::Accurate),
+        _ => None,
+    }
+}
+
+/// `OCR_GATE_TEXT_LAYER`: `None` when off, else whether to corrupt it.
+fn text_layer_corrupt() -> Option<bool> {
+    match std::env::var("OCR_GATE_TEXT_LAYER").as_deref() {
+        Ok("clean") => Some(false),
+        Ok("corrupt") => Some(true),
+        _ => None,
+    }
+}
+
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// One digit of `s` changed, chosen by `h`, in the script it is written in.
+fn corrupt_digit(s: &str, h: u64) -> String {
+    let at: Vec<usize> = s.char_indices().filter(|(_, c)| numparse::digit_value(*c).is_some()).map(|(i, _)| i).collect();
+    if at.is_empty() {
+        return s.to_string();
+    }
+    let i = at[(h % at.len() as u64) as usize];
+    let c = s[i..].chars().next().unwrap_or('0');
+    let Some((d, _)) = numparse::digit_value(c) else { return s.to_string() };
+    let nd = (u32::from(d) + 1 + ((h >> 8) % 9) as u32) % 10;
+    let base = u32::from(c) - u32::from(d);
+    let new = char::from_u32(base + nd).unwrap_or(c);
+    format!("{}{new}{}", &s[..i], &s[i + c.len_utf8()..])
+}
+
+/// A cell's text as positioned characters, in visual order (the words of an Arabic line right to
+/// left, an Arabic word's letters too), spread over `bbox`.
+fn place(chars: &mut Vec<TextChar>, bbox: [u32; 4], logical: &str) {
+    let arabic = |w: &str| w.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c));
+    let mut words: Vec<String> = logical.split_whitespace().map(|w| if arabic(w) { w.chars().rev().collect() } else { w.to_string() }).collect();
+    if arabic(logical) {
+        words.reverse();
+    }
+    let visual = words.join(" ");
+    let n = visual.chars().count().max(1) as f32;
+    let [x, y, w, h] = bbox.map(|v| v as f32);
+    let cw = w / n;
+    for (i, ch) in visual.chars().enumerate() {
+        chars.push(TextChar { ch, bbox: [x + i as f32 * cw, y + h * 0.25, cw * 0.95, h * 0.5] });
+    }
+}
+
+/// A text layer for a scanned page: the boxes of a first reading, the words of the truth. With
+/// `corrupt`, about one number in 20 has a digit changed; returns how many.
+fn text_layer_of(doc: &Document, img: &image::GrayImage, truth: &J, corrupt: bool) -> (Vec<TextChar>, u64) {
+    let printed = |s: &str| if truth["digits"] == "indic" { engine_indic_digits::indic_string(s) } else { s.to_string() };
+    let mut chars = Vec::new();
+    let mut changed = 0;
+    let grids = layout::detect(img);
+    let ttables = truth["tables"].as_array().cloned().unwrap_or_default();
+    for (ti, pt) in doc.tables.iter().enumerate() {
+        if let Some(g) = grids.get(ti) {
+            let mut cols: Vec<usize> = (0..g.cols()).collect();
+            if pt.dir == model::Dir::Rtl {
+                cols.reverse();
+            }
+            for (c, col) in cols.iter().zip(&pt.columns) {
+                if let Some(h) = &col.header {
+                    place(&mut chars, g.cell(0, *c), h);
+                }
+            }
+        }
+        let empty = J::Null;
+        let tt = ttables.get(ti).unwrap_or(&empty);
+        let trows = tt["rows"].as_array().cloned().unwrap_or_default();
+        let (colmap, _) = column_map(tt, pt);
+        let mut data_row = 0;
+        for row in &pt.rows {
+            let trow = (row.kind == RowKind::Data).then(|| trows.get(data_row)).flatten();
+            for c in &row.cells {
+                let key = colmap.iter().find(|(_, v)| v.as_deref() == Some(c.col.as_str())).map(|(k, _)| k.as_str());
+                let want = key.and_then(|k| trow.and_then(|t| t[k].as_str()));
+                let mut text = want.map_or_else(|| c.raw.clone(), |w| if key == Some("details") { w.to_string() } else { printed(w) });
+                if corrupt && want.is_some() && key != Some("details") {
+                    let h = fnv(&format!("{}/{}/{}/{}", truth["doc_type"], truth["lang"], row.id, c.col));
+                    if h.is_multiple_of(20) {
+                        text = corrupt_digit(&text, h >> 8);
+                        changed += 1;
+                    }
+                }
+                if let Some(cr) = c.crop_ref.as_ref().filter(|_| !text.trim().is_empty()) {
+                    place(&mut chars, cr.bbox, &text);
+                }
+            }
+            data_row += usize::from(row.kind == RowKind::Data);
+        }
+    }
+    (chars, changed)
 }
 
 fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
@@ -209,10 +324,22 @@ fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
         _ => img,
     };
     let dpi = truth["dpi"].as_u64().unwrap_or(300) as u32;
-    let t0 = std::time::Instant::now();
     let src = Source { sha256: id.to_string(), kind: SourceKind::Scan, pages: 1, locked: false, name: Some(format!("{id}.png")) };
+    // A text layer needs the page's boxes first: not part of the time of the page.
+    let (img, chars, corrupted) = match text_layer_corrupt() {
+        Some(corrupt) => {
+            let first = PageData { i: 0, dpi, image: img, chars: vec![] };
+            let (d, mut used) = convert(&[first], &Options { mode: Mode::Fast, source: src.clone() });
+            let used = used.pop().ok_or("no page")?;
+            let (chars, n) = text_layer_of(&d, &used, &truth, corrupt);
+            (used, chars, n)
+        }
+        None => (img, vec![], 0),
+    };
+    let mode = gate_mode().ok_or("bad OCR_GATE_MODE")?;
+    let t0 = std::time::Instant::now();
     let harvest = std::env::var_os("OCR_GATE_NO_HARVEST").is_none();
-    let (doc, _, hs) = convert_with(&[PageData { i: 0, dpi, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src }, harvest);
+    let (doc, _, hs) = convert_with(&[PageData { i: 0, dpi, image: img, chars }], &Options { mode, source: src }, harvest);
     let ms = t0.elapsed().as_millis() as u64;
     if std::env::var_os("OCR_GATE_VERBOSE").is_some() {
         eprintln!("{id}: {ms} ms total, harvest {hs:?}");
@@ -227,9 +354,55 @@ fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
         structure_errors: vec![],
         silent: vec![],
         text_p: vec![],
+        accurate_flags: vec![],
+        numeric_cells: 0,
+        harvest: hs,
+        corrupted,
     };
     score_doc(&doc, &truth, &digits, &mut r);
+    // On cells the truth does not score (a total row's other columns): whether they were right is unknown.
+    for f in doc.flags.iter().filter(|f| f.is_open() && is_accurate_flag(f)) {
+        let cell = f.cell.as_deref().unwrap_or("");
+        if !r.accurate_flags.iter().any(|x| x["cell"] == cell) {
+            r.accurate_flags.push(json!({"page": id, "cell": cell, "reason": f.reason, "a": f.args.get("a"), "b": f.args.get("b"), "cell_right": J::Null}));
+        }
+    }
     Ok(r)
+}
+
+/// Truth column → predicted column key (by role, in order of appearance), and what is missing.
+fn column_map(tt: &J, pt: &model::Table) -> (BTreeMap<String, Option<String>>, Vec<String>) {
+    let keys: Vec<String> = tt["header"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let mut used: Vec<String> = Vec::new();
+    let mut errors = Vec::new();
+    let map = keys
+        .iter()
+        .map(|k| {
+            let header = tt["header"][k].as_str().unwrap_or("");
+            let role = pipeline::role_from_header(header).unwrap_or_else(|| role_of(k));
+            let c = pt.columns.iter().find(|c| c.role == role && !used.contains(&c.key)).map(|c| c.key.clone());
+            if let Some(c) = &c {
+                used.push(c.clone());
+            } else {
+                errors.push(format!("no {role:?} column"));
+            }
+            (k.clone(), c)
+        })
+        .collect();
+    (map, errors)
+}
+
+fn is_accurate_flag(f: &model::Flag) -> bool {
+    matches!(f.reason.as_str(), "pipe_second_read" | "pipe_third_read" | "pipe_text_unseen")
+}
+
+/// High accuracy's own flags on a cell, with whether the cell was right.
+fn accurate_flags(doc: &Document, cref: &str, ok: bool, id: &str, r: &mut Vec<J>) {
+    for f in doc.flags.iter().filter(|f| f.is_open() && f.cell.as_deref() == Some(cref)) {
+        if is_accurate_flag(f) {
+            r.push(json!({"page": id, "cell": cref, "reason": f.reason, "a": f.args.get("a"), "b": f.args.get("b"), "cell_right": ok}));
+        }
+    }
 }
 
 fn flagged_cells(doc: &Document) -> (Vec<CellRef>, Vec<(String, String)>) {
@@ -266,22 +439,8 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
         if data.len() != trows.len() {
             r.structure_errors.push(format!("t{ti}: rows got {} want {}", data.len(), trows.len()));
         }
-        // Truth column → predicted column key (by role, in order of appearance).
-        let mut used: Vec<String> = Vec::new();
-        let colmap: BTreeMap<String, Option<String>> = keys
-            .iter()
-            .map(|k| {
-                let header = tt["header"][k].as_str().unwrap_or("");
-                let role = pipeline::role_from_header(header).unwrap_or_else(|| role_of(k));
-                let c = pt.columns.iter().find(|c| c.role == role && !used.contains(&c.key)).map(|c| c.key.clone());
-                if let Some(c) = &c {
-                    used.push(c.clone());
-                } else {
-                    r.structure_errors.push(format!("t{ti}: no {role:?} column"));
-                }
-                (k.clone(), c)
-            })
-            .collect();
+        let (colmap, missing) = column_map(tt, pt);
+        r.structure_errors.extend(missing.into_iter().map(|e| format!("t{ti}: {e}")));
         for (ri, trow) in trows.iter().enumerate() {
             let prow = data.get(ri);
             for k in &keys {
@@ -318,8 +477,10 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, r: &mut PageResult) {
                     let ok = canon_num(got) == canon_num(want) || (role_of(k).is_money() && money(got).zip(money(want)).is_some_and(|(a, b)| a.same_value(b)));
                     r.cats.entry(num_cat.into()).or_default().add(ok, flagged, covered);
                     r.cats.entry(format!("{num_cat}/{k}")).or_default().add(ok, flagged, covered);
+                    r.numeric_cells += 1;
                     if let (Some(p), Some(c)) = (prow, &pcol) {
                         let cref = format!("{}/{}/{}", pt.id, p.id, c);
+                        accurate_flags(doc, &cref, ok, &r.id, &mut r.accurate_flags);
                         if let Some(sg) =
                             doc.flags.iter().filter(|f| f.is_open() && f.cell.as_deref() == Some(cref.as_str())).find_map(|f| f.suggestion.clone())
                         {
@@ -397,10 +558,11 @@ fn time_doc(dir: &Path, ids: Vec<String>) -> ExitCode {
         return ExitCode::from(2);
     }
     let src = || Source { sha256: "t".into(), kind: SourceKind::Scan, pages: 1, locked: false, name: None };
+    let Some(mode) = gate_mode() else { return ExitCode::from(2) };
     let one = |p: &PageData| {
         let p = PageData { i: 0, dpi: p.dpi, image: p.image.clone(), chars: vec![] };
         let t = std::time::Instant::now();
-        let _ = convert(&[p], &Options { mode: Mode::Fast, source: src() });
+        let _ = convert(&[p], &Options { mode, source: src() });
         t.elapsed().as_secs_f64()
     };
     let n0 = ocr_common::inference_count();
@@ -410,12 +572,12 @@ fn time_doc(dir: &Path, ids: Vec<String>) -> ExitCode {
     let n2 = ocr_common::inference_count();
     let doc: Vec<PageData> = pages.iter().enumerate().map(|(i, p)| PageData { i: i as u32, dpi: p.dpi, image: p.image.clone(), chars: vec![] }).collect();
     let t = std::time::Instant::now();
-    let (d, _) = convert(&doc, &Options { mode: Mode::Fast, source: Source { pages: doc.len() as u32, ..src() } });
+    let (d, _) = convert(&doc, &Options { mode, source: Source { pages: doc.len() as u32, ..src() } });
     let all = t.elapsed().as_secs_f64();
     let n3 = ocr_common::inference_count();
     println!(
         "{}",
-        json!({"cold_page_s": round4(cold), "warm_page_s": round4(warm), "doc_pages": doc.len(), "doc_s": round4(all), "doc_s_per_page": round4(all / doc.len() as f64), "doc_tables": d.tables.len(), "model_runs": {"cold_page": n1 - n0, "warm_page": n2 - n1, "doc": n3 - n2, "doc_per_page": round4((n3 - n2) as f64 / doc.len() as f64)}})
+        json!({"mode": mode, "cold_page_s": round4(cold), "warm_page_s": round4(warm), "doc_pages": doc.len(), "doc_s": round4(all), "doc_s_per_page": round4(all / doc.len() as f64), "doc_tables": d.tables.len(), "model_runs": {"cold_page": n1 - n0, "warm_page": n2 - n1, "doc": n3 - n2, "doc_per_page": round4((n3 - n2) as f64 / doc.len() as f64)}})
     );
     ExitCode::SUCCESS
 }
@@ -430,7 +592,8 @@ fn dump(dir: &Path, id: &str) -> ExitCode {
         }
     };
     let src = Source { sha256: id.into(), kind: SourceKind::Scan, pages: 1, locked: false, name: None };
-    let (doc, imgs) = convert(&[PageData { i: 0, dpi: 300, image: img, chars: vec![] }], &Options { mode: Mode::Fast, source: src });
+    let Some(mode) = gate_mode() else { return ExitCode::from(2) };
+    let (doc, imgs) = convert(&[PageData { i: 0, dpi: 300, image: img, chars: vec![] }], &Options { mode, source: src });
     if let Some(p) = std::env::var_os("DUMP_PAGE")
         && let Some(i) = imgs.first()
     {
@@ -466,6 +629,10 @@ fn dump(dir: &Path, id: &str) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    let Some(mode) = gate_mode() else {
+        eprintln!("OCR_GATE_MODE must be fast or accurate");
+        return ExitCode::from(2);
+    };
     let mut args = std::env::args().skip(1);
     let mut dir: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
@@ -516,6 +683,9 @@ fn main() -> ExitCode {
     let mut ms: Vec<u64> = Vec::new();
     let mut errors = Vec::new();
     let mut text_p: Vec<(bool, f32, String)> = Vec::new();
+    let mut acc_flags: Vec<J> = Vec::new();
+    let mut hs = pipeline::harvest::HarvestStats::default();
+    let (mut numeric_cells, mut corrupted) = (0u64, 0u64);
     for r in results {
         let r = match r {
             Ok(r) => r,
@@ -525,6 +695,16 @@ fn main() -> ExitCode {
             }
         };
         ms.push(r.ms);
+        acc_flags.extend(r.accurate_flags);
+        numeric_cells += r.numeric_cells;
+        corrupted += r.corrupted;
+        hs.pages_with_templates += r.harvest.pages_with_templates;
+        hs.third_reads += r.harvest.third_reads;
+        hs.suggestions += r.harvest.suggestions;
+        hs.audited += r.harvest.audited;
+        hs.audit_votes += r.harvest.audit_votes;
+        hs.audit_flags += r.harvest.audit_flags;
+        hs.ms += r.harvest.ms;
         for (k, t) in &r.cats {
             cats.entry(k.clone()).or_default().merge(t);
             if !k.contains('/') {
@@ -539,10 +719,25 @@ fn main() -> ExitCode {
     }
     ms.sort_unstable();
     let numeric_silent: u64 = cats.iter().filter(|(k, _)| k.ends_with("_digits")).map(|(_, t)| t.wrong_silent).sum();
+    let mean_ms = ms.iter().sum::<u64>() / ms.len().max(1) as u64;
     let mut report = json!({
         "measured": true,
         "source": "crates/pipeline/examples/ocr_gate.rs on crates/pipeline/bench/gen_scan.py (synthetic only)",
         "split": index["split"],
+        "mode": mode,
+        "text_layer": std::env::var("OCR_GATE_TEXT_LAYER").ok(),
+        "corrupted_cells": corrupted,
+        "numeric_cells": numeric_cells,
+        "third_read": {
+            "pages_with_templates": hs.pages_with_templates,
+            "on_disagreements": hs.third_reads,
+            "suggestions": hs.suggestions,
+            "on_other_cells": hs.audited,
+            "cells_it_had_a_say_on": hs.audit_votes,
+            "flags_raised": hs.audit_flags,
+            "ms": hs.ms,
+        },
+        "accurate_flags": acc_flags,
         "pages": ms.len(),
         "page_errors": errors,
         "categories": cats.iter().map(|(k, t)| (k.clone(), t.json())).collect::<serde_json::Map<_, _>>(),
@@ -554,7 +749,7 @@ fn main() -> ExitCode {
         // For choosing pipeline::TAU_TEXT on the calib split: p_min of wrong text reads.
         "text_wrong": text_p.iter().filter(|t| !t.0).map(|t| json!({"p": round4(f64::from(t.1)), "cell": t.2})).collect::<Vec<_>>(),
         "text_right_p_below": TAUS.iter().map(|&th| json!({"tau": th, "right_flagged": text_p.iter().filter(|t| t.0 && f64::from(t.1) < th).count(), "wrong_unflagged": text_p.iter().filter(|t| !t.0 && f64::from(t.1) >= th).count()})).collect::<Vec<_>>(),
-        "ms_per_page": { "median": ms.get(ms.len() / 2), "max": ms.last(), "machine": "shared 4-core CI/VM, upper bound" },
+        "ms_per_page": { "median": ms.get(ms.len() / 2), "mean": mean_ms, "max": ms.last(), "machine": "shared 4-core CI/VM, upper bound" },
         "wall_s": t0.elapsed().as_secs_f64().round(),
     });
     let mut fail: Vec<String> = Vec::new();
