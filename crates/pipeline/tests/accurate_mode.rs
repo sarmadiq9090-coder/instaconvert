@@ -277,11 +277,58 @@ fn high_accuracy_without_its_readers_says_so_and_still_converts() {
     let d = go(text_pdf(&layer, None), Mode::Accurate, SourceKind::Text);
     NUM_READERS_ON.store(true, Ordering::SeqCst);
     let slots: Vec<&str> = d.flags.iter().filter(|f| f.reason == "pipe_second_missing").filter_map(|f| f.args.get("slot").map(String::as_str)).collect();
-    // One flag per page: the checks keep one flag per reason and page.
+    // One flag: what is missing is missing for the whole document.
     assert_eq!(slots, ["NumA"], "{:?}", d.flags);
     assert!(d.flags.iter().filter(|f| f.reason == "pipe_second_missing").all(model::Flag::is_open), "the document cannot show green");
     assert!(d.flags.iter().all(|f| f.reason != "pipe_engine_missing"), "that one refuses the document: the layer was read");
     assert_eq!(raw_at(&d, 1, "amount"), amount_of(1));
+}
+
+/// Readers that are not installed are not installed on any page.
+#[test]
+fn a_missing_second_reader_is_one_open_flag_for_the_document() {
+    let _g = lock();
+    CASE.store(PLAIN, Ordering::SeqCst);
+    NUM_READERS_ON.store(false, Ordering::SeqCst);
+    let layer = |r: u32| amount_of(r).to_string();
+    let mut pages: Vec<PageData> = (0..4).map(|_| text_pdf(&layer, None)).collect();
+    for (i, p) in pages.iter_mut().enumerate() {
+        p.i = i as u32;
+    }
+    let source = Source { sha256: "0".repeat(64), kind: SourceKind::Text, pages: 4, locked: false, name: None };
+    let mut d = convert(&pages, &Options { mode: Mode::Accurate, source }).0;
+    NUM_READERS_ON.store(true, Ordering::SeqCst);
+    let check = |d: &Document| {
+        let f: Vec<_> = d.flags.iter().filter(|f| f.reason == "pipe_second_missing").collect();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].is_open(), "the document cannot show green");
+        assert_eq!(f[0].severity, model::Severity::Warn);
+        assert_eq!(f[0].cell, None);
+        // The exporters and Review list a flag with no cell by its page: without it, Review off drops it.
+        assert_eq!(f[0].args.get("page").map(String::as_str), Some("1"));
+        for lang in [model::Lang::Ar, model::Lang::En] {
+            let text = model::reason_text(&f[0].reason, &f[0].args, lang);
+            assert!(!text.contains('{') && !text.contains("NumA") && text.contains('1'), "{text}");
+        }
+    };
+    check(&d);
+    assert_ne!(d.summary.state, model::State::Consistent);
+    pipeline::revalidate(&mut d);
+    check(&d);
+    let id = d.flags.iter().find(|f| f.reason == "pipe_second_missing").unwrap().id.clone();
+    model::apply_decision(&mut d, &id, model::Decision::Keep).unwrap();
+    pipeline::revalidate(&mut d);
+    assert!(d.flags.iter().any(|f| f.reason == "pipe_second_missing" && f.status == model::FlagStatus::Kept), "a decision stays");
+}
+
+/// A saved document still shows the flags it has, one per page, in words.
+#[test]
+fn a_saved_document_with_a_flag_per_page_still_reads() {
+    let args: std::collections::BTreeMap<String, String> = [("slot", "NumB"), ("page", "3")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+    for lang in [model::Lang::Ar, model::Lang::En] {
+        let text = model::reason_text("pipe_second_missing", &args, lang);
+        assert!(!text.contains('{') && !text.contains("NumB") && text.contains('3'), "{text}");
+    }
 }
 
 #[test]

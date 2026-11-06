@@ -1,6 +1,6 @@
 //! Turning pages into tables.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use image::GrayImage;
 use layout::{Grid, deskew_angle, detect, rotate, tight_ink};
@@ -66,8 +66,8 @@ pub(crate) static REASONS: &[model::Reason] = &[
     },
     model::Reason {
         key: "pipe_second_missing",
-        ar: "قارئ «{slot}» غير متوفر؛ بعض أرقام الصفحة {page} قُرئت مرة واحدة فقط",
-        en: "The “{slot}” reader is not available; some numbers on page {page} were read only once",
+        ar: "قارئ «{slot}» غير متوفر؛ بعض أرقام المستند، ابتداءً من الصفحة {page}، قُرئت مرة واحدة فقط",
+        en: "The “{slot}” reader is not available; some numbers in this document, from page {page} on, were read only once",
     },
     model::Reason {
         key: "pipe_page_unread",
@@ -778,6 +778,12 @@ fn process_upright(p: &PageData, mode: Mode) -> PageOut {
     if text.any_text {
         flags.retain(|f| f.reason != "pipe_no_grid");
     }
+    // Ruling with nothing in it. Trailing rows go only when no cell has text or a reader's result,
+    // and a reader is given every cell with ink, so a table with no rows left has no ink either,
+    // unless a reader could not run. It still counts as a grid above: its lines are not text.
+    if !flags.iter().any(|f| f.reason == "pipe_engine_missing") {
+        tables.retain(|t| !t.rows.is_empty() || !t.header_words.is_empty());
+    }
     let page = Page { i: p.i, dpi: p.dpi, width: image.width(), height: image.height(), text_order, ms: t0.elapsed().as_millis() as u64, ..Default::default() };
     PageOut { text, page, tables, flags, image }
 }
@@ -793,6 +799,43 @@ fn col_keys(roles: &[Role]) -> Vec<String> {
             if *n == 1 { base } else { format!("{base}_{n}") }
         })
         .collect()
+}
+
+/// The roles of a table once its pages are together, where a column profiled as a serial meets the
+/// other columns. Its numbers were read by the number readers, as for any serial, whatever it ends
+/// as. A column the printed header calls a serial stays one: the serial check speaks for it.
+///
+/// One that repeats too much on its own pages is no serial (numbering that starts again on each
+/// page repeats only across them, and stays one). It may hold codes or whole amounts: the text
+/// cannot tell. So:
+/// - the table has no money: it can be the table's money, and enters the money checks. Not if it is
+///   often blank: the money checks flag each blank cell, which codes on some rows would flood;
+/// - the table has money: it stays out of the money role. Totals, balances and exports take the
+///   first `Amount` column, so codes standing before the real amounts would take their place.
+fn settled_roles(group: &[PTable]) -> Vec<Role> {
+    let mut roles = group[0].roles.clone();
+    let has_money = roles.iter().any(|r| r.is_money());
+    for (li, role) in roles.iter_mut().enumerate() {
+        if *role != Role::Serial || group[0].headers[li].as_deref().and_then(role_from_header) == Some(Role::Serial) {
+            continue;
+        }
+        let (mut rows, mut numbers, mut distinct) = (0, 0, 0);
+        for seg in group {
+            let mut seen = HashSet::new();
+            for (_, cells) in seg.rows.iter().filter(|(k, _)| *k == RowKind::Data) {
+                rows += 1;
+                if let Some((n, _)) = numparse::parse_int(&cells[li].raw) {
+                    numbers += 1;
+                    seen.insert(n);
+                }
+            }
+            distinct += seen.len();
+        }
+        if numparse::too_repetitive_for_serial(numbers, distinct) {
+            *role = if !has_money && numbers * 10 >= rows * 9 { Role::Amount } else { Role::Other };
+        }
+    }
+    roles
 }
 
 /// What the second reads of high accuracy found. A number in a number column can change the
@@ -1002,6 +1045,11 @@ impl Collected {
         let Collected { pages, segments, mut flags, mut blocks, fields, open: _ } = self;
         let mut doc = Document::new(opts.source.clone(), opts.mode);
         doc.pages = pages;
+        // A reader that is not installed is not installed on any page. Revalidation keeps one per
+        // reason and page, whatever the slot; this keeps the first page's. The page stays in the
+        // flag: exports and Review list a flag with no cell by it, or drop it with Review off.
+        let mut second_missing = false;
+        flags.retain(|f| f.reason != "pipe_second_missing" || !std::mem::replace(&mut second_missing, true));
         // Merge consecutive segments with the same column roles (a statement over several pages).
         let mut merged: Vec<Vec<PTable>> = Vec::new();
         for s in segments {
@@ -1013,6 +1061,9 @@ impl Collected {
         let mut readers: Vec<String> = Vec::new();
         for (ti, group) in merged.into_iter().enumerate() {
             let roles = group[0].roles.clone();
+            // Keys and the printed total stay as the pages read them: the progress stream has
+            // already shown these keys, and a total never came from a column settled here.
+            let settled = settled_roles(&group);
             let keys = col_keys(&roles);
             let headers = group[0].headers.clone();
             let rtl = group[0].rtl;
@@ -1065,7 +1116,9 @@ impl Collected {
                 }
             }
             let columns: Vec<Column> =
-                roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
+                settled.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
+            // Read by the number readers, and now in no column the agreement check looks at.
+            let read_as_numbers: Vec<bool> = roles.iter().zip(&settled).map(|(was, is)| *was == Role::Serial && *is == Role::Other).collect();
             let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
             let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
                 let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
@@ -1115,14 +1168,27 @@ impl Collected {
             // Text the OCR is unsure of is flagged with its crop, never guessed (warn: it cannot
             // change a number).
             for r in &table.rows {
-                for (c, col) in r.cells.iter().zip(&table.columns) {
+                for (ci, (c, col)) in r.cells.iter().zip(&table.columns).enumerate() {
+                    let at = model::CellRef::new(&table.id, &r.id, &c.col);
+                    // What the agreement check said while it was a serial: an error, as there.
+                    if read_as_numbers[ci]
+                        && let Some(rd) = c.reads.first()
+                        && let Some(other) = if rd.reader == "text-layer" {
+                            unsupported_second_read(col.role, &c.reads)
+                        } else {
+                            c.reads[1..].iter().find(|x| !same_number(col.role, &rd.raw, &x.raw))
+                        }
+                    {
+                        flags.push(Flag::new("pipeline", "pipe_second_read").at(&at).crop(c.crop_ref.as_ref()).arg("a", &c.raw).arg("b", &other.raw));
+                    }
+                    // Two number readers that agree are enough for a number, as they were for a serial.
                     if matches!(col.role, Role::Details | Role::Other)
+                        && !(read_as_numbers[ci] && c.reads.len() >= 2)
                         && let Some(rd) = c.reads.first()
                         && rd.reader != "text-layer"
                         && !c.raw.trim().is_empty()
                         && rd.p_min < TAU_TEXT
                     {
-                        let at = model::CellRef::new(&table.id, &r.id, &c.col);
                         flags.push(Flag::new("pipeline", "pipe_text_unclear").at(&at).crop(c.crop_ref.as_ref()).arg("raw", &c.raw).warn());
                     }
                 }

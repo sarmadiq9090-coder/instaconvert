@@ -256,6 +256,19 @@ pub fn parse_int(raw: &str) -> Option<(u64, DigitScript)> {
     Some((v, sc?))
 }
 
+/// Whether `filled` numbers with `distinct` values repeat too much to be a serial column.
+///
+/// A serial has one value per row, so a repeat takes a misread landing on the number of another
+/// row, or a row printed twice. Those are events on single rows, each worth its own flag, and they
+/// stay a small part of a column even on a poor scan: three in a page of forty is 7%. When more
+/// than a quarter of the numbers repeat an earlier one, the column is something else (a code, a
+/// quantity, numbering that starts again), and a flag on each row says nothing about any of them.
+/// Fewer than three repeats say nothing about a column, however short it is.
+pub fn too_repetitive_for_serial(filled: usize, distinct: usize) -> bool {
+    let repeats = filled.saturating_sub(distinct);
+    repeats >= 3 && repeats * 4 > filled
+}
+
 fn push(v: &mut Vec<Issue>, i: Issue) {
     if !v.contains(&i) {
         v.push(i);

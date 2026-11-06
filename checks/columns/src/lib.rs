@@ -168,7 +168,9 @@ impl Check for Columns {
                 if let Some(h) = &c.header
                     && let Some(named) = named_role(h)
                     && named != c.role
-                    && !(named == Role::Quantity && c.role == Role::Serial)
+                    // Quantities repeat, and are profiled as serials or, with too many repeats, left
+                    // with no role (which flags them on its own): their header is no news.
+                    && !(named == Role::Quantity && matches!(c.role, Role::Serial | Role::Other))
                 {
                     out.push(
                         Flag::new("columns", "col_header_role")
@@ -231,5 +233,15 @@ mod tests {
         let f = Columns.run(&doc(vec![t]));
         assert_eq!(f.iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), vec!["col_header_role"]);
         assert_eq!(f[0].args["named"], "الرصيد");
+    }
+
+    /// A quantity read as a serial, or left with no role because it repeats.
+    #[test]
+    fn a_quantity_header_over_a_column_of_counts_is_no_news() {
+        for (role, flagged) in [(Role::Serial, false), (Role::Other, false), (Role::Amount, true)] {
+            let mut t = table("t0", Shape::NoTotal, &[("c", role)], &[&["1"], &["2"], &["1"], &["1"]]);
+            t.columns[0].header = Some("الكمية".into());
+            assert_eq!(Columns.run(&doc(vec![t])).iter().any(|f| f.reason == "col_header_role"), flagged, "{role:?}");
+        }
     }
 }

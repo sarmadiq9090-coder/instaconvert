@@ -258,7 +258,10 @@ pub(crate) fn apply_from(doc: &mut Document, pixels: &mut dyn PagePixels, audit:
     for t in &doc.tables {
         for r in &t.rows {
             for (c, col) in r.cells.iter().zip(&t.columns) {
-                if !numeric(col.role) || c.fix.is_some() {
+                // A column with no role whose cells two number readers read: repeating numbers,
+                // taken out of the serial role when the table was assembled.
+                let read_as_numbers = col.role == Role::Other && c.reads.len() >= 2;
+                if !(numeric(col.role) || read_as_numbers) || c.fix.is_some() {
                     continue;
                 }
                 let Some(cr) = &c.crop_ref else { continue };
