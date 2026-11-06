@@ -16,11 +16,13 @@
 //!
 //! `OCR_GATE_MODE=fast|accurate` chooses the reading mode (default fast; the committed baseline
 //! was measured in fast). The corpus is scans only, and high accuracy differs most on text
-//! layers, so `OCR_GATE_TEXT_LAYER=clean|corrupt` gives each page a synthetic text layer made
+//! layers, so `OCR_GATE_TEXT_LAYER=clean|corrupt|full` gives each page a synthetic text layer made
 //! from its truth, over the scan: `clean` shows what the second readers cost in false flags (on
 //! degraded scans at 200 and 300 dpi, not on a real PDF's clean render at `pdf::TEXT_DPI`, which
 //! has not been measured), `corrupt` changes one digit in about one number in 20 and shows what
-//! is caught. No baseline covers these two.
+//! is caught. Both cover table cells only, so a page with a table has text outside it that is not
+//! in its layer (a table page with pictured lines), and a page with no table has no layer and is
+//! read as a scan. `full` is `clean` with the printed lines too. No baseline covers these three.
 //! Letters, memos and invoices (truth with `"group": "text"`) also score the text outside
 //! tables. Each printed line is matched to a read line and scored in `text_line/*`; each number
 //! printed in a line is scored in `line_numbers/*`, in order and digit for digit. A number that
@@ -233,10 +235,15 @@ fn gate_mode() -> Option<Mode> {
 /// `OCR_GATE_TEXT_LAYER`: `None` when off, else whether to corrupt it.
 fn text_layer_corrupt() -> Option<bool> {
     match std::env::var("OCR_GATE_TEXT_LAYER").as_deref() {
-        Ok("clean") => Some(false),
+        Ok("clean" | "full") => Some(false),
         Ok("corrupt") => Some(true),
         _ => None,
     }
+}
+
+/// `OCR_GATE_TEXT_LAYER=full`: the layer has the printed lines outside tables as well.
+fn text_layer_full() -> bool {
+    std::env::var("OCR_GATE_TEXT_LAYER").as_deref() == Ok("full")
 }
 
 fn fnv(s: &str) -> u64 {
@@ -265,13 +272,24 @@ fn place(chars: &mut Vec<TextChar>, bbox: [u32; 4], logical: &str) {
     let mut words: Vec<String> = logical.split_whitespace().map(|w| if arabic(w) { w.chars().rev().collect() } else { w.to_string() }).collect();
     if arabic(logical) {
         words.reverse();
+        // A run of other words keeps its own order, as bidi prints it ("اشتراك Microsoft 365").
+        let mut i = 0;
+        while i < words.len() {
+            let j = (i..words.len()).find(|&k| arabic(&words[k])).unwrap_or(words.len());
+            words[i..j].reverse();
+            i = j + 1;
+        }
     }
     let visual = words.join(" ");
     let n = visual.chars().count().max(1) as f32;
     let [x, y, w, h] = bbox.map(|v| v as f32);
     let cw = w / n;
-    for (i, ch) in visual.chars().enumerate() {
-        chars.push(TextChar { ch, bbox: [x + i as f32 * cw, y + h * 0.25, cw * 0.95, h * 0.5] });
+    let v: Vec<char> = visual.chars().collect();
+    for (i, &ch) in v.iter().enumerate() {
+        // Evenly spread boxes are not the glyphs: a narrow "٥" can lie under a space's share of the
+        // width, which real text never does. The letter before a space takes that share too.
+        let share = if v.get(i + 1) == Some(&' ') { 1.95 } else { 0.95 };
+        chars.push(TextChar { ch, bbox: [x + i as f32 * cw, y + h * 0.25, cw * share, h * 0.5] });
     }
 }
 
@@ -318,6 +336,13 @@ fn text_layer_of(doc: &Document, img: &image::GrayImage, truth: &J, corrupt: boo
                 }
             }
             data_row += usize::from(row.kind == RowKind::Data);
+        }
+    }
+    if text_layer_full() {
+        let scale = |v: &J| (v.as_u64().unwrap_or(0) as f64 * truth["dpi"].as_f64().unwrap_or(300.0) / 300.0) as u32;
+        for l in truth["lines"].as_array().into_iter().flatten() {
+            let b = &l["bbox"];
+            place(&mut chars, [scale(&b[0]), scale(&b[1]), scale(&b[2]), scale(&b[3])], l["text"].as_str().unwrap_or(""));
         }
     }
     (chars, changed)
