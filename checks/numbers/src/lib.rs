@@ -11,11 +11,13 @@
 //!   ("25,000") get no cell flags. "1.000" in a no-decimals currency is always flagged.
 //! - a cell with a different number of decimals from the rest of its column (the
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
+//! - a column of money that no rule above looks at, because it was not read as money: one open
+//!   warning on the column, never one per cell (see [`unread_or_unchecked_columns`]).
 
 use std::collections::BTreeMap;
 
 use linkme::distributed_slice;
-use model::walk::{CellView, cells_with};
+use model::walk::{CellView, cells_with, display_text};
 use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
 use numparse::{AmountError, CurrencyRules, Issue, SepUse, parse_amount, separator_use};
 
@@ -23,6 +25,115 @@ pub struct Numbers;
 
 /// Fewer rows than this say nothing about what is usual in a column.
 const MIN_ROWS_SPARSE: usize = 4;
+
+/// One cell says nothing about a column: a stamp, a tick, one figure in a description.
+const MIN_CELLS_COLUMN: usize = 2;
+
+/// Currency words and symbols that can sit beside an amount, lower case. `parse_amount` takes few
+/// of them, and a column of amounts with any other is read as text.
+const CURRENCY_WORDS: &[&str] = &[
+    "iqd",
+    "usd",
+    "sar",
+    "aed",
+    "kwd",
+    "eur",
+    "jod",
+    "qar",
+    "bhd",
+    "omr",
+    "egp",
+    "try",
+    "gbp",
+    "chf",
+    "lyd",
+    "tnd",
+    "syp",
+    "lbp",
+    "yer",
+    "sdg",
+    "mad",
+    "dzd",
+    "$",
+    "€",
+    "£",
+    "₺",
+    "﷼",
+    "دينار",
+    "ريال",
+    "دولار",
+    "درهم",
+    "ليرة",
+    "جنيه",
+    "يورو",
+    "د.ع",
+    "ر.س",
+    "د.ك",
+    "د.أ",
+    "د.ا",
+    "د.إ",
+    "ر.ق",
+    "ر.ع",
+    "ج.م",
+    "ل.س",
+    "ل.ل",
+    "عراقي",
+    "سعودي",
+    "كويتي",
+    "اردني",
+    "أردني",
+    "قطري",
+    "بحريني",
+    "عماني",
+    "اماراتي",
+    "إماراتي",
+    "مصري",
+    "امريكي",
+    "أمريكي",
+];
+
+/// Whether a cell reads as an amount: a number beside a currency word, or a number written the way
+/// money is written (grouped, or with 2 or 3 decimals). Bare digits, codes, percentages and
+/// quantities with a unit do not.
+fn looks_like_money(raw: &str) -> bool {
+    let mut s: String = raw.chars().filter(|c| !c.is_whitespace() && !numparse::is_bidi_mark(*c)).collect::<String>().to_lowercase();
+    let mut has_word = false;
+    while let Some(rest) = CURRENCY_WORDS.iter().find_map(|w| s.strip_suffix(w).or_else(|| s.strip_prefix(w))) {
+        s = rest.to_string();
+        has_word = true;
+    }
+    let Ok(a) = parse_amount(&s, CurrencyRules { decimals: 6 }) else { return false };
+    if a.issues.iter().any(|i| matches!(i, Issue::BadGrouping | Issue::MixedScripts)) {
+        return false;
+    }
+    has_word || (s.contains([',', '.', '\u{066B}', '\u{066C}', '\u{2019}', '\'']) && matches!(a.money.scale, 0 | 2 | 3))
+}
+
+/// A column of money that the cell rules do not look at, since they follow the column's role:
+/// - `Other`: no text in the whole column, yet the page shows ink in it (a reader was given the
+///   cell and returned nothing). Numbers drawn as pictures look like this, and without a role the
+///   cells would look like plain blanks.
+/// - `Details`/`Other` with text: at least half of it reads as amounts (a currency `parse_amount`
+///   refuses keeps a column from being profiled as money).
+fn unread_or_unchecked_columns(t: &Table, out: &mut Vec<Flag>) {
+    for col in t.columns.iter().filter(|c| matches!(c.role, Role::Details | Role::Other)) {
+        let cells: Vec<_> = t.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&col.key)).collect();
+        let filled: Vec<&str> = cells.iter().map(|c| display_text(c).trim()).filter(|s| !s.is_empty()).collect();
+        let flag =
+            |reason: &str| Flag::new("numbers", reason).on_table(&t.id).arg("col", &col.key).arg("column", model::walk::header(col, model::Lang::Ar)).warn();
+        if filled.is_empty() {
+            let ink = cells.iter().filter(|c| c.reads.iter().any(|r| !r.reader.starts_with("online-"))).count();
+            if ink >= MIN_CELLS_COLUMN {
+                out.push(flag("num_column_unread").arg("ink", ink).arg("total", cells.len()));
+            }
+            continue;
+        }
+        let shaped = filled.iter().filter(|s| looks_like_money(s)).count();
+        if shaped >= MIN_CELLS_COLUMN && shaped * 2 >= filled.len() {
+            out.push(flag("num_column_unchecked").arg("shaped", shaped).arg("filled", filled.len()));
+        }
+    }
+}
 
 /// Filled and all data cells of a column, when under half of them hold anything.
 fn sparse_counts(table: &Table, key: &str) -> Option<(usize, usize)> {
@@ -57,6 +168,16 @@ static REASONS: &[Reason] = &[
         key: "num_sparse_column",
         ar: "عمود المبلغ «{column}» ممتلئ في {filled} من {total} صفًا، ولم يُرصد حبر في خلاياه الفارغة؛ قارن العمود بالأصل",
         en: "The amount column “{column}” is filled in {filled} of {total} rows, and no ink was detected in its empty cells; compare the column with the original",
+    },
+    Reason {
+        key: "num_column_unread",
+        ar: "نوع العمود «{column}» غير معروف، وفي {ink} من {total} صفًا حبر بلا نص مقروء: قد تكون أرقامًا مرسومة كصور؛ قارن العمود بالأصل",
+        en: "The type of column “{column}” is unknown, and {ink} of {total} rows show ink with no readable text: these may be numbers drawn as pictures; compare the column with the original",
+    },
+    Reason {
+        key: "num_column_unchecked",
+        ar: "قُرئ العمود «{column}» نصًا، لكن {shaped} من {filled} خلية ممتلئة فيه تبدو مبالغ، فلم تُفحص كأرقام ولم تدخل في أي مجموع؛ قارن العمود بالأصل",
+        en: "Column “{column}” was read as text, but {shaped} of its {filled} filled cells look like amounts, so they were not checked as numbers or counted in any total; compare the column with the original",
     },
     Reason { key: "num_too_large", ar: "الرقم أطول من المسموح", en: "The number is too long" },
     Reason {
@@ -287,6 +408,7 @@ impl Check for Numbers {
         }
         for t in &doc.tables {
             column_rules(doc, t, &mut out);
+            unread_or_unchecked_columns(t, &mut out);
         }
         out
     }
@@ -296,6 +418,131 @@ impl Check for Numbers {
 mod tests {
     use super::*;
     use model::build::{doc, table};
+
+    fn column_flags(d: &model::Document) -> Vec<(String, String)> {
+        Numbers
+            .run(d)
+            .into_iter()
+            .filter(|f| f.reason.starts_with("num_column_"))
+            .map(|f| (f.reason.clone(), f.args.get("col").cloned().unwrap_or_default()))
+            .collect()
+    }
+
+    /// A one-column table: `role` over these cells.
+    fn one(role: Role, rows: &[&'static str]) -> Vec<(String, String)> {
+        let rr: Vec<[&str; 1]> = rows.iter().map(|r| [*r]).collect();
+        let rr: Vec<&[&str]> = rr.iter().map(|r| &r[..]).collect();
+        column_flags(&doc(vec![table("t0", Shape::NoTotal, &[("c", role)], &rr)]))
+    }
+
+    /// Cells with nothing in them, each with a reader that was given ink and returned nothing.
+    fn unread(reader: &str, rows: usize, inked: usize) -> model::Document {
+        let rr = vec![[""; 1]; rows];
+        let rr: Vec<&[&str]> = rr.iter().map(|r| &r[..]).collect();
+        let mut t = table("t0", Shape::NoTotal, &[("other", Role::Other)], &rr);
+        for r in t.rows.iter_mut().take(inked) {
+            r.cells[0].reads = vec![model::Read { reader: reader.into(), raw: String::new(), p_min: 0.0, alts: vec![] }];
+        }
+        doc(vec![t])
+    }
+
+    #[test]
+    fn ink_with_no_text_across_a_column_with_no_role_is_one_warning() {
+        // The text layer's mark and an OCR reader that read nothing say the same thing.
+        for reader in ["text-layer-ink", "ppocr-v5-ar"] {
+            let d = unread(reader, 6, 6);
+            let f: Vec<_> = Numbers.run(&d).into_iter().filter(|f| f.reason == "num_column_unread").collect();
+            assert_eq!(f.len(), 1, "one for the column, none per cell");
+            assert_eq!(f[0].severity, model::Severity::Warn);
+            assert!(f[0].is_open(), "open, so the document cannot read as consistent");
+            assert_eq!(f[0].cell.as_deref(), Some("t0"));
+            assert_eq!((f[0].args["col"].as_str(), f[0].args["ink"].as_str(), f[0].args["total"].as_str()), ("other", "6", "6"));
+        }
+        // Mostly blank, as a debit column is: still a column of marks.
+        assert_eq!(column_flags(&unread("text-layer-ink", 20, 2)).len(), 1);
+    }
+
+    #[test]
+    fn no_ink_or_one_mark_or_an_online_reader_is_not_an_unread_column() {
+        assert!(column_flags(&unread("text-layer-ink", 6, 0)).is_empty(), "a ruled column left empty");
+        assert!(column_flags(&unread("text-layer-ink", 6, 1)).is_empty(), "a stamp or a tick");
+        assert!(column_flags(&unread("online-azure", 6, 6)).is_empty(), "an online reader was not given ink by us");
+    }
+
+    #[test]
+    fn a_decision_on_the_cells_ends_the_unread_warning() {
+        let mut d = unread("text-layer-ink", 3, 3);
+        for r in &mut d.tables[0].rows {
+            let value = model::Value::Text { s: "note".into() };
+            r.cells[0].fix = Some(model::Fix { original: String::new(), value, raw: "note".into(), reason: "typed".into(), by: model::FixBy::User });
+        }
+        assert!(column_flags(&d).is_empty());
+    }
+
+    #[test]
+    fn amounts_read_as_text_are_one_warning_on_the_column() {
+        let want = vec![("num_column_unchecked".to_string(), "c".to_string())];
+        // Currencies `parse_amount` refuses, in either place, in either case, with their qualifier.
+        assert_eq!(one(Role::Details, &["1,250.00 JOD", "75.50 JOD", "300.00 JOD"]), want);
+        assert_eq!(one(Role::Details, &["JOD 1,250.00", "JOD 75.50"]), want);
+        assert_eq!(one(Role::Details, &["1,250.00 usd", "75.50 usd"]), want);
+        assert_eq!(one(Role::Details, &["1,250 ريال", "750 ريال", "300 ريال"]), want);
+        assert_eq!(one(Role::Details, &["25000 دينار عراقي", "1500 دينار عراقي"]), want);
+        assert_eq!(one(Role::Details, &["١٬٢٥٠٫٠٠ د.ك", "٧٥٫٥٠ د.ك"]), want);
+        // Half of the column is enough: `profile_role` asks for more than half to parse.
+        assert_eq!(one(Role::Details, &["1,250.00", "75.50", "see note", "n/a"]), want);
+        // A column the header calls text, holding plain amounts.
+        assert_eq!(one(Role::Details, &["1,250.00", "2,000", "300.00"]), want);
+    }
+
+    #[test]
+    fn the_flag_says_which_column_and_each_column_gets_its_own() {
+        let rows: &[&[&str]] = &[&["1.00 JOD", "2.00 JOD"], &["3.00 JOD", "4.00 JOD"]];
+        let mut t = table("t0", Shape::NoTotal, &[("details", Role::Details), ("other", Role::Other)], rows);
+        t.columns[1].header = Some("Instalment".into());
+        let f: Vec<_> = Numbers.run(&doc(vec![t])).into_iter().filter(|f| f.reason == "num_column_unchecked").collect();
+        assert_eq!(f.iter().map(|f| f.args["col"].as_str()).collect::<Vec<_>>(), ["details", "other"]);
+        for lang in [model::Lang::Ar, model::Lang::En] {
+            let text = model::reason_text(&f[1].reason, &f[1].args, lang);
+            assert!(text.contains("Instalment") && text.contains('2') && !text.contains('{'), "{text}");
+        }
+    }
+
+    #[test]
+    fn columns_that_hold_no_money_get_no_column_flag() {
+        let none = |role: Role, rows: &[&'static str]| assert!(one(role, rows).is_empty(), "{role:?} {rows:?}");
+        // Serial numbers and long references, whatever they were read as.
+        none(Role::Serial, &["1", "2", "3", "4", "5", "6"]);
+        none(Role::Serial, &["1,001", "1,002", "1,003"]);
+        none(Role::Details, &["44512", "44890", "45021", "45500"]);
+        // Reference codes.
+        none(Role::Details, &["INV-00123", "INV-00124", "INV-00131", "INV-00140"]);
+        none(Role::Details, &["TRX 44512", "TRX 44890", "TRX 45021"]);
+        none(Role::Other, &["AB12/2026", "AC88/2026", "AD03/2026"]);
+        // Phones, dates, percentages, quantities with a unit, one decimal, more decimals than money has.
+        none(Role::Details, &["0770 123 4567", "0771 987 6543", "0780 555 0101"]);
+        none(Role::Details, &["12.05.2026", "13.05.2026", "14.05.2026"]);
+        none(Role::Details, &["5.00%", "7.50%", "10.00%"]);
+        none(Role::Details, &["2.50 kg", "1.75 kg", "10.00 kg"]);
+        none(Role::Details, &["1.5", "2.5", "3.5"]);
+        none(Role::Details, &["33.31234", "44.45678"]);
+        // Words, with a figure now and then.
+        none(Role::Details, &["rent", "fee 1,250.00", "stationery", "1,250.00", "transfer", "cash"]);
+        // One amount says nothing about a column, even a one-row table's.
+        none(Role::Details, &["1,250.00 JOD"]);
+        // Money columns have their own rules; dates are not money.
+        none(Role::Amount, &["1,250.00 JOD", "75.50 JOD"]);
+        none(Role::Date, &["1,250.00", "75.50"]);
+    }
+
+    /// Subtotal rows are not the column's data.
+    #[test]
+    fn only_data_rows_count_for_a_column() {
+        let mut t = table("t0", Shape::NoTotal, &[("c", Role::Details)], &[&["rent"], &["1,250.00"], &["75.50"]]);
+        assert_eq!(column_flags(&doc(vec![t.clone()])).len(), 1);
+        t.rows[2].kind = RowKind::Subtotal;
+        assert!(column_flags(&doc(vec![t])).is_empty());
+    }
 
     /// A sheet whose number columns are mostly blank: real files have hundreds of these cells.
     #[test]

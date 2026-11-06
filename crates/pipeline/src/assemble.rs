@@ -214,9 +214,11 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         let t = text_of(r, c);
                         if !t.is_empty() {
                             vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }]
-                        } else if role.is_money() && boxes[r][c].is_some() {
+                        } else if (role.is_money() || role == Role::Other) && boxes[r][c].is_some() {
                             // No text there, but the page shows ink: a number drawn as a picture.
-                            // Without this the cell would look like one with nothing in it.
+                            // Without this the cell would look like one with nothing in it. `Other`
+                            // is a column with no known header and no text at all, which is what a
+                            // whole column of such numbers looks like.
                             vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }]
                         } else {
                             vec![]
