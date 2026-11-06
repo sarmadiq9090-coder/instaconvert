@@ -32,7 +32,12 @@ use Shown::{Blank, Picture, Text};
 
 /// A ruled page: Date | Details | `UNKNOWN`.
 fn page(third: &[Shown]) -> PageData {
-    let rows = third.len() as u32 + 1;
+    page_with_total(third, None)
+}
+
+/// The same page, with a last row that prints a total in the third column.
+fn page_with_total(third: &[Shown], total: Option<&str>) -> PageData {
+    let rows = third.len() as u32 + 1 + u32::from(total.is_some());
     let mut img = GrayImage::from_pixel(1240, Y0 + rows * RH + 100, Luma([255]));
     for r in 0..=rows {
         for x in XS[0]..=XS[3] {
@@ -76,12 +81,21 @@ fn page(third: &[Shown]) -> PageData {
             Blank => {}
         }
     }
+    if let Some(total) = total {
+        let r = third.len() as u32 + 1;
+        put(r, 1, "Total");
+        put(r, 2, total);
+    }
     PageData { i: 0, dpi: 150, image: img, chars }
 }
 
 fn go(third: &[Shown]) -> Document {
+    go_page(page(third))
+}
+
+fn go_page(p: PageData) -> Document {
     let source = Source { sha256: "0".repeat(64), kind: SourceKind::Text, pages: 1, locked: false, name: None };
-    let d = convert(&[page(third)], &Options { mode: Mode::Fast, source }).0;
+    let d = convert(&[p], &Options { mode: Mode::Fast, source }).0;
     assert_eq!(d.tables.len(), 1, "{d:#?}");
     assert_eq!(d.tables[0].columns.len(), 3, "{:#?}", d.tables[0].columns);
     d
@@ -181,4 +195,20 @@ fn columns_that_hold_no_money_get_no_new_flag() {
         assert_eq!(role(&d), Role::Details, "{shown:?}");
         none(&d);
     }
+}
+
+/// A printed total over numbers drawn as pictures: keeping the warnings closes them, and nothing
+/// has compared those amounts. The bar must not say there is no printed total, or that the amounts
+/// were read twice. (`checks/numbers` tests the same with a column warning.)
+#[test]
+fn kept_warnings_on_a_totals_table_do_not_claim_a_double_read() {
+    let mut d = go_page(page_with_total(&[Picture; 6], Some("2,655.74")));
+    assert_eq!(d.tables[0].printed_total.as_ref().map(|p| p.raw.as_str()), Some("2,655.74"));
+    for id in d.flags.iter().filter(|f| f.is_open()).map(|f| f.id.clone()).collect::<Vec<_>>() {
+        model::apply_decision(&mut d, &id, model::Decision::Keep).unwrap();
+    }
+    assert_eq!(d.summary.open, 0);
+    assert_eq!(d.summary.state, model::State::NoTotal, "never green: nothing was compared");
+    assert_eq!(d.summary.diff, None);
+    assert_eq!(d.summary.match_bar, "mb_total_unchecked");
 }

@@ -293,8 +293,12 @@ function chipText() {
   if (s.state === "empty") return t("rv_state_empty");
   if (s.open > 0) return t("rv_chip_open", { rows, n: n(s.open) });
   if (s.state === "consistent") return t("rv_chip_consistent", { state: consistentText(), rows });
-  return t("rv_state_no_total");
+  return greyTitle();
 }
+/** The grey state's own words, from the summary: a target that could not be compared is not "no total". */
+const totalUnchecked = () => doc.summary.match_bar === "mb_total_unchecked";
+const greyTitle = () => t(totalUnchecked() ? "rv_state_total_unchecked" : "rv_state_no_total");
+const greySub = () => t(doc.summary.match_bar === "mb_no_total" ? "rv_st_no_total_sub" : "rv_st_compare_sub");
 const STATE_ICON = { ok: "checkmark_circle_f", warn: "warning_f", bad: "warning_f", grey: "info" };
 
 // ---------------------------------------------------------------- render
@@ -728,7 +732,8 @@ function toggleBoxes() { boxes = !boxes; drawBoxes(); }
 function checksSummary() {
   const tb = doc.tables[0];
   const list = docOnly() ? ["numbers", "dates", "agreement"]
-    : ["numbers", "dates", "serials", tb?.shape === "balance" ? "balance" : tb?.shape === "no_total" ? null : "totals", "agreement", "completeness"].filter(Boolean);
+    // A total or balance that could not be compared is never listed as fine.
+    : ["numbers", "dates", "serials", totalUnchecked() || tb?.shape === "no_total" ? null : tb?.shape === "balance" ? "balance" : "totals", "agreement", "completeness"].filter(Boolean);
   // Reading problems (an unread page) count as soon as there is one: never "fine" beside them.
   if (doc.flags.some((f) => f.check === "pipeline" && isOpen(f))) list.push("pipeline");
   const rows = list.map((c) => [c, doc.flags.filter((f) => f.check === c && isOpen(f)).length]);
@@ -783,10 +788,10 @@ function renderMatch() {
     return sg;
   });
   const tb = doc.tables[0];
-  const stTitle = w === "ok" ? consistentText() : w === "grey" ? (docOnly() ? reason("mb_document") : t("rv_state_no_total")) : s.state === "empty" ? t("rv_state_empty") : t("rv_st_not_yet");
+  const stTitle = w === "ok" ? consistentText() : w === "grey" ? (docOnly() ? reason("mb_document") : greyTitle()) : s.state === "empty" ? t("rv_state_empty") : t("rv_st_not_yet");
   const stSub = w === "ok" ? t("rv_st_done_sub", { rows: count("rv_rows", s.rows) })
     : s.state === "mismatch" && !s.open ? t("rv_st_mismatch_sub", { diff: ltr(money(s.diff)) })
-      : w === "grey" ? t(docOnly() ? "rv_st_doc_sub" : "rv_st_no_total_sub") : s.state === "empty" ? reason("mb_empty") : t("rv_st_left", { n: n(s.open) });
+      : w === "grey" ? (docOnly() ? t("rv_st_doc_sub") : greySub()) : s.state === "empty" ? reason("mb_empty") : t("rv_st_left", { n: n(s.open) });
   const open = openFlags();
   const cur = currentFlag();
   const ci = cur ? open.findIndex((f) => f.id === cur.id) : -1;

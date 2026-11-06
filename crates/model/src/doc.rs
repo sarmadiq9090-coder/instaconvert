@@ -564,7 +564,8 @@ pub enum State {
     Open,
     /// Total or balance does not match.
     Mismatch,
-    /// Nothing to reconcile against: every amount read twice, grey state.
+    /// Nothing reconciled and nothing open: no target, or a target that could not be compared. Grey
+    /// state; `Summary::match_bar` says which, and whether every amount was read twice.
     #[default]
     NoTotal,
     /// No rows found: hard failure.

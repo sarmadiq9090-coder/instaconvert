@@ -1,5 +1,6 @@
 //! Document summary and the Match bar state. Green ("consistent") needs a
-//! reconciliation target, a difference of 0 and no open flags.
+//! reconciliation target, a difference of 0 and no open flags. The grey state's wording says only
+//! what the document shows (`no_target_bar`).
 
 use crate::{Document, Money, Reason, Role, RowKind, Severity, Shape, State, Table};
 
@@ -10,6 +11,16 @@ pub(crate) static REASONS: &[Reason] = &[
     Reason { key: "mb_mismatch", ar: "الفرق عن المجموع المطبوع: {diff}", en: "Difference from the printed total: {diff}" },
     Reason {
         key: "mb_no_total", ar: "لا يوجد مجموع مطبوع للمطابقة؛ كل مبلغ قُرئ مرتين", en: "No printed total to check against; every amount was read twice"
+    },
+    Reason {
+        key: "mb_no_total_unchecked",
+        ar: "لا يوجد مجموع مطبوع للمطابقة؛ قارن المبالغ بالأصل",
+        en: "No printed total to check against; compare the amounts with the original",
+    },
+    Reason {
+        key: "mb_total_unchecked",
+        ar: "تعذّرت مطابقة المبالغ مع المجموع المطبوع أو الرصيد؛ قارنها بالأصل",
+        en: "The amounts could not be compared with the printed total or balance; compare them with the original",
     },
     Reason { key: "mb_empty", ar: "لم يُعثر على أي صف", en: "No rows were found" },
     Reason { key: "mb_document", ar: "مستند بلا جداول: لا مجاميع للمطابقة", en: "A document without tables: no totals to check" },
@@ -147,6 +158,44 @@ pub fn table_diff(t: &Table) -> Option<Money> {
     }
 }
 
+/// Whether every amount in the document has two readings, and none sits in a column the money
+/// rules skipped. Nothing is claimed for a document with no amounts. A text layer has one reading
+/// per cell; a blank cell with no reading is no amount, but a reader that saw ink and returned
+/// nothing has not read one. `num_column_*` flags are those of `checks/numbers`: a whole column of
+/// what looks like money, which stays unread and unchecked after it is kept.
+fn every_amount_read_twice(doc: &Document) -> bool {
+    if doc.flags.iter().any(|f| f.reason.starts_with("num_column_")) {
+        return false;
+    }
+    let mut amounts = 0usize;
+    for t in &doc.tables {
+        for col in t.columns.iter().filter(|c| c.role.is_money()) {
+            for row in t.rows.iter().filter(|r| r.kind == RowKind::Data) {
+                let Some(c) = row.cell(&col.key) else { continue };
+                if c.raw.trim().is_empty() && c.reads.is_empty() {
+                    continue;
+                }
+                amounts += 1;
+                if c.reads.iter().filter(|r| !r.raw.trim().is_empty()).count() < 2 {
+                    return false;
+                }
+            }
+        }
+    }
+    amounts > 0
+}
+
+/// The grey bar: rows, nothing open, no mismatch, and nothing that could be reconciled.
+fn no_target_bar(doc: &Document, target_unchecked: bool) -> &'static str {
+    if target_unchecked {
+        "mb_total_unchecked"
+    } else if every_amount_read_twice(doc) {
+        "mb_no_total"
+    } else {
+        "mb_no_total_unchecked"
+    }
+}
+
 pub fn recompute_summary(doc: &mut Document) {
     let rows: u32 = doc.tables.iter().map(|t| t.rows.iter().filter(|r| r.kind == RowKind::Data).count() as u32).sum();
     let open = doc.flags.iter().filter(|f| f.is_open()).count() as u32;
@@ -156,6 +205,8 @@ pub fn recompute_summary(doc: &mut Document) {
     let mut mismatch: Option<Money> = None;
     let mut total_diff = Money::default();
     let mut any_balance = false;
+    // A printed total or a running balance is there, and the difference from it cannot be computed.
+    let mut target_unchecked = false;
     for t in &doc.tables {
         if t.shape == Shape::NoTotal {
             checkable = false;
@@ -169,7 +220,10 @@ pub fn recompute_summary(doc: &mut Document) {
                     mismatch = Some(d);
                 }
             }
-            None => checkable = false,
+            None => {
+                checkable = false;
+                target_unchecked |= t.shape == Shape::Balance || t.printed_total.is_some();
+            }
         }
     }
 
@@ -185,7 +239,7 @@ pub fn recompute_summary(doc: &mut Document) {
     } else if checkable {
         (State::Consistent, if any_balance { "mb_consistent_balance" } else { "mb_consistent" })
     } else {
-        (State::NoTotal, "mb_no_total")
+        (State::NoTotal, no_target_bar(doc, target_unchecked))
     };
     doc.summary.rows = rows;
     doc.summary.open = open;

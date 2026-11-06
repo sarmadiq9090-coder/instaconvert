@@ -107,6 +107,81 @@ fn unparsed_amount_is_never_zero_diff() {
     assert_eq!(d.summary.diff, None);
 }
 
+/// Two readings for every filled cell.
+fn read_twice(d: &mut Document) {
+    let read = |reader: &str, raw: &str| Read { reader: reader.into(), raw: raw.into(), p_min: 1.0, alts: vec![] };
+    for t in &mut d.tables {
+        for r in &mut t.rows {
+            for c in r.cells.iter_mut().filter(|c| !c.raw.is_empty()) {
+                c.reads = vec![read("a", &c.raw), read("b", &c.raw)];
+            }
+        }
+    }
+    recompute_summary(d);
+}
+
+#[test]
+fn the_grey_bar_says_read_twice_only_when_the_reads_show_it() {
+    let rows: &[&[&str]] = &[&["25,000"], &["31,000"]];
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], rows)]);
+    assert_eq!(d.summary.state, State::NoTotal);
+    assert_eq!(d.summary.match_bar, "mb_no_total_unchecked", "no reads recorded: nothing to claim");
+    read_twice(&mut d);
+    assert_eq!(d.summary.match_bar, "mb_no_total");
+    // One cell with a single reading, as a text layer gives.
+    let r1 = CellRef::new("t0", "r1", "a");
+    d.cell_mut(&r1).unwrap().reads.truncate(1);
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.match_bar, "mb_no_total_unchecked");
+    // A reader saw ink there and returned nothing.
+    let c = d.cell_mut(&r1).unwrap();
+    c.raw = String::new();
+    c.reads = vec![Read { reader: "a".into(), raw: String::new(), p_min: 0.0, alts: vec![] }];
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.match_bar, "mb_no_total_unchecked");
+    // Nothing there at all: not an amount.
+    d.cell_mut(&r1).unwrap().reads.clear();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.match_bar, "mb_no_total");
+    // No amounts in the document: nothing to say about them.
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("d", Role::Details)], &[&["x"]])]);
+    read_twice(&mut d);
+    assert_eq!(d.summary.match_bar, "mb_no_total_unchecked");
+}
+
+#[test]
+fn the_grey_bar_names_a_target_it_could_not_compare() {
+    // A printed total, and one amount that is not a number.
+    let mut d = owner_shape();
+    read_twice(&mut d);
+    let c = d.cell_mut(&CellRef::new("t0", "r1", "amount")).unwrap();
+    c.value = None;
+    c.raw = "25O.50".into();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::NoTotal);
+    assert_eq!(d.summary.match_bar, "mb_total_unchecked");
+    assert_eq!(d.summary.diff, None);
+    // A running balance the same way.
+    let mut d = doc(vec![table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], &[&["100", "x"]])]);
+    read_twice(&mut d);
+    assert_eq!(d.summary.state, State::NoTotal);
+    assert_eq!(d.summary.match_bar, "mb_total_unchecked");
+    // The totals shape with no printed total found: no target to name.
+    let mut d = doc(vec![table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &[&["1,000"]])]);
+    read_twice(&mut d);
+    assert_eq!(d.summary.state, State::NoTotal);
+    assert_eq!(d.summary.match_bar, "mb_no_total");
+}
+
+#[test]
+fn every_grey_bar_has_both_languages() {
+    for key in ["mb_no_total", "mb_no_total_unchecked", "mb_total_unchecked"] {
+        let args = Default::default();
+        let (ar, en) = (reason_text(key, &args, Lang::Ar), reason_text(key, &args, Lang::En));
+        assert!(ar != key && en != key && ar != en, "{key}: {ar} / {en}");
+    }
+}
+
 #[test]
 fn mismatch_and_fix_keeps_original() {
     let mut d = owner_shape();

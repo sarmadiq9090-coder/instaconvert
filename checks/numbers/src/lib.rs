@@ -495,6 +495,82 @@ mod tests {
         assert_eq!(one(Role::Details, &["1,250.00", "2,000", "300.00"]), want);
     }
 
+    /// `doc` with this check's flags in it, each with an id, ready for decisions.
+    fn flagged(mut d: model::Document) -> model::Document {
+        d.flags = Numbers.run(&d);
+        for (i, f) in d.flags.iter_mut().enumerate() {
+            f.id = format!("f{i}");
+        }
+        model::recompute_summary(&mut d);
+        d
+    }
+
+    fn keep_all(d: &mut model::Document) {
+        for id in d.flags.iter().map(|f| f.id.clone()).collect::<Vec<_>>() {
+            model::apply_decision(d, &id, model::Decision::Keep).unwrap();
+        }
+    }
+
+    const JOD: &[&[&str]] = &[&["1.00 JOD"], &["3.00 JOD"], &["4.00 JOD"], &["5.00 JOD"]];
+
+    /// A column warning kept on a totals table: the bar said there was no printed total and that
+    /// every amount was read twice, and neither was true.
+    #[test]
+    fn a_column_warning_kept_on_a_totals_table_leaves_a_true_match_bar() {
+        let mut t = table("t0", Shape::TotalsOnly, &[("details", Role::Details)], JOD);
+        t.printed_total = Some(model::build::total("13.00", "details"));
+        let mut d = flagged(doc(vec![t]));
+        assert_eq!(d.summary.state, model::State::Open);
+        assert!(d.flags.iter().any(|f| f.reason == "num_column_unchecked"));
+        keep_all(&mut d);
+        assert_eq!(d.summary.open, 0);
+        assert_eq!(d.summary.state, model::State::NoTotal, "never green: nothing was compared");
+        assert_eq!(d.summary.diff, None);
+        assert_eq!(d.summary.match_bar, "mb_total_unchecked");
+    }
+
+    /// With no printed total, "no printed total" is true; a double read is still not.
+    #[test]
+    fn a_column_warning_kept_with_no_total_drops_only_the_double_read() {
+        let mut t = table(
+            "t0",
+            Shape::NoTotal,
+            &[("details", Role::Details), ("a", Role::Amount)],
+            &[&["1.00 JOD", "1.00"], &["3.00 JOD", "3.00"], &["4.00 JOD", "4.00"], &["5.00 JOD", "5.00"]],
+        );
+        let read = |reader: &str, raw: &str| model::Read { reader: reader.into(), raw: raw.into(), p_min: 1.0, alts: vec![] };
+        for r in &mut t.rows {
+            let raw = r.cells[1].raw.clone();
+            r.cells[1].reads = vec![read("a", &raw), read("b", &raw)];
+        }
+        let mut d = flagged(doc(vec![t]));
+        assert!(d.flags.iter().any(|f| f.reason == "num_column_unchecked"));
+        keep_all(&mut d);
+        assert_eq!(d.summary.state, model::State::NoTotal);
+        assert_eq!(d.summary.match_bar, "mb_no_total_unchecked");
+        // Without that column the reads do show it.
+        d.flags.clear();
+        model::recompute_summary(&mut d);
+        assert_eq!(d.summary.match_bar, "mb_no_total");
+    }
+
+    /// Green's rule stays as it was: a target, difference 0, nothing open.
+    #[test]
+    fn a_kept_column_warning_does_not_change_when_green_is_allowed() {
+        let rows: &[&[&str]] = &[&["1.00 JOD", "1.00"], &["3.00 JOD", "3.00"], &["4.00 JOD", "4.00"], &["5.00 JOD", "5.00"]];
+        let mut t = table("t0", Shape::TotalsOnly, &[("details", Role::Details), ("a", Role::Amount)], rows);
+        t.printed_total = Some(model::build::total("13.00", "a"));
+        let mut d = flagged(doc(vec![t]));
+        assert_eq!(d.summary.state, model::State::Open, "not while the warning is open");
+        keep_all(&mut d);
+        assert_eq!(d.summary.state, model::State::Consistent);
+        assert_eq!(d.summary.match_bar, "mb_consistent");
+        // A difference that is not zero never turns green, with the warning kept or not.
+        d.tables[0].printed_total = Some(model::build::total("14.00", "a"));
+        model::recompute_summary(&mut d);
+        assert_eq!(d.summary.state, model::State::Mismatch);
+    }
+
     #[test]
     fn the_flag_says_which_column_and_each_column_gets_its_own() {
         let rows: &[&[&str]] = &[&["1.00 JOD", "2.00 JOD"], &["3.00 JOD", "4.00 JOD"]];
