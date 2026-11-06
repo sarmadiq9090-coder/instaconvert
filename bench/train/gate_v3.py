@@ -348,6 +348,53 @@ def gate(a):
     print("verdict", v, "hard", hard, "soft", soft)
 
 
+def add_voters(items, extra):
+    """Extra single-model voters on top of a deployed group: a voter whose VALUE differs from the shown
+    value flags the cell (any disagreement flags); confidence = min over all voters (rule 3)."""
+    out = []
+    for it in items:
+        it = dict(it)
+        for name, reads in extra.items():
+            rd = reads[it["id"]]
+            v = logical(rd["vis"])
+            if value(it["kind"], v) != value(it["kind"], it["read"]):
+                it["extra_flag"] = True
+            it["conf"] = min(it["conf"], rd["conf"])
+            it["voters"] = dict(it["voters"] or {}, **{name: v})
+        out.append(it)
+    return out
+
+
+def vote(a):
+    """Voting groups on gateB numeric (rules v3: calibB taus per class, H1 Clopper-Pearson)."""
+    d = a.data
+    calib_rows, gnum_rows = load_rows(d, "calibB"), load_rows(d, "gateB_num")
+    res = {"rules": "v3", "sets": {s: SM.manifest_sha(d, s) for s in ("calibB", "gateB_num")}, "groups": {}}
+    for spec in a.group:
+        # NAME=deployed_calib.jsonl,deployed_gate.jsonl[+voter.onnx...]
+        name, rest = spec.split("=", 1)
+        files, *voters = rest.split("+")
+        dc, dg = files.split(",")
+        extra_c = {pathlib.Path(v).stem: reads_single(v, d, "calibB", a.threads, a.cache) for v in voters}
+        extra_g = {pathlib.Path(v).stem: reads_single(v, d, "gateB_num", a.threads, a.cache) for v in voters}
+        cal = add_voters(numeric_items_deployed(calib_rows, dc), extra_c)
+        gat = add_voters(numeric_items_deployed(gnum_rows, dg), extra_g)
+        tau = fit_tau(cal, fallback=fit_tau(cal))
+        m, sil = numeric_metrics(gat, tau)
+        row = {"tau": tau, "voters": voters, "files": [dc, dg]}
+        for L in ("ar", "en"):
+            x = m.get(L, {})
+            acc = round(x.get("correct", 0) / max(1, x.get("n", 1)), 5)
+            row[L] = {"n": x.get("n"), "accuracy": acc, "flag_rate": x.get("flag_rate"), "false_alarm_rate": x.get("false_alarm_rate"),
+                      "silent": x.get("silent"), "silent_cp_upper": x.get("silent_cp_upper"),
+                      "pass": x.get("silent", 1) == 0 and x.get("silent_cp_upper", 1) <= H1_MAX_RATE}
+        row["accept"] = row["ar"]["pass"] and row["en"]["pass"]
+        row["silent_items"] = item_dump(sil)
+        res["groups"][name] = row
+        print(name, {L: {k: row[L][k] for k in ("accuracy", "flag_rate", "silent", "silent_cp_upper")} for L in ("ar", "en")}, "accept", row["accept"], flush=True)
+    json.dump(res, open(a.out, "w"), ensure_ascii=False, indent=1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -357,12 +404,19 @@ def main():
         g.add_argument(f"--{k}", required=True)
     g.add_argument("--deployed-text"); g.add_argument("--deployed-text-base")
     g.add_argument("--threads", type=int, default=4); g.add_argument("--cache")
+    v = sub.add_parser("vote")
+    v.add_argument("data"); v.add_argument("out")
+    v.add_argument("--group", action="append", required=True,
+                   help="NAME=DEPLOYED_CALIB.jsonl,DEPLOYED_GATE.jsonl[+EXTRA_VOTER.onnx ...]")
+    v.add_argument("--threads", type=int, default=4); v.add_argument("--cache")
     s = sub.add_parser("single")
     s.add_argument("model"); s.add_argument("data"); s.add_argument("splits", nargs="+")
     s.add_argument("--threads", type=int, default=4); s.add_argument("--cache")
     a = ap.parse_args()
     if a.cmd == "gate":
         gate(a)
+    elif a.cmd == "vote":
+        vote(a)
     else:
         for sp in a.splits:
             n = len(reads_single(a.model, a.data, sp, a.threads, a.cache))
