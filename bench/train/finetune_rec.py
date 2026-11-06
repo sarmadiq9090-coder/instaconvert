@@ -181,7 +181,10 @@ def main():
     if a.full:  # end-to-end (backbone unfrozen): images in, meant for a GPU (Kaggle/Colab)
         from PIL import Image
         hd = f"{work}/full_logits.onnx"; extract(a.base, hd, [inp], [LOGITS])
-        widths = [Image.open(f"{a.data}/train/img/{r['id']}.png").size[0] for r in rows]
+        from concurrent.futures import ThreadPoolExecutor  # many threads: slow network file systems (Kaggle input)
+        size = lambda r: r["w"] if "w" in r else Image.open(f"{a.data}/train/img/{r['id']}.png").size[0]
+        with ThreadPoolExecutor(64) as ex:
+            widths = list(ex.map(size, rows, chunksize=256))
         Tlen = [max(40, math.ceil(w / 8)) for w in widths]
     else:
         feats, pad = features(bb, inp, a.data, "train", rows, a.threads)

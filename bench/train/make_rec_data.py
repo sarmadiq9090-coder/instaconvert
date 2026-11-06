@@ -92,6 +92,47 @@ def heldout_doc(rng, lang):
     return its
 
 
+AR_LET = "ابتثجحخدذرزسشصضطظعغفقكلمنهويأإآءئؤةى"
+EN_LET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+IND, WES = "٠١٢٣٤٥٦٧٨٩", "0123456789"
+
+
+def random_number(rng, indic):
+    """Digit groups with random separators and zero-heavy tails (train only)."""
+    d = IND if indic else WES
+    g = lambda k: "".join(rng.choice(d) if rng.random() > 0.3 else d[0] for _ in range(k))
+    s = rng.choice(d[1:]) + g(rng.randint(0, 2))
+    sep = rng.choice([",", ".", "٬", "٫", " ", ""] if indic else [",", ".", " ", "", "'"])
+    for _ in range(rng.randint(0, 3)):
+        s += sep + g(3)
+    if rng.random() < 0.6:
+        dec = rng.choice(["٫", ".", ","] if indic else [".", ","])
+        s += dec + g(rng.choice([1, 2, 2, 3]))
+    return rng.choice(["", "", "-", "(", "+"]) + s + rng.choice(["", "", "-", ")", "%"])
+
+
+def random_doc(rng, lang):
+    """TRAIN-ONLY lines of random letters and numbers (not the gate's pseudo_word generator: other
+    alphabet, lengths and mixing), so reading cannot lean on a memorised vocabulary."""
+    its = []
+    for _ in range(4):
+        toks = []
+        for _ in range(rng.randint(1, 7)):
+            r = rng.random()
+            if r < 0.55:
+                let = AR_LET if lang == "ar" else EN_LET
+                toks.append("".join(rng.choice(let) for _ in range(rng.randint(1, 11))))
+            elif r < 0.85:
+                toks.append(random_number(rng, lang == "ar" and rng.random() < 0.6))
+            else:
+                let = EN_LET if lang == "ar" else AR_LET
+                toks.append("".join(rng.choice(let) for _ in range(rng.randint(2, 8))))
+            if rng.random() < 0.15:
+                toks[-1] += rng.choice(":/.-،؛)")
+        its.append((" ".join(toks), "random", "paragraph"))
+    return its
+
+
 def check_heldout_disjoint():
     from synth import content as C
     train_text = " ".join(" ".join(v) for k, v in vars(C).items() if k.isupper() and isinstance(v, list) and not k.startswith("HELDOUT"))
@@ -101,7 +142,7 @@ def check_heldout_disjoint():
 
 
 def job(args):
-    split, start, n, phase, out, boost = args
+    split, start, n, phase, out, boost, rand = args
     pool = F.load("gate" if split == "gate_vocab" else split)
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
     rows, i = [], start
@@ -110,6 +151,8 @@ def job(args):
         dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]; i += 1
         if split == "gate_vocab":
             dt, its = "vocab_heldout", heldout_doc(rng, lang)
+        elif split == "train" and rng.random() < rand:
+            dt, its = "random", random_doc(rng, lang)
         else:
             doc = TEMPLATES[dt].build(rng, lang)
             its = items(doc)
@@ -133,7 +176,7 @@ def job(args):
             sid = f"{split}-{len(rows) + start:07d}"
             img.save(f"{out}/img/{sid}.png", optimize=False, compress_level=3)
             label = normalise(text)
-            rows.append({"id": sid, "text": label, "kind": kind, "block": btype, "doc_type": dt, "lang": lang,
+            rows.append({"id": sid, "w": nw, "text": label, "kind": kind, "block": btype, "doc_type": dt, "lang": lang,
                          "phase": TEMPLATES[dt].PHASE if dt in TEMPLATES else 1, "font": fo["file"], "style": fo["style"],
                          "indic": any("٠" <= c <= "٩" for c in label),
                          "arabic": has_arabic(label), **meta})
@@ -147,16 +190,17 @@ def main():
     ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
     ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
+    ap.add_argument("--random", type=float, default=0.0, help="train: share of documents made of random letters/numbers")
     ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (a kind, or a TAGS name)")
     a = ap.parse_args()
     boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
-    if a.split != "train" and (boost or a.start):
+    if a.split != "train" and (boost or a.start or a.random):
         raise SystemExit("--start/--boost are for train data only")
     check_heldout_disjoint()
     out = pathlib.Path(a.out) / a.split
     (out / "img").mkdir(parents=True, exist_ok=True)
     chunk = 500
-    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost) for s in range(a.start, a.start + a.n, chunk)]
+    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random) for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
     with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
         for rows in p.imap(job, jobs):
