@@ -130,19 +130,10 @@ mod win {
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            let mut len = 0u32;
-            GetTokenInformation(tok, TokenUser, std::ptr::null_mut(), 0, &mut len);
-            let mut buf = vec![0u8; len as usize];
-            let ok = GetTokenInformation(tok, TokenUser, buf.as_mut_ptr() as _, len, &mut len);
+            let sid = token_user(tok);
+            let err = std::io::Error::last_os_error();
             CloseHandle(tok);
-            if ok == 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            let tu = &*(buf.as_ptr() as *const TOKEN_USER);
-            let n = GetLengthSid(tu.User.Sid) as usize;
-            let mut sid = vec![0u8; n];
-            CopySid(n as u32, sid.as_mut_ptr() as PSID, tu.User.Sid);
-            Ok(sid)
+            sid.ok_or(err)
         }
     }
 
@@ -350,6 +341,14 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The SID comes through the one token reader, as bytes and as the text in the pipe's name.
+    #[cfg(windows)]
+    #[test]
+    fn the_users_sid_reads_as_text() {
+        assert!(!win::user_sid().unwrap().is_empty());
+        assert!(win::user_sid_string().unwrap().starts_with("S-1-"));
+    }
 
     #[test]
     fn frames_round_trip_and_are_capped() {
