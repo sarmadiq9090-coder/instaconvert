@@ -1,0 +1,37 @@
+# Bench-only harness: runs the app's deployed numeric readers + checks on line crops.
+# Its own workspace (not a member of the app's): nothing in the app depends on it.
+[package]
+name = "deployed-harness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+model = { path = "../../crates/model" }
+numparse = { path = "../../crates/numparse" }
+layout = { path = "../../crates/layout" }
+models = { path = "../../crates/models" }
+ocr-common = { path = "../../engines/ocr-common" }
+engine-ppocr = { path = "../../engines/ppocr" }
+engine-indic-digits = { path = "../../engines/indic-digits" }
+check-agreement = { path = "../../checks/agreement" }
+check-numbers = { path = "../../checks/numbers" }
+check-dates = { path = "../../checks/dates" }
+check-serials = { path = "../../checks/serials" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rayon = "1.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+
+# `crates/models` with one hook (models-shim/src/lib.rs): a candidate NumB file that is not
+# the pinned sha256 can be loaded under the manifest name `ppocr-v5-ar-rec`.
+[patch."file:///home/user/ic-deployed-wt/crates/models"]
+models = { path = "models-shim" }
+
+# opt-level as the app's release profile; no lto/strip, more codegen units (build time only).
+[profile.release]
+opt-level = 3
+codegen-units = 16

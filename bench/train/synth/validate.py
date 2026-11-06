@@ -25,8 +25,10 @@ def digit(c):
     return None
 
 
-def parse_amount(raw, decimals=6):
-    """-> (ok, issues). decimals=6 ('ANY') because the gate does not know the column currency."""
+def parse_amount(raw, decimals=6, out=None):
+    """-> (ok, issues). decimals=6 ('ANY') because the gate does not know the column currency.
+    out (dict): on success receives "value" = (sign, integer digits, fraction digits without trailing
+    zeros, DR/CR marker), the value-level identity used by the v3 gate (rule 2)."""
     issues = set()
     s = ""
     for c in raw:
@@ -42,16 +44,16 @@ def parse_amount(raw, decimals=6):
             s = s[: -len(t)]
         elif s.startswith(t):
             s = s[len(t):]
-    neg = False
+    neg, drcr = False, ""
     up = s.upper()
     if up.endswith("DR") or up.endswith("CR"):
-        s = s[:-2]; issues.add("UnusualSign")
+        drcr = up[-2:]; s = s[:-2]; issues.add("UnusualSign")
     if s.startswith("(") and s.endswith(")") and len(s) >= 2:
-        s = s[1:-1]; issues.add("UnusualSign")
+        s = s[1:-1]; issues.add("UnusualSign"); neg = True
     if s[:1] in ("-", "−"):
-        s = s[1:]
+        s = s[1:]; neg = True
     elif s[-1:] in ("-", "−"):
-        s = s[:-1]; issues.add("UnusualSign")
+        s = s[:-1]; issues.add("UnusualSign"); neg = True
     elif s[:1] == "+":
         s = s[1:]
     if not s:
@@ -125,10 +127,14 @@ def parse_amount(raw, decimals=6):
         issues.add("TooManyDecimals")
     if len(frac) > 6:
         return False, issues
+    if out is not None:
+        ip = "".join(map(str, digits[:int_end])).lstrip("0") or "0"
+        fp = "".join(map(str, frac)).rstrip("0")
+        out["value"] = ("-" if neg and (ip != "0" or fp) else "+", ip, fp, drcr)
     return True, issues
 
 
-def parse_date_numeric(raw, dmy=True):
+def parse_date_numeric(raw, dmy=True, out=None):
     issues = set()
     parts, script = [""], None
     for c in raw.strip():
@@ -152,7 +158,10 @@ def parse_date_numeric(raw, dmy=True):
     if len(parts) == 1:
         n = int(parts[0])
         if 32874 <= n <= 73415 and len(parts[0]) == 5:
-            issues.add("ExcelSerial"); return True, issues
+            issues.add("ExcelSerial")
+            if out is not None:
+                out["value"] = ("serial", n)
+            return True, issues
         return False, issues
     if len(parts) != 3 or any(not p or len(p) > 4 for p in parts):
         return False, issues
@@ -183,6 +192,8 @@ def parse_date_numeric(raw, dmy=True):
     mdays = 30 if hijri else [31, 29 if (y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
     if not (1 <= d <= mdays):
         return False, issues
+    if out is not None:
+        out["value"] = (y, m, d)
     return True, issues
 
 
@@ -201,14 +212,14 @@ _MONTHS = None
 _DIG = "[0-9٠-٩]"
 
 
-def parse_date(raw):
+def parse_date(raw, out=None):
     global _MONTHS
     s = raw.strip()
     for suf in (" هـ", "هـ", " ه"):
         if s.endswith(suf):
             s = s[: -len(suf)].strip(); break
     if not re.search("[A-Za-zء-ي]", s):
-        return parse_date_numeric(s)
+        return parse_date_numeric(s, out=out)
     _MONTHS = _MONTHS or _months()
     m = re.fullmatch(rf"({_DIG}{{1,2}})[ -]([^\d٠-٩,]+?)[ -]({_DIG}{{2,4}})", s) or None
     if m:
@@ -227,6 +238,8 @@ def parse_date(raw):
         issues.add("TwoDigitYear"); yi += 2000
     if len(y) == 3 or not (1 <= di <= 31) or not (1300 <= yi <= 1600 or 1900 <= yi <= 2100):
         return False, issues
+    if out is not None:
+        out["value"] = (yi, _MONTHS.get(mn.lower(), _MONTHS.get(mn)), di)
     return True, issues
 
 
@@ -245,3 +258,19 @@ def check(kind, text):
     else:
         return "accept"
     return "accept" if ok and not (iss & FLAG_ISSUES) else "flag"
+
+
+def value(kind, text):
+    """Value-level identity of a numeric read (rules v3, rule 2), or None if it does not parse.
+    Two reads with equal values differ only in format (grouping, spaces, digit script, separators)."""
+    out = {}
+    if kind == "amount":
+        ok, _ = parse_amount(text, out=out)
+    elif kind == "date":
+        ok, _ = parse_date(text, out=out)
+    elif kind == "serial":
+        ds = [digit(c) for c in text if not c.isspace()]
+        return ("serial", int("".join(str(d[0]) for d in ds))) if ds and all(ds) else None
+    else:
+        return text
+    return out.get("value") if ok else None

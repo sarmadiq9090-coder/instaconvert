@@ -27,7 +27,7 @@ NUMERIC = ("amount", "date", "serial")
 
 def load_rows(d, split):
     rows = [dict(json.loads(x), _split=split) for x in open(pathlib.Path(d) / split / "labels.jsonl", encoding="utf-8")]
-    if split in ("gate", "dev") and (pathlib.Path(d) / f"{split}_vocab" / "labels.jsonl").exists():
+    if not split.endswith("_vocab") and (pathlib.Path(d) / f"{split}_vocab" / "labels.jsonl").exists():
         rows += load_rows(d, f"{split}_vocab")  # held-out vocabulary slice (doc_type vocab_heldout)
     return rows
 
