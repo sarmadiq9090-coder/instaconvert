@@ -135,3 +135,96 @@ fn no_page_images_is_an_error() {
     let e = PdfOcr.export(&d, &ExportOpts { lang: Lang::Ar, review: false, images: None }, &mut out).unwrap_err();
     assert_eq!(e, "pdf_no_pages");
 }
+
+fn fixed_cell_doc() -> model::Document {
+    let mut tb = table("t0", Shape::NoTotal, &[("details", Role::Details), ("amount", Role::Amount)], &[&["سحب نقدي", "1,250"], &["إيداع", "3,000"]]);
+    let boxes = [[[400, 100, 500, 40], [100, 100, 250, 40]], [[400, 160, 500, 40], [100, 160, 250, 40]]];
+    for (r, bb) in tb.rows.iter_mut().zip(boxes) {
+        for (c, b) in r.cells.iter_mut().zip(bb) {
+            c.crop_ref = Some(CropRef { page: 0, bbox: b, sha256: None });
+        }
+    }
+    let mut d = doc(vec![tb]);
+    let word = |t: &str, b: [u32; 4]| Word { text: t.into(), bbox: b, ..Default::default() };
+    let words = vec![
+        word("سحب", [700, 105, 100, 30]),
+        word("نقدي", [590, 105, 100, 30]),
+        word("1,250", [200, 105, 130, 30]),
+        word("إيداع", [700, 165, 100, 30]),
+        word("3,000", [200, 165, 130, 30]),
+        // Outside any table.
+        word("1,250", [100, 400, 130, 30]),
+    ];
+    d.pages = vec![Page { i: 0, dpi: 150, width: W, height: H, words, ..Default::default() }];
+    d
+}
+
+fn fix_amount(d: &mut model::Document) {
+    let row = d.tables[0].rows[0].id.clone();
+    model::user_edit(d, &format!("t0/{row}/amount"), "1,750".into(), model::Value::Money { minor: "1750".into(), scale: 0 }).unwrap();
+}
+
+/// A fixed cell is in the text layer at its own box, and only its words give way.
+#[test]
+fn a_cell_fix_replaces_only_that_cells_words_in_the_layer() {
+    let mut d = fixed_cell_doc();
+    let before = exporter_pdf_ocr::page_words(&d, &d.pages[0]);
+    assert_eq!(before.iter().filter(|w| w.0 == "1,250").count(), 2);
+    fix_amount(&mut d);
+    let w = exporter_pdf_ocr::page_words(&d, &d.pages[0]);
+    let at = |t: &str| w.iter().filter(|x| x.0 == t).map(|x| x.1).collect::<Vec<_>>();
+    assert_eq!(at("1,750"), vec![[100.0, 100.0, 250.0, 40.0]], "at the cell's box");
+    assert_eq!(at("1,250"), vec![[100.0, 400.0, 130.0, 30.0]], "the same number outside the cell stays");
+    assert_eq!(at("3,000").len(), 1, "other cells stay");
+    assert_eq!(at("سحب").len(), 1, "other columns stay");
+    assert_eq!(w.len(), before.len());
+}
+
+/// A word in the box that is not one of the cell's stays in the layer.
+#[test]
+fn a_word_that_is_not_the_cells_stays() {
+    let mut d = fixed_cell_doc();
+    d.pages[0].words.push(Word { text: "ملاحظة".into(), bbox: [150, 110, 40, 20], ..Default::default() });
+    fix_amount(&mut d);
+    let w = exporter_pdf_ocr::page_words(&d, &d.pages[0]);
+    assert!(w.iter().any(|x| x.0 == "ملاحظة"));
+    assert!(w.iter().any(|x| x.0 == "1,750"));
+}
+
+/// The list of fixes has the original beside the value used, for cells, words and fields.
+#[test]
+fn the_list_of_fixes_keeps_every_original() {
+    let mut d = fixed_cell_doc();
+    assert!(exporter_pdf_ocr::fix_rows(&d, Lang::En).is_empty(), "nothing fixed: no list");
+    d.pages[0].words[5].text = "1,25O".into();
+    fix_amount(&mut d);
+    model::user_edit(&mut d, "word/0/5", "1,250".into(), model::Value::Text { s: "1,250".into() }).unwrap();
+    let rows = exporter_pdf_ocr::fix_rows(&d, Lang::En);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][..3], ["Page 1, row 1".to_string(), "1,250".to_string(), "1,750".to_string()]);
+    assert_eq!(rows[1][..3], ["Word on page 1".to_string(), "1,25O".to_string(), "1,250".to_string()]);
+}
+
+/// The file: the page's hidden text has the fix and not the original, the page's picture is not
+/// touched, and a last page shows both.
+#[test]
+fn a_fix_round_trips_with_its_original_on_a_last_page() {
+    let mut d = fixed_cell_doc();
+    let bars: Vec<[u32; 4]> = d.pages[0].words.iter().map(|w| w.bbox).collect();
+    fix_amount(&mut d);
+    // pdftotext() renders page 1 only and checks no visible text is on it.
+    let Some(text) = pdftotext(&export(&d, scan(&bars)), "f") else { return };
+    let (first, rest) = text.split_once('\u{c}').expect("more than one page");
+    assert!(first.contains("1,750"), "{first}");
+    assert_eq!(first.matches("1,250").count(), 1, "only the one outside the cell: {first}");
+    assert!(rest.contains("1,750") && rest.contains("1,250"), "{rest}");
+}
+
+/// Nothing fixed: the document keeps exactly its own pages.
+#[test]
+fn no_fix_no_extra_page() {
+    let d = fixed_cell_doc();
+    let bars: Vec<[u32; 4]> = d.pages[0].words.iter().map(|w| w.bbox).collect();
+    let Some(text) = pdftotext(&export(&d, scan(&bars)), "n") else { return };
+    assert_eq!(text.matches('\u{c}').count(), 1, "one page: {text}");
+}
