@@ -7,12 +7,15 @@
 //! | `sandbox`, `job` | the worker: AppContainer (no capabilities) + Job object |
 //! | `store` | MSIX/Store mode (package identity, StartupTask) |
 //! | `signed`, `fetch`, `models`, `update` | signed manifest, resumable downloads, models, portable updater |
+//! | `http`, `keys` | online modes: requests with no redirects and capped answers; API keys under DPAPI |
 //! | `crash` | crash log + "Report a problem" |
 
 pub mod crash;
 pub mod data;
 pub mod fetch;
+pub mod http;
 pub mod job;
+pub mod keys;
 pub mod lang;
 pub mod models;
 pub mod pipe;
