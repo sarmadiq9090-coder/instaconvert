@@ -38,6 +38,7 @@ check-hijri = { path = "../../checks/hijri" }
 check-invoice = { path = "../../checks/invoice" }
 check-letter = { path = "../../checks/letter" }
 check-numbers = { path = "../../checks/numbers" }
+check-online = { path = "../../checks/online" }
 check-outliers = { path = "../../checks/outliers" }
 check-serials = { path = "../../checks/serials" }
 check-subtotals = { path = "../../checks/subtotals" }
@@ -45,6 +46,9 @@ check-templates = { path = "../../checks/templates" }
 check-text-order = { path = "../../checks/text-order" }
 check-totals = { path = "../../checks/totals" }
 check-words = { path = "../../checks/words" }
+engine-azure = { path = "../../engines/azure" }
+engine-chat-handoff = { path = "../../engines/chat-handoff" }
+engine-gemini = { path = "../../engines/gemini" }
 engine-indic-digits = { path = "../../engines/indic-digits" }
 engine-ppocr = { path = "../../engines/ppocr" }
 exporter-docx = { path = "../../exporters/docx" }

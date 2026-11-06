@@ -160,11 +160,25 @@ pub fn run_conversion(
 /// only a review may produce (decisions, fixes, user flags), give every flag a
 /// fresh id (a forged id could wrap the next id, or make a decision hit the wrong
 /// flag), then re-run every check and recompute the summary, so a forged answer
-/// cannot show green.
+/// cannot show green. The worker has no network: anything it says about an online
+/// provider is forged too, and where a value came from must stay true.
 pub fn distrust_worker_answer(doc: &mut Document, sha256: &str, name: Option<String>, images: usize) {
     doc.source.sha256 = sha256.to_string();
     doc.source.name = name;
     doc.source.pages = images as u32;
+    doc.provider = None;
+    doc.privacy = model::Privacy::Local;
+    if doc.mode == Mode::Online {
+        doc.mode = Mode::Fast;
+    }
+    doc.readers.retain(|r| !r.id.starts_with(online::READER_PREFIX));
+    for t in &mut doc.tables {
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                c.reads.retain(|x| !online::merge::is_online_read(x));
+            }
+        }
+    }
     doc.flags.retain(|f| f.check != "user");
     // Our own ids, small and dense (p0.. for the pipeline's, f0.. for checks'):
     // a forged id ("f4294967295", text, duplicates) never reaches the review.
@@ -346,7 +360,7 @@ pub fn parse_for_target(doc: &Document, target: &model::Target, raw: &str) -> Re
 /// Re-run every check after a decision. A decision never changes a table's columns, so an
 /// open layout flag can stop being raised only because the learned layouts changed (switched
 /// off, forgotten, another one learned). That must not clear it: only the user's decision does.
-fn recheck(doc: &mut Document) {
+pub(crate) fn recheck(doc: &mut Document) {
     let open: Vec<model::Flag> = doc.flags.iter().filter(|f| f.check == "templates" && f.status == model::FlagStatus::Open).cloned().collect();
     pipeline::revalidate(doc);
     let same = |a: &model::Flag, b: &model::Flag| a.check == b.check && a.cell == b.cell && a.reason == b.reason;

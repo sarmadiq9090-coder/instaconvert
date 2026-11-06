@@ -36,7 +36,8 @@ fn main() -> ExitCode {
 // ------------------------------------------------------------------ sync
 
 /// (package name, path relative to a crate in crates/) for every module crate of `groups`.
-fn modules(groups: &[&str]) -> Vec<(String, String)> {
+/// `worker`: leave out crates marked `parent-only = true` (the online readers).
+fn modules(groups: &[&str], worker: bool) -> Vec<(String, String)> {
     let mut v = Vec::new();
     for group in groups {
         let Ok(rd) = std::fs::read_dir(root().join(group)) else { continue };
@@ -44,7 +45,7 @@ fn modules(groups: &[&str]) -> Vec<(String, String)> {
             let toml = e.path().join("Cargo.toml");
             let Ok(s) = std::fs::read_to_string(&toml) else { continue };
             // Library helpers shared by a group (e.g. engines/ocr-common) are not registrations.
-            if s.contains("registers = false") {
+            if s.contains("registers = false") || (worker && s.contains("parent-only = true")) {
                 continue;
             }
             if let Some(name) = s.lines().find_map(|l| l.trim().strip_prefix("name = ").map(|x| x.trim_matches('"').to_string())) {
@@ -74,7 +75,7 @@ fn sync(check: bool) -> Result<(), String> {
         let toml_p = root().join(krate).join("Cargo.toml");
         let Ok(toml) = std::fs::read_to_string(&toml_p) else { continue }; // not created yet
         let linked_p = root().join(krate).join("src/linked.rs");
-        let mods = modules(groups);
+        let mods = modules(groups, *krate == "crates/worker-bin");
         let deps: String = mods.iter().map(|(n, p)| format!("{n} = {{ path = \"{p}\" }}\n")).collect();
         let new_toml = replace_block(&toml, "# BEGIN GENERATED", "# END GENERATED", &deps)?;
         let mut linked = String::from(

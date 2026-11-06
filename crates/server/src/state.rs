@@ -29,11 +29,29 @@ pub struct Settings {
     /// Learn the layouts the user reviews and use them as hints. Off by default: while off
     /// the learned-layouts folder is neither written nor read.
     pub learn_layouts: bool,
+    /// Offer online reading (the user's own key, or chat hand-off). Off by default: while off,
+    /// no route saves a key, plans a sending or sends anything. Each document still needs its
+    /// own confirmation of what goes where.
+    pub online_enabled: bool,
+    /// The user's Azure resource address (not a secret); checked when saved.
+    pub azure_endpoint: String,
+    pub gemini_model: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: "auto".into(), theme: "auto".into(), mode: "fast".into(), review: true, history: true, format: "xlsx".into(), learn_layouts: false }
+        Self {
+            lang: "auto".into(),
+            theme: "auto".into(),
+            mode: "fast".into(),
+            review: true,
+            history: true,
+            format: "xlsx".into(),
+            learn_layouts: false,
+            online_enabled: false,
+            azure_endpoint: String::new(),
+            gemini_model: online::DEFAULT_GEMINI_MODEL.into(),
+        }
     }
 }
 
@@ -143,6 +161,41 @@ impl Images for Entry {
     }
 }
 
+/// One confirmation waiting to be used: what the user was shown about one document.
+#[derive(Debug, Clone)]
+pub struct OnlinePlan {
+    pub doc: String,
+    pub provider: &'static str,
+    /// The address shown to the user. A sending to any other address is refused.
+    pub base: String,
+    pub made: std::time::Instant,
+}
+
+/// Where the online modes get their transport and keys. The app always builds
+/// [`OnlineEnv::system`]. The other values exist for the tests' mock server: no setting,
+/// environment variable or route can change them.
+pub struct OnlineEnv {
+    pub http: Arc<dyn online::Http>,
+    pub keys: platform::keys::Store,
+    /// Provider id -> base URL, replacing the provider's own address.
+    pub base_override: HashMap<String, String>,
+    /// Do not wait between polls.
+    pub no_wait: bool,
+    pub plans: std::sync::Mutex<HashMap<String, OnlinePlan>>,
+}
+
+impl OnlineEnv {
+    pub fn system(root: &std::path::Path) -> Self {
+        Self {
+            http: Arc::new(platform::http::Client::system()),
+            keys: platform::keys::Store::open(root.join("keys")),
+            base_override: HashMap::new(),
+            no_wait: false,
+            plans: Default::default(),
+        }
+    }
+}
+
 /// A file waiting to be converted (from the command line, Explorer, "Open with").
 #[derive(Debug, Clone, Serialize)]
 pub struct InboxItem {
@@ -214,6 +267,7 @@ pub struct AppState {
     pub jobs: Arc<Jobs>,
     /// Server-sent events for the UI (`GET /api/app/events`).
     pub events: tokio::sync::broadcast::Sender<serde_json::Value>,
+    pub online: Arc<OnlineEnv>,
 }
 
 impl AppState {
@@ -226,6 +280,7 @@ impl AppState {
         let (events, _) = tokio::sync::broadcast::channel(256);
         let settings = Settings::load(&paths.settings);
         let learn_layouts = settings.learn_layouts;
+        let online = Arc::new(OnlineEnv::system(&paths.root));
         let st = Self {
             token,
             launch_key,
@@ -237,6 +292,7 @@ impl AppState {
             inbox: Default::default(),
             jobs: Default::default(),
             events,
+            online,
         };
         if learn_layouts {
             st.sync_learned(true);

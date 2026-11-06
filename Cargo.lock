@@ -54,6 +54,7 @@ dependencies = [
  "check-invoice",
  "check-letter",
  "check-numbers",
+ "check-online",
  "check-outliers",
  "check-serials",
  "check-subtotals",
@@ -61,6 +62,9 @@ dependencies = [
  "check-text-order",
  "check-totals",
  "check-words",
+ "engine-azure",
+ "engine-chat-handoff",
+ "engine-gemini",
  "engine-indic-digits",
  "engine-ppocr",
  "exporter-docx",
@@ -451,6 +455,15 @@ dependencies = [
 
 [[package]]
 name = "check-numbers"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
+name = "check-online"
 version = "0.1.0"
 dependencies = [
  "linkme",
@@ -921,6 +934,37 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "engine-azure"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "online",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "engine-chat-handoff"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "online",
+]
+
+[[package]]
+name = "engine-gemini"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "online",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "engine-indic-digits"
@@ -2471,6 +2515,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "online"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "numparse",
+ "pipeline",
+ "platform",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "ooxml"
 version = "0.1.0"
 dependencies = [
@@ -3166,7 +3224,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "check-agreement",
+ "check-numbers",
+ "check-online",
  "check-templates",
+ "engine-azure",
+ "engine-chat-handoff",
+ "engine-gemini",
+ "exporter-txt",
  "futures-util",
  "getrandom 0.3.4",
  "http-body-util",
@@ -3175,6 +3240,7 @@ dependencies = [
  "mime_guess",
  "model",
  "numparse",
+ "online",
  "pipeline",
  "platform",
  "rust-embed",
@@ -4359,6 +4425,7 @@ dependencies = [
  "check-invoice",
  "check-letter",
  "check-numbers",
+ "check-online",
  "check-outliers",
  "check-serials",
  "check-subtotals",
