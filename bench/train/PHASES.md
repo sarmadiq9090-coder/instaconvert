@@ -37,9 +37,16 @@ kept frozen, so phase-2 models are also checked against phase 1.
 
 ## Gate (both phases)
 
-1. Run the model on **calib**. tau = the smallest confidence threshold with 0 silent errors on calib
-   numeric cells (amount, date, serial). Silent = wrong, accepted by the strict parser, and
-   p_min >= tau.
+Amended by the training council (training, accuracy and product leads) on 2026-11-06, at the
+owner's request. `rec_gate.py` implements this text exactly.
+
+1. Run the model on **calib**. Confidence of a line = min(p_min, 1 − the highest non-blank
+   probability on any frame decoded as blank). p_min alone cannot see a confident **deletion**
+   (a dropped comma or zero emits nothing); the second term can. tau = the smallest threshold
+   with 0 silent errors on calib numeric cells (amount, date, serial). Silent = wrong, accepted by
+   the strict parser, and confidence >= tau. tau is fitted on calib only and never on the gate. The
+   baseline is always re-scored with the same confidence rule (`--conf`; the gate refuses a
+   baseline scored with another rule).
 2. Run on **gate** with that tau. Comparisons happen in visual order, which is the recogniser's
    native output (see `synth/order.py`).
 3. Metrics, reported for Arabic and English side by side, overall, per `doc_type` and per `kind`:
@@ -50,11 +57,33 @@ kept frozen, so phase-2 models are also checked against phase 1.
    - `vocab_heldout` slice: real words that appear in no training list, plus random-letter
      pseudo-words, so text gains cannot come from a memorised vocabulary (`make_rec_data.py`
      asserts the lists are disjoint).
-4. **REJECT** if any of the following holds; otherwise ACCEPT:
-   - any gate silent error;
-   - any metric worse than the baseline for `ar` or `en`, overall or in any `lang/doc_type` or
-     `lang/kind` slice (exact, word accuracy, Indic exact can only rise; CER, silent errors, flag
-     rate, occluded-unflagged can only fall).
+4. Verdicts: **ACCEPT**, **PROVISIONAL** or **REJECT**.
+   - **Hard lines** (no tolerance): H1 0 gate numeric silent errors. H2 occluded wrong-and-unflagged
+     <= baseline, per language. H3 every flag-only case (e.g. `handwriting`) is 100% flagged.
+   - **Soft lines**: exact, word accuracy and Indic exact may not fall, and CER may not rise, by more
+     than max(1 point, 2·√(p(1−p)/n)) (p = baseline value, n = slice size), for `ar` and `en`
+     overall and in every `lang/doc_type` and `lang/kind` slice. Slices with n < 100 are judged only
+     inside their language total. Smaller drops are listed in the results JSON
+     (`drops_within_tolerance`).
+   - **Memorisation guard**: `kind:pseudo_word`, `kind:unseen_word` and `vocab_heldout` get no
+     exemption beyond that tolerance. A pull toward known vocabulary is the mechanism behind
+     confident substitutions.
+   - **Review cost**: numeric flag rate per language may not exceed the baseline by more than the
+     same tolerance. A falling flag rate is never counted as a gain.
+   - **ACCEPT**: all hard and soft lines pass.
+   - **PROVISIONAL**: only H1 fails, the candidate has strictly fewer silent errors than the
+     baseline in each language that has any, and no slice goes from 0 to > 0 silent errors. A
+     provisional model may be tried on a `claude/*` branch with the owner's written approval. It is
+     never released or tagged, never cited in the UI, never written to `bench/accuracy.json`, and does
+     not complete a phase. Its remaining silent errors are run end-to-end through the app's checks
+     and the outcome is recorded. It is replaced by the next ACCEPT or a safer PROVISIONAL.
+   - **REJECT**: anything else.
+   - **Gate use**: recipes are tuned on a **dev** split (calib fonts, fresh seeds) that mirrors every
+     gate slice. The gate is run once per candidate, identified by its sha256.
+   - **Before any release** (on top of ACCEPT): a real-document check on a small owner-consented set
+     kept outside git (0 silent numeric errors, every occluded line flagged), the manifest sha256
+     matches the gate result, rollback to the previous sha256 is tested, and the owner approves in
+     the release-train PR.
 5. Results JSON (with the model's sha256) goes to `results/`. Only the CI gate writes
    `bench/accuracy.json`.
 

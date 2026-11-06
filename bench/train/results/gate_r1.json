@@ -1,9 +1,10 @@
 {
  "model": "ar5_r1.onnx",
  "sha256": "30fbfcc849d5e73d608ebcfe8f899ef59a9b1dbad2343383ee70568efd93647a",
- "tau": 0.9981410966644287,
+ "tau": 0.991295801235199,
+ "conf": "pmin_del",
  "order": "visual",
- "s_per_crop_batched": 0.015,
+ "s_per_crop_batched": 0.0149,
  "calib": {
   "all": {
    "n": 3000,
@@ -13,7 +14,7 @@
    "num_n": 1140,
    "num_silent": 0,
    "num_wrong": 56,
-   "num_flag_rate": 0.2965,
+   "num_flag_rate": 0.4482,
    "indic_n": 402,
    "indic_exact": 0.7836,
    "occ_n": 358,
@@ -27,7 +28,7 @@
    "num_n": 577,
    "num_silent": 0,
    "num_wrong": 45,
-   "num_flag_rate": 0.3847,
+   "num_flag_rate": 0.4974,
    "indic_n": 402,
    "indic_exact": 0.7836,
    "occ_n": 172,
@@ -41,7 +42,7 @@
    "num_n": 563,
    "num_silent": 0,
    "num_wrong": 11,
-   "num_flag_rate": 0.206,
+   "num_flag_rate": 0.3979,
    "occ_n": 186,
    "occ_wrong_unflagged": 0
   }
@@ -55,11 +56,11 @@
    "num_n": 2399,
    "num_silent": 2,
    "num_wrong": 128,
-   "num_flag_rate": 0.2872,
+   "num_flag_rate": 0.4469,
    "indic_n": 763,
    "indic_exact": 0.7864,
    "occ_n": 887,
-   "occ_wrong_unflagged": 3
+   "occ_wrong_unflagged": 0
   },
   "ar": {
    "n": 3609,
@@ -69,11 +70,11 @@
    "num_n": 1226,
    "num_silent": 2,
    "num_wrong": 106,
-   "num_flag_rate": 0.3589,
+   "num_flag_rate": 0.4837,
    "indic_n": 763,
    "indic_exact": 0.7864,
    "occ_n": 463,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "ar/invoice": {
    "n": 780,
@@ -81,9 +82,9 @@
    "cer": 0.0178,
    "word_acc": 0.9375,
    "num_n": 463,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 36,
-   "num_flag_rate": 0.2916,
+   "num_flag_rate": 0.4082,
    "indic_n": 244,
    "indic_exact": 0.8156,
    "occ_n": 86,
@@ -95,9 +96,9 @@
    "cer": 0.0236,
    "word_acc": 0.8941,
    "num_n": 282,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 33,
-   "num_flag_rate": 0.422,
+   "num_flag_rate": 0.6028,
    "indic_n": 95,
    "indic_exact": 0.7474,
    "occ_n": 32,
@@ -141,7 +142,7 @@
    "num_n": 181,
    "num_silent": 0,
    "num_wrong": 3,
-   "num_flag_rate": 0.0884,
+   "num_flag_rate": 0.105,
    "indic_n": 63,
    "indic_exact": 0.9683,
    "occ_n": 19,
@@ -163,7 +164,7 @@
    "num_n": 652,
    "num_silent": 1,
    "num_wrong": 81,
-   "num_flag_rate": 0.4494,
+   "num_flag_rate": 0.6212,
    "indic_n": 240,
    "indic_exact": 0.7208,
    "occ_n": 79,
@@ -177,7 +178,7 @@
    "num_n": 178,
    "num_silent": 0,
    "num_wrong": 12,
-   "num_flag_rate": 0.5899,
+   "num_flag_rate": 0.7809,
    "indic_n": 73,
    "indic_exact": 0.8493,
    "occ_n": 27,
@@ -229,7 +230,7 @@
    "num_n": 396,
    "num_silent": 1,
    "num_wrong": 13,
-   "num_flag_rate": 0.1061,
+   "num_flag_rate": 0.1237,
    "indic_n": 144,
    "indic_exact": 0.9514,
    "occ_n": 52,
@@ -241,7 +242,7 @@
    "cer": 0.0113,
    "word_acc": 0.963,
    "occ_n": 104,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "ar/kind:unseen_word": {
    "n": 293,
@@ -295,9 +296,9 @@
    "cer": 0.0115,
    "word_acc": 0.9571,
    "num_n": 188,
-   "num_silent": 2,
+   "num_silent": 1,
    "num_wrong": 20,
-   "num_flag_rate": 0.367,
+   "num_flag_rate": 0.4202,
    "indic_n": 157,
    "indic_exact": 0.8089,
    "occ_n": 104,
@@ -309,9 +310,9 @@
    "cer": 0.0293,
    "word_acc": 0.8537,
    "num_n": 104,
-   "num_silent": 1,
+   "num_silent": 0,
    "num_wrong": 16,
-   "num_flag_rate": 0.5769,
+   "num_flag_rate": 0.6731,
    "indic_n": 55,
    "indic_exact": 0.7455,
    "occ_n": 17,
@@ -367,11 +368,11 @@
    "num_n": 575,
    "num_silent": 0,
    "num_wrong": 50,
-   "num_flag_rate": 0.4104,
+   "num_flag_rate": 0.5652,
    "indic_n": 215,
    "indic_exact": 0.7814,
    "occ_n": 97,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "ar/statement/kind:amount": {
    "n": 266,
@@ -381,7 +382,7 @@
    "num_n": 266,
    "num_silent": 0,
    "num_wrong": 32,
-   "num_flag_rate": 0.4286,
+   "num_flag_rate": 0.6203,
    "indic_n": 90,
    "indic_exact": 0.6778,
    "occ_n": 30,
@@ -395,7 +396,7 @@
    "num_n": 178,
    "num_silent": 0,
    "num_wrong": 12,
-   "num_flag_rate": 0.5899,
+   "num_flag_rate": 0.7809,
    "indic_n": 73,
    "indic_exact": 0.8493,
    "occ_n": 27,
@@ -419,7 +420,7 @@
    "num_n": 131,
    "num_silent": 0,
    "num_wrong": 6,
-   "num_flag_rate": 0.1298,
+   "num_flag_rate": 0.1603,
    "indic_n": 43,
    "indic_exact": 0.8837,
    "occ_n": 17,
@@ -431,7 +432,7 @@
    "cer": 0.0085,
    "word_acc": 0.9609,
    "occ_n": 12,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "ar/style:kufi": {
    "n": 409,
@@ -441,7 +442,7 @@
    "num_n": 142,
    "num_silent": 0,
    "num_wrong": 6,
-   "num_flag_rate": 0.3451,
+   "num_flag_rate": 0.4789,
    "indic_n": 103,
    "indic_exact": 0.9126,
    "occ_n": 40,
@@ -453,13 +454,13 @@
    "cer": 0.024,
    "word_acc": 0.9044,
    "num_n": 407,
-   "num_silent": 1,
+   "num_silent": 2,
    "num_wrong": 37,
-   "num_flag_rate": 0.3317,
+   "num_flag_rate": 0.4742,
    "indic_n": 243,
    "indic_exact": 0.7654,
    "occ_n": 154,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "ar/style:sans": {
    "n": 2003,
@@ -467,9 +468,9 @@
    "cer": 0.0196,
    "word_acc": 0.9254,
    "num_n": 677,
-   "num_silent": 1,
+   "num_silent": 0,
    "num_wrong": 63,
-   "num_flag_rate": 0.3781,
+   "num_flag_rate": 0.4904,
    "indic_n": 417,
    "indic_exact": 0.7674,
    "occ_n": 269,
@@ -507,9 +508,9 @@
    "num_n": 1173,
    "num_silent": 0,
    "num_wrong": 22,
-   "num_flag_rate": 0.2123,
+   "num_flag_rate": 0.4084,
    "occ_n": 424,
-   "occ_wrong_unflagged": 2
+   "occ_wrong_unflagged": 0
   },
   "en/invoice": {
    "n": 741,
@@ -519,9 +520,9 @@
    "num_n": 463,
    "num_silent": 0,
    "num_wrong": 9,
-   "num_flag_rate": 0.149,
+   "num_flag_rate": 0.3305,
    "occ_n": 74,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/invoice/kind:amount": {
    "n": 268,
@@ -531,7 +532,7 @@
    "num_n": 268,
    "num_silent": 0,
    "num_wrong": 8,
-   "num_flag_rate": 0.2201,
+   "num_flag_rate": 0.5299,
    "occ_n": 27,
    "occ_wrong_unflagged": 0
   },
@@ -541,7 +542,7 @@
    "cer": 0.0026,
    "word_acc": 0.9821,
    "occ_n": 15,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/invoice/kind:mixed": {
    "n": 4,
@@ -565,7 +566,7 @@
    "num_n": 195,
    "num_silent": 0,
    "num_wrong": 1,
-   "num_flag_rate": 0.0513,
+   "num_flag_rate": 0.0564,
    "occ_n": 19,
    "occ_wrong_unflagged": 0
   },
@@ -585,7 +586,7 @@
    "num_n": 608,
    "num_silent": 0,
    "num_wrong": 16,
-   "num_flag_rate": 0.2253,
+   "num_flag_rate": 0.5082,
    "occ_n": 74,
    "occ_wrong_unflagged": 0
   },
@@ -597,7 +598,7 @@
    "num_n": 200,
    "num_silent": 0,
    "num_wrong": 4,
-   "num_flag_rate": 0.455,
+   "num_flag_rate": 0.745,
    "occ_n": 23,
    "occ_wrong_unflagged": 0
   },
@@ -607,7 +608,7 @@
    "cer": 0.0033,
    "word_acc": 0.984,
    "occ_n": 56,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/kind:mixed": {
    "n": 418,
@@ -657,7 +658,7 @@
    "cer": 0.0027,
    "word_acc": 0.9869,
    "occ_n": 32,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/letter": {
    "n": 751,
@@ -699,7 +700,7 @@
    "num_n": 124,
    "num_silent": 0,
    "num_wrong": 1,
-   "num_flag_rate": 0.1694,
+   "num_flag_rate": 0.2984,
    "occ_n": 94,
    "occ_wrong_unflagged": 0
   },
@@ -711,7 +712,7 @@
    "num_n": 70,
    "num_silent": 0,
    "num_wrong": 1,
-   "num_flag_rate": 0.2857,
+   "num_flag_rate": 0.4857,
    "occ_n": 14,
    "occ_wrong_unflagged": 0
   },
@@ -739,7 +740,7 @@
    "num_n": 54,
    "num_silent": 0,
    "num_wrong": 0,
-   "num_flag_rate": 0.0185,
+   "num_flag_rate": 0.0556,
    "occ_n": 5,
    "occ_wrong_unflagged": 0
   },
@@ -759,7 +760,7 @@
    "num_n": 586,
    "num_silent": 0,
    "num_wrong": 12,
-   "num_flag_rate": 0.2713,
+   "num_flag_rate": 0.4932,
    "occ_n": 93,
    "occ_wrong_unflagged": 0
   },
@@ -771,7 +772,7 @@
    "num_n": 270,
    "num_silent": 0,
    "num_wrong": 7,
-   "num_flag_rate": 0.2148,
+   "num_flag_rate": 0.4926,
    "occ_n": 33,
    "occ_wrong_unflagged": 0
   },
@@ -783,7 +784,7 @@
    "num_n": 200,
    "num_silent": 0,
    "num_wrong": 4,
-   "num_flag_rate": 0.455,
+   "num_flag_rate": 0.745,
    "occ_n": 23,
    "occ_wrong_unflagged": 0
   },
@@ -803,7 +804,7 @@
    "num_n": 116,
    "num_silent": 0,
    "num_wrong": 1,
-   "num_flag_rate": 0.0862,
+   "num_flag_rate": 0.0603,
    "occ_n": 15,
    "occ_wrong_unflagged": 0
   },
@@ -823,9 +824,9 @@
    "num_n": 199,
    "num_silent": 0,
    "num_wrong": 0,
-   "num_flag_rate": 0.1558,
+   "num_flag_rate": 0.3518,
    "occ_n": 65,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/style:kufi": {
    "n": 47,
@@ -835,7 +836,7 @@
    "num_n": 15,
    "num_silent": 0,
    "num_wrong": 0,
-   "num_flag_rate": 0.1333,
+   "num_flag_rate": 0.3333,
    "occ_n": 8,
    "occ_wrong_unflagged": 0
   },
@@ -847,7 +848,7 @@
    "num_n": 163,
    "num_silent": 0,
    "num_wrong": 2,
-   "num_flag_rate": 0.2147,
+   "num_flag_rate": 0.3988,
    "occ_n": 54,
    "occ_wrong_unflagged": 0
   },
@@ -859,7 +860,7 @@
    "num_n": 40,
    "num_silent": 0,
    "num_wrong": 3,
-   "num_flag_rate": 0.25,
+   "num_flag_rate": 0.35,
    "occ_n": 16,
    "occ_wrong_unflagged": 0
   },
@@ -871,7 +872,7 @@
    "num_n": 228,
    "num_silent": 0,
    "num_wrong": 5,
-   "num_flag_rate": 0.2325,
+   "num_flag_rate": 0.3991,
    "occ_n": 84,
    "occ_wrong_unflagged": 0
   },
@@ -883,9 +884,9 @@
    "num_n": 528,
    "num_silent": 0,
    "num_wrong": 12,
-   "num_flag_rate": 0.2235,
+   "num_flag_rate": 0.4432,
    "occ_n": 197,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/vocab_heldout": {
    "n": 607,
@@ -893,7 +894,7 @@
    "cer": 0.0132,
    "word_acc": 0.9429,
    "occ_n": 74,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/vocab_heldout/kind:pseudo_word": {
    "n": 302,
@@ -909,7 +910,7 @@
    "cer": 0.0027,
    "word_acc": 0.9869,
    "occ_n": 32,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   }
  },
  "errors_sample": [
@@ -918,28 +919,28 @@
    "kind": "mixed",
    "truth": "UPS ةيراطب",
    "read": "UPS ةيراطب",
-   "p_min": 1.0
+   "p_min": 0.971
   },
   {
    "id": "gate-0000002",
    "kind": "mixed",
    "truth": ".رارق تايرتشم ةمدخ تاعيبم هل هخيرات نم ارابتعا",
    "read": ".رارق تايرتشم ةمدخ تاعيبم هل هخيرات نم ارابتعا",
-   "p_min": 0.987
+   "p_min": 0.666
   },
   {
    "id": "gate-0000003",
    "kind": "field",
    "truth": "924/2027 :ددعلا",
    "read": "924/2027 :ددعلا",
-   "p_min": 1.0
+   "p_min": 0.885
   },
   {
    "id": "gate-0000004",
    "kind": "text",
    "truth": "قودنصلا نيمأ",
    "read": "قودنصلا نيمأ",
-   "p_min": 1.0
+   "p_min": 0.66
   },
   {
    "id": "gate-0000005",
@@ -960,42 +961,42 @@
    "kind": "field",
    "truth": "85857488 :باسحلا مقر",
    "read": "85857488 :باسحلا مقر",
-   "p_min": 0.999
+   "p_min": 0.669
   },
   {
    "id": "gate-0000012",
    "kind": "date",
    "truth": "ه 2.1.1449",
    "read": "ه 2.1.1449",
-   "p_min": 1.0
+   "p_min": 0.899
   },
   {
    "id": "gate-0000028",
    "kind": "text",
    "truth": "ةيبيرض ةروتاف",
    "read": "ةيبيرض ةروتاف",
-   "p_min": 1.0
+   "p_min": 0.916
   },
   {
    "id": "gate-0000029",
    "kind": "field",
    "truth": "٤٢٧/ح م :ةروتافلا مقر",
    "read": "٤٢٧/ح م :ةروتافلا مقر",
-   "p_min": 0.999
+   "p_min": 0.698
   },
   {
    "id": "gate-0000030",
    "kind": "text",
    "truth": "نحش موسر",
    "read": "نحش موسر",
-   "p_min": 1.0
+   "p_min": 0.991
   },
   {
    "id": "gate-0000031",
    "kind": "field",
    "truth": "٣٦٥٫٠٨ :يعرفلا عومجملا",
    "read": "٣٦٥٫٠٨ :يعرفلا عومجملا",
-   "p_min": 0.651
+   "p_min": 0.519
   },
   {
    "id": "gate-0000032",
@@ -1009,7 +1010,7 @@
    "kind": "text",
    "truth": "فرظ يحص نيمأت ةئيه روجأ /م",
    "read": "فرظ يحص نيمأت ةئيه روجأ /م",
-   "p_min": 0.956
+   "p_min": 0.84
   },
   {
    "id": "gate-0000034",
@@ -1030,21 +1031,21 @@
    "kind": "text",
    "truth": "قيقدتلا ةبعش :ىلإ",
    "read": "قيقدتلا ةبعش :ىلإ",
-   "p_min": 1.0
+   "p_min": 0.977
   },
   {
    "id": "gate-0000037",
    "kind": "text",
    "truth": "يلاملا ققدملا",
    "read": "يلاملا ققدملا",
-   "p_min": 1.0
+   "p_min": 0.954
   },
   {
    "id": "gate-0000038",
    "kind": "mixed",
    "truth": "لامكإ ضرغل ةذفانلا تاميلعتلا بجومب",
    "read": "لامكإ ضرغل ةذفانلا تاميلعتلا بجومب",
-   "p_min": 0.993
+   "p_min": 0.811
   },
   {
    "id": "gate-0000039",
@@ -1079,7 +1080,7 @@
    "kind": "text",
    "truth": "Subject: conditions sincerely Wire transfer delivery",
    "read": "Subject: conditioms sincerely Wire transfer delivery",
-   "p_min": 0.83
+   "p_min": 0.596
   },
   {
    "id": "gate-0000051",
@@ -1093,56 +1094,56 @@
    "kind": "field",
    "truth": "3/2/2021 :خيراتلا",
    "read": "3/2/2021 :خيراتلا",
-   "p_min": 0.999
+   "p_min": 0.912
   },
   {
    "id": "gate-0000065",
    "kind": "mixed",
    "truth": "يروبجلا بنيز دمحم .1",
    "read": "يروبجلا بنيز دمحم .1",
-   "p_min": 0.997
+   "p_min": 0.516
   },
   {
    "id": "gate-0000066",
    "kind": "text",
    "truth": "ماعلا ريدملا",
    "read": "ماعلا ريدملا",
-   "p_min": 1.0
+   "p_min": 0.993
   },
   {
    "id": "gate-0000067",
    "kind": "mixed",
    "truth": "ةذفانلا تاميلعتلا بجومب ٥٣٬٥٥٥٫٨٦ ةروتاف ىجري تاعاطقتسا",
    "read": "ةذفانلا تاميلعتلا بجومب ٥٣،٥٥٥٫٨٦ ةروتاف ىجري تاعاطقتسا",
-   "p_min": 0.671
+   "p_min": 0.649
   },
   {
    "id": "gate-0000068",
    "kind": "mixed",
    "truth": "ةذفانلا تاميلعتلا بجومب ٥٣٬٥٥٥٫٨٦ ةروتاف ىجري تاعاطقتسا",
    "read": "ةذفانلا تاميلعتلا بجومي ٥٣،٥٥٥٫٨٦ ةروتاف ىجري تاعاطقتسا",
-   "p_min": 0.971
+   "p_min": 0.775
   },
   {
    "id": "gate-0000069",
    "kind": "mixed",
    "truth": "عالطالاب لضفتلا ىجري",
    "read": "عالطالاب لضفتلا ىجري",
-   "p_min": 0.76
+   "p_min": 0.664
   },
   {
    "id": "gate-0000070",
    "kind": "text",
    "truth": "تاباسحلل ةماعلا ةيريدملا :ىلإ",
    "read": "تاباسحلل ةماعلا ةيريدملا :ىلإ",
-   "p_min": 0.998
+   "p_min": 0.765
   },
   {
    "id": "gate-0000071",
    "kind": "field",
    "truth": "07/06/2024 :خيراتلا",
    "read": "07/06/2024 :خيراتلا",
-   "p_min": 1.0
+   "p_min": 0.991
   },
   {
    "id": "gate-0000072",
@@ -1163,147 +1164,147 @@
    "kind": "text",
    "truth": "يونس كارتشا",
    "read": "يونس كارتشا",
-   "p_min": 0.995
+   "p_min": 0.954
   },
   {
    "id": "gate-0000096",
    "kind": "text",
    "truth": "يونس كارتشا",
    "read": "يونس كارتشا",
-   "p_min": 0.999
+   "p_min": 0.572
   },
   {
    "id": "gate-0000097",
    "kind": "mixed",
    "truth": "هيلع لواقملل ةمدقم ةعفد دقعلا ةدم ءاهتنال كلذو",
    "read": "هيلع لواقملل ةمدقم ةعفد دقعلا ةلم ءاهتنال كلذو",
-   "p_min": 0.967
+   "p_min": 0.522
   },
   {
    "id": "gate-0000098",
    "kind": "mixed",
    "truth": ".مقرملا مكباتك ىلإ ادانتسا ةيبساحملا دويقلا قيقدت مت",
    "read": ".مقرملا مكباتك ىلإ ادانتسا ةيبساحملا دويقلا قيقدت مت",
-   "p_min": 0.909
+   "p_min": 0.758
   },
   {
    "id": "gate-0000099",
    "kind": "field",
    "truth": "15.04.1447 :خيراتلا",
    "read": "15.04.1447 :خيراتلا",
-   "p_min": 0.999
+   "p_min": 0.931
   },
   {
    "id": "gate-0000101",
    "kind": "text",
    "truth": "يميمتلا ميرم دلاخ",
    "read": "يميمتلا ميرم دلاخ",
-   "p_min": 1.0
+   "p_min": 0.858
   },
   {
    "id": "gate-0000102",
    "kind": "text",
    "truth": "يزنعلا ةيآ ىفطصم",
    "read": "يزنعلا ةيآ ىفطصم",
-   "p_min": 0.999
+   "p_min": 0.508
   },
   {
    "id": "gate-0000103",
    "kind": "text",
    "truth": "يلاملا ققدملا",
    "read": "يلاملا ققدملا",
-   "p_min": 0.99
+   "p_min": 0.983
   },
   {
    "id": "gate-0000104",
    "kind": "amount",
    "truth": "-٣٦٩٬٢٧٤٬٥٦٧٫٩٠€",
    "read": "-٣٦٩٬٢٧٤٬٥٦٧٫٩٠€",
-   "p_min": 0.861
+   "p_min": 0.797
   },
   {
    "id": "gate-0000105",
    "kind": "amount",
    "truth": "-٣٦٩٬٢٧٤٬٥٦٧٫٩٠€",
    "read": "-٣٦٩٬٢٧٤٬٥٦٧٫٩٠€",
-   "p_min": 0.882
+   "p_min": 0.681
   },
   {
    "id": "gate-0000106",
    "kind": "text",
    "truth": "لواقملل ةمدقم ةعفد",
    "read": "لواقملل ةمدقم ةعفد",
-   "p_min": 0.998
+   "p_min": 0.997
   },
   {
    "id": "gate-0000123",
    "kind": "field",
    "truth": "99.35 :قحتسملا يلامجإلا",
    "read": "99.35 :قحتسملا يلامجإلا",
-   "p_min": 0.997
+   "p_min": 0.701
   },
   {
    "id": "gate-0000125",
    "kind": "field",
    "truth": "2,086,150.39 :يعرفلا عومجملا",
    "read": "2,086,150.39 :يعرفلا عومجملا",
-   "p_min": 1.0
+   "p_min": 0.887
   },
   {
    "id": "gate-0000126",
    "kind": "text",
    "truth": "ةماعلا ةراجتلل رونلا ةكرش",
    "read": "ةماعلا ةراجتلل رونلا ةكرش",
-   "p_min": 0.998
+   "p_min": 0.598
   },
   {
    "id": "gate-0000127",
    "kind": "field",
    "truth": "٠٣/٠٨/١٩ :خيراتلا",
    "read": "٠٣/٠٨/١٩ :خيراتلا",
-   "p_min": 0.994
+   "p_min": 0.955
   },
   {
    "id": "gate-0000128",
    "kind": "mixed",
    "truth": "6/14/2026 لبق نم هيلع قداصملا",
    "read": "6/14/2026 لبق نم هيلع قداصملا",
-   "p_min": 0.996
+   "p_min": 0.922
   },
   {
    "id": "gate-0000129",
    "kind": "mixed",
    "truth": ".هلبق ام تانيمأت دادرتسا ءاشنإ ةرازولا",
    "read": ".هلبق ام تانيمأت دادرتسا ءاشنإ ةرازولا",
-   "p_min": 0.998
+   "p_min": 0.519
   },
   {
    "id": "gate-0000130",
    "kind": "text",
    "truth": "قيقدتلا ةبعش :نم",
    "read": "قيقدتلا ةبعش :نم",
-   "p_min": 1.0
+   "p_min": 0.885
   },
   {
    "id": "gate-0000131",
    "kind": "mixed",
    "truth": "تاذ يناث 27-12-1450 04/08/2023",
    "read": "تاذ يناث 27-12-1450 04/08/2023",
-   "p_min": 0.998
+   "p_min": 0.577
   },
   {
    "id": "gate-0000132",
    "kind": "mixed",
    "truth": "لاير عيقوت رارق ةيريدملا تاقحتسم فرص ررقت",
    "read": "لاير عيقوت رارق ةيريدملا تاقحتسم فرص ررقت",
-   "p_min": 0.999
+   "p_min": 0.572
   },
   {
    "id": "gate-0000151",
    "kind": "text",
    "truth": "يلآ متخ",
    "read": "يلآ متخ",
-   "p_min": 1.0
+   "p_min": 0.999
   },
   {
    "id": "gate-0000152",
@@ -1317,35 +1318,35 @@
    "kind": "mixed",
    "truth": "(٥١٠٫١٢) عالطالاب لضفتلا ىجري 20/9/2017",
    "read": "(٥١٠٫١٢) عالطالاب لضفتلا ىجري 20/9/2017",
-   "p_min": 0.986
+   "p_min": 0.526
   },
   {
    "id": "gate-0000154",
    "kind": "text",
    "truth": "ةدراولاو ةرداصلا ةبعش",
    "read": "ةدراولاو ةرداصلا ةبعش",
-   "p_min": 1.0
+   "p_min": 0.57
   },
   {
    "id": "gate-0000155",
    "kind": "field",
    "truth": "٢٠٢٢/ت/٨٨٤٨ :ددعلا",
    "read": "٢٠٢٢/ت/٨٨٤٨ :ددعلا",
-   "p_min": 0.998
+   "p_min": 0.891
   },
   {
    "id": "gate-0000156",
    "kind": "text",
    "truth": "يلاملا ققدملا",
    "read": "يلاملا ققدملا",
-   "p_min": 1.0
+   "p_min": 0.958
   },
   {
    "id": "gate-0000157",
    "kind": "mixed",
    "truth": "هاندأ يف مهؤامسأ ةروكذملا ةداسلل Excel رودم ديصر نم انيدل عنام الو",
    "read": "هاندأ يف مهؤامسأ ةروكذملا ةداسلل Excel رودم ديصر نم انيدل عنام الو",
-   "p_min": 0.936
+   "p_min": 0.503
   },
   {
    "id": "gate-0000159",
@@ -1359,84 +1360,84 @@
    "kind": "mixed",
    "truth": "،عنام الو مقرملا مكباتك ىلإ ادانتسا",
    "read": "،عنام الو مقرملا مكباتك ىلإ ادانتسا",
-   "p_min": 0.999
+   "p_min": 0.919
   },
   {
    "id": "gate-0000165",
    "kind": "text",
    "truth": "خيراتلا بتارلا ىلع ةفلس",
    "read": "خيراتلا بتارلا ىلع ةفلس",
-   "p_min": 0.996
+   "p_min": 0.5
   },
   {
    "id": "gate-0000181",
    "kind": "field",
    "truth": "١٥٢/٢٠٢٤ :ةروتافلا مقر",
    "read": "١٥٢/٢٠٢٤ :ةروتافلا مقر",
-   "p_min": 0.984
+   "p_min": 0.898
   },
   {
    "id": "gate-0000182",
    "kind": "field",
    "truth": "٨٦٤٩٠١٧٫٤٩٨ :يعرفلا عومجملا",
    "read": "٨٦٤٩٠١٧٫٤٩٨ :يعرفلا عومجملا",
-   "p_min": 0.993
+   "p_min": 0.967
   },
   {
    "id": "gate-0000183",
    "kind": "text",
    "truth": "يميلدلا ةراس يلع :ليمعلا مسا",
    "read": "يميلدلا ةراس يلع :ليمعلا مسا",
-   "p_min": 0.991
+   "p_min": 0.988
   },
   {
    "id": "gate-0000184",
    "kind": "text",
    "truth": "... دعبو ةبيط ةيحت",
    "read": "... دعبو ةبيط ةيحت",
-   "p_min": 1.0
+   "p_min": 0.6
   },
   {
    "id": "gate-0000185",
    "kind": "text",
    "truth": "قيقدتلا ةبعش -",
    "read": "قيقدتلا ةبعش -",
-   "p_min": 1.0
+   "p_min": 0.61
   },
   {
    "id": "gate-0000186",
    "kind": "text",
    "truth": "ريدقتلا عم",
    "read": "ريدقتلا عم",
-   "p_min": 1.0
+   "p_min": 0.802
   },
   {
    "id": "gate-0000187",
    "kind": "text",
    "truth": "... دعبو ةبيط ةيحت",
    "read": ".. دعبو ةبيط ةيحت",
-   "p_min": 0.762
+   "p_min": 0.612
   },
   {
    "id": "gate-0000188",
    "kind": "text",
    "truth": "قودنصلا نيمأ",
    "read": "قودنصلا نيمأ",
-   "p_min": 1.0
+   "p_min": 0.995
   },
   {
    "id": "gate-0000189",
    "kind": "text",
    "truth": "ماعلا ريدملا بتكم :نم",
    "read": "ماعلا ريدملا بتكم :نم",
-   "p_min": 1.0
+   "p_min": 0.845
   },
   {
    "id": "gate-0000190",
    "kind": "mixed",
    "truth": "ةيحت رمأ رودم ديصر صيصخت ينيرحب رانيد فشكب انديوزت ىجري $94,606.40",
    "read": "ةيحت رمأ رودم ديصر صيصخت ينيرحب رانيد فشكب انديوزت ىجري $94,606.40",
-   "p_min": 0.966
+   "p_min": 0.582
   },
   {
    "id": "gate-0000191",
@@ -1450,21 +1451,21 @@
    "kind": "text",
    "truth": "قودنصلا نيمأ",
    "read": "قودنصلا نيمأ",
-   "p_min": 1.0
+   "p_min": 0.549
   },
   {
    "id": "gate-0000209",
    "kind": "text",
    "truth": "غلبملا",
    "read": "غلبملا",
-   "p_min": 1.0
+   "p_min": 0.644
   },
   {
    "id": "gate-0000210",
    "kind": "text",
    "truth": "تاباسحلل ةماعلا ةيريدملا -",
    "read": "تاباسحلل ةماعلا ةيريدملا -",
-   "p_min": 0.989
+   "p_min": 0.955
   },
   {
    "id": "gate-0000211",
@@ -1475,7 +1476,21 @@
   }
  ],
  "verdict": "REJECT",
+ "hard_failures": [
+  [
+   "ar",
+   "num_silent",
+   5,
+   2
+  ]
+ ],
  "regressions": [
+  [
+   "en",
+   "num_flag_rate",
+   0.3512,
+   0.4084
+  ],
   [
    "ar/kind:pseudo_word",
    "exact",
@@ -1489,28 +1504,24 @@
    0.6434
   ],
   [
+   "en/kind:pseudo_word",
+   "exact",
+   0.8609,
+   0.7583
+  ],
+  [
+   "en/vocab_heldout",
+   "exact",
+   0.8929,
+   0.8583
+  ]
+ ],
+ "drops_within_tolerance": [
+  [
    "ar/kind:pseudo_word",
    "cer",
    0.0671,
    0.0765
-  ],
-  [
-   "ar/kind:text",
-   "occ_wrong_unflagged",
-   0,
-   1
-  ],
-  [
-   "ar/memo",
-   "num_silent",
-   0,
-   2
-  ],
-  [
-   "ar/statement",
-   "occ_wrong_unflagged",
-   0,
-   1
   ],
   [
    "ar/vocab_heldout",
@@ -1525,24 +1536,6 @@
    0.8092
   ],
   [
-   "en",
-   "occ_wrong_unflagged",
-   1,
-   2
-  ],
-  [
-   "en/invoice",
-   "occ_wrong_unflagged",
-   0,
-   1
-  ],
-  [
-   "en/kind:pseudo_word",
-   "exact",
-   0.8609,
-   0.7583
-  ],
-  [
    "en/kind:pseudo_word",
    "word_acc",
    0.9103,
@@ -1555,18 +1548,6 @@
    0.0286
   ],
   [
-   "en/kind:unseen_word",
-   "occ_wrong_unflagged",
-   0,
-   1
-  ],
-  [
-   "en/vocab_heldout",
-   "exact",
-   0.8929,
-   0.8583
-  ],
-  [
    "en/vocab_heldout",
    "word_acc",
    0.9435,
@@ -1577,12 +1558,6 @@
    "cer",
    0.0126,
    0.0132
-  ],
-  [
-   "en/vocab_heldout",
-   "occ_wrong_unflagged",
-   0,
-   1
   ]
  ]
 }

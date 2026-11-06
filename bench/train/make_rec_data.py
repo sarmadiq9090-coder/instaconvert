@@ -18,7 +18,8 @@ from synth.templates import TEMPLATES  # noqa: E402
 from synth.render import render_line, font as get_font, has_arabic  # noqa: E402
 import fonts as F  # noqa: E402
 
-SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000}
+SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000,
+             "dev": 4_000_000, "dev_vocab": 5_000_000}  # dev: calib fonts, fresh seeds; tunes recipes, never the gate
 TASHKEEL = "ًٌٍَُِّْ"
 H, MAX_RATIO = 48, 20
 
@@ -143,13 +144,13 @@ def check_heldout_disjoint():
 
 def job(args):
     split, start, n, phase, out, boost, rand = args
-    pool = F.load("gate" if split == "gate_vocab" else split)
+    pool = F.load({"gate_vocab": "gate", "dev": "calib", "dev_vocab": "calib"}.get(split, split))
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
     rows, i = [], start
     while len(rows) < n:
         rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
         dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]; i += 1
-        if split == "gate_vocab":
+        if split in ("gate_vocab", "dev_vocab"):
             dt, its = "vocab_heldout", heldout_doc(rng, lang)
         elif split == "train" and rng.random() < rand:
             dt, its = "random", random_doc(rng, lang)

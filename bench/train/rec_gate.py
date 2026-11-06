@@ -27,8 +27,8 @@ NUMERIC = ("amount", "date", "serial")
 
 def load_rows(d, split):
     rows = [dict(json.loads(x), _split=split) for x in open(pathlib.Path(d) / split / "labels.jsonl", encoding="utf-8")]
-    if split == "gate" and (pathlib.Path(d) / "gate_vocab" / "labels.jsonl").exists():
-        rows += load_rows(d, "gate_vocab")  # held-out vocabulary slice (doc_type vocab_heldout)
+    if split in ("gate", "dev") and (pathlib.Path(d) / f"{split}_vocab" / "labels.jsonl").exists():
+        rows += load_rows(d, f"{split}_vocab")  # held-out vocabulary slice (doc_type vocab_heldout)
     return rows
 
 
@@ -44,8 +44,14 @@ def batches(rows, d, split, bs=32):
         yield idx, x
 
 
+CONF = "pmin_del"  # set by --conf
+
+
 def ctc_decode(probs, chars):
-    """greedy CTC: (text, p_min over emitted chars, per-char probs)."""
+    """greedy CTC -> (text, confidence).
+    pmin: min probability over emitted chars. It cannot see a confident DELETION (a dropped comma or
+    zero emits nothing), so pmin_del (council decision 2026-11-06) also takes the strongest non-blank
+    probability on frames decoded as blank: conf = min(p_min, 1 - max_blank_frames(max non-blank p))."""
     am = probs.argmax(-1); pm = probs.max(-1)
     out, ps, prev = [], [], -1
     for t, i in enumerate(am):
@@ -55,7 +61,12 @@ def ctc_decode(probs, chars):
         elif i == prev and i != 0 and ps:
             ps[-1] = max(ps[-1], float(pm[t]))
         prev = i
-    return "".join(out), (min(ps) if ps else 0.0)
+    p = min(ps) if ps else 0.0
+    if CONF == "pmin_del":
+        blank = am == 0
+        if blank.any():
+            p = min(p, 1.0 - float(probs[blank, 1:].max()))
+    return "".join(out), p
 
 
 def normalise(s):
@@ -141,53 +152,99 @@ def score(rows, preds, tau):
     return out
 
 
-HIGHER = ("exact", "word_acc", "indic_exact")
-LOWER = ("cer", "num_silent", "num_flag_rate", "occ_wrong_unflagged")
+HIGHER = ("exact", "word_acc", "indic_exact")   # soft rate metrics (tolerance below)
+LOWER = ("cer",)
+MIN_N = 100  # smaller slices are judged only inside their language total
+
+
+def tol(p, n):
+    """allowed drop for a rate metric: max(1 point, 2 standard errors of the baseline value)."""
+    return max(0.01, 2 * (p * (1 - p) / max(1, n)) ** 0.5)
+
+
+def judged(k):
+    return k != "all" and k.count("/") <= 1 and "/style:" not in k
 
 
 def compare(new, base):
-    """-> list of regressions (slice, metric, base, new). Language-level, per doc_type and per kind."""
-    regs = []
+    """Council rules 2026-11-06 (PHASES.md, Gate step 4). -> (hard failures, soft regressions, notes)."""
+    hard, soft, notes = [], [], []
+    for L in ("ar", "en"):
+        if L not in base or L not in new:
+            continue
+        b, n = base[L], new[L]
+        if n.get("num_silent", 0):
+            hard.append((L, "num_silent", b.get("num_silent", 0), n["num_silent"]))           # H1
+        if n.get("occ_wrong_unflagged", 0) > b.get("occ_wrong_unflagged", 0):
+            hard.append((L, "occ_wrong_unflagged", b.get("occ_wrong_unflagged", 0), n["occ_wrong_unflagged"]))  # H2
+        if "num_flag_rate" in b and n.get("num_flag_rate", 0) > b["num_flag_rate"] + tol(b["num_flag_rate"], b["num_n"]):
+            soft.append((L, "num_flag_rate", b["num_flag_rate"], n["num_flag_rate"]))         # review cost
     for k, b in base.items():
-        if k == "all" or k.count("/") > 1 or k not in new or "/style:" in k:
+        if not judged(k) or k not in new:
             continue
         n = new[k]
+        if b["n"] < MIN_N and k.count("/") == 1:
+            continue
         for m in HIGHER:
-            if m in b and n.get(m, 0) < b[m]:
-                regs.append((k, m, b[m], n.get(m)))
+            if m in b and n.get(m, 0) < b[m] - tol(b[m], b.get("indic_n" if m == "indic_exact" else "n", b["n"])):
+                soft.append((k, m, b[m], n.get(m)))
+            elif m in b and n.get(m, 0) < b[m]:
+                notes.append((k, m, b[m], n.get(m)))
         for m in LOWER:
-            if m in b and n.get(m, 0) > b[m]:
-                regs.append((k, m, b[m], n.get(m)))
-    return regs
+            if m in b and n.get(m, 0) > b[m] + tol(b[m], b["n"]):
+                soft.append((k, m, b[m], n.get(m)))
+            elif m in b and n.get(m, 0) > b[m]:
+                notes.append((k, m, b[m], n.get(m)))
+    return hard, soft, notes
+
+
+def verdict(new, base):
+    hard, soft, notes = compare(new, base)
+    if not hard and not soft:
+        return "ACCEPT", hard, soft, notes
+    # PROVISIONAL: only H1 fails, and the candidate is strictly safer than the baseline
+    only_h1 = all(m == "num_silent" for _, m, _, _ in hard) and not soft
+    safer = all(new[L].get("num_silent", 0) < base[L].get("num_silent", 0) for L in ("ar", "en") if new[L].get("num_silent", 0))
+    no_new = all(not (new[k].get("num_silent", 0) and not b.get("num_silent", 0))
+                 for k, b in base.items() if judged(k) and k in new and "num_silent" in b)
+    return ("PROVISIONAL" if only_h1 and safer and no_new else "REJECT"), hard, soft, notes
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model"); ap.add_argument("data"); ap.add_argument("out")
     ap.add_argument("--baseline"); ap.add_argument("--threads", type=int, default=3)
+    ap.add_argument("--split", default="gate", choices=("gate", "dev"), help="dev: recipe tuning (calib fonts, fresh seeds)")
+    ap.add_argument("--conf", choices=("pmin", "pmin_del"), default="pmin_del",
+                    help="confidence rule; baseline and candidate must use the same one")
     a = ap.parse_args()
+    global CONF
+    CONF = a.conf
     import hashlib
     sha = hashlib.sha256(open(a.model, "rb").read()).hexdigest()
     crow, cpred, _ = run_model(a.model, a.data, "calib", a.threads)
     tau = fit_tau(crow, cpred)
     calib = score(crow, cpred, tau)
-    grow, gpred, ms = run_model(a.model, a.data, "gate", a.threads)
+    grow, gpred, ms = run_model(a.model, a.data, a.split, a.threads)
     gate = score(grow, gpred, tau)
-    res = {"model": pathlib.Path(a.model).name, "sha256": sha, "tau": tau, "order": "visual",
+    res = {"model": pathlib.Path(a.model).name, "sha256": sha, "split": a.split, "tau": tau, "conf": a.conf, "order": "visual",
            "s_per_crop_batched": round(ms, 4), "calib": {k: v for k, v in calib.items() if k.count("/") == 0},
            "gate": gate,
            "errors_sample": [{"id": r["id"], "kind": r["kind"], "truth": visual(r["text"]), "read": t, "p_min": round(p, 3)}
                              for r, (t, p) in zip(grow, gpred) if t != r["text"]][:80]}
     if a.baseline:
         base = json.load(open(a.baseline))
-        regs = compare(gate, base["gate"])
-        silent = gate["all"].get("num_silent", 0)
-        res["verdict"] = "ACCEPT" if not regs and silent == 0 else "REJECT"
-        res["regressions"] = regs
+        if base.get("conf", "pmin") != a.conf:
+            raise SystemExit(f"baseline used conf={base.get('conf', 'pmin')}, candidate {a.conf}: re-run the baseline")
+        v, hard, soft, notes = verdict(gate, base["gate"])
+        res["verdict"] = v
+        res["hard_failures"] = hard
+        res["regressions"] = soft
+        res["drops_within_tolerance"] = notes
     json.dump(res, open(a.out, "w"), ensure_ascii=False, indent=1)
     for k in ("ar", "en"):
         print(k, json.dumps(gate.get(k), ensure_ascii=False))
-    print("tau", tau, "verdict", res.get("verdict"), "regressions", len(res.get("regressions", [])))
+    print("tau", tau, "verdict", res.get("verdict"), "hard", res.get("hard_failures"), "soft", res.get("regressions"))
 
 
 if __name__ == "__main__":

@@ -162,6 +162,8 @@ def main():
     ap.add_argument("--full", action="store_true", help="unfreeze the backbone (GPU recommended)")
     ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
     ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
+    ap.add_argument("--lp-epochs", type=int, default=0, help="LP-FT: first N epochs train only the neck + CTC head")
+    ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
     a = ap.parse_args()
     import torch, onnx
     from onnx2torch import convert
@@ -201,6 +203,24 @@ def main():
     net.to(dev)
     print(f"trainable tensors {len(pmap)}, params {sum(p.numel() for p in net.parameters())}", flush=True)
     init = {k: v.detach().clone() for k, v in net.named_parameters()}  # L2-SP anchor
+    head_inits = {i.name for i in onnx.load(f"{work}/head_logits.onnx").graph.initializer}
+    backbone = [p for k, p in net.named_parameters() if pmap[k] not in head_inits]
+    print(f"backbone tensors {len(backbone)}, head tensors {len(pmap) - len(backbone)}", flush=True)
+    ema = {k: v.detach().clone() for k, v in net.named_parameters()} if a.ema else None
+
+    class swap_ema:
+        """evaluate / export with the EMA weights, then restore the live ones."""
+        def __enter__(self):
+            if ema:
+                self.live = {k: p.detach().clone() for k, p in net.named_parameters()}
+                with torch.no_grad():
+                    for k, p in net.named_parameters():
+                        p.copy_(ema[k])
+        def __exit__(self, *e):
+            if ema:
+                with torch.no_grad():
+                    for k, p in net.named_parameters():
+                        p.copy_(self.live[k])
     for m in net.modules():
         if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
             m.eval()  # frozen BN statistics (small batches of cached features)
@@ -251,6 +271,25 @@ def main():
                 m.eval()
         return good / max(1, n)
 
+    best_epoch = [0]
+
+    def export(state, epoch):
+        """write the trained tensors into a copy of the FULL base model (same graph, Softmax, metadata)."""
+        from onnx import numpy_helper
+        full = onnx.load(a.base)
+        byname = {i.name: i for i in full.graph.initializer}
+        for pname, iname in pmap.items():
+            byname[iname].CopyFrom(numpy_helper.from_array(state[pname].detach().cpu().numpy().astype(np.float32), iname))
+        keep = [m for m in full.metadata_props if m.key != "instaconvert_finetune"]  # base may be an earlier round
+        del full.metadata_props[:]; full.metadata_props.extend(keep)
+        full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
+            {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic crops",
+             "epochs": a.epochs, "best_epoch": epoch, "lr": a.lr, "l2sp": a.l2sp, "lp_epochs": a.lp_epochs, "ema": a.ema,
+             "train_crops": len(tr), "val_exact_before": round(base_val, 4), "val_exact_after": round(best, 4)})))
+        onnx.checker.check_model(full)
+        onnx.save(full, a.out + ".tmp"); pathlib.Path(a.out + ".tmp").replace(a.out)
+        best_epoch[0] = epoch
+
     base_val = evaluate(val)
     print(f"val exact (train-font slice) before: {base_val:.4f}", flush=True)
     best, best_state, step = base_val, None, 0
@@ -269,13 +308,23 @@ def main():
             if a.l2sp:
                 loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
             opt.zero_grad(); loss.backward()
+            if ep < a.lp_epochs:  # LP phase: backbone frozen (its grads dropped, AdamW moments stay 0)
+                for p in backbone:
+                    p.grad = None
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
             opt.step(); sched.step(); step += 1; tot += loss.item()
-        v = evaluate(val)
+            if ema:
+                with torch.no_grad():
+                    for k, p in net.named_parameters():
+                        ema[k].mul_(a.ema).add_(p.detach(), alpha=1 - a.ema)
+        with swap_ema():
+            v = evaluate(val)
         hist.append({"epoch": ep + 1, "loss": round(tot / len(bl), 4), "val_exact": round(v, 4), "s": round(time.time() - t1)})
         print(json.dumps(hist[-1]), flush=True)
         if v > best:
-            best = v; best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
+            with swap_ema():
+                best = v; best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
+            export(best_state, ep + 1)  # keep the best model on disk: a later crash or time-out loses nothing
         if a.hours and time.time() - t0 > a.hours * 3600:
             print(f"time budget {a.hours} h reached after epoch {ep + 1}", flush=True)
             break
@@ -284,19 +333,7 @@ def main():
         return
     net.load_state_dict(best_state); net.eval()
 
-    # write the trained tensors into a copy of the FULL base model (same graph, Softmax, metadata)
-    from onnx import numpy_helper
-    full = onnx.load(a.base)
-    byname = {i.name: i for i in full.graph.initializer}
-    sd = dict(net.named_parameters())
-    for pname, iname in pmap.items():
-        byname[iname].CopyFrom(numpy_helper.from_array(sd[pname].detach().cpu().numpy().astype(np.float32), iname))
-    full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
-        {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic phase-1 crops",
-         "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "train_crops": len(tr), "val_exact_before": round(base_val, 4),
-         "val_exact_after": round(best, 4)})))
-    onnx.checker.check_model(full)
-    onnx.save(full, a.out)
+    print("exported", a.out, "from epoch", best_epoch[0], flush=True)
     # parity: exported ONNX == torch (backbone feats -> trained head -> softmax) at several widths
     import onnxruntime as ort
     s_full = ort.InferenceSession(a.out, providers=["CPUExecutionProvider"])
