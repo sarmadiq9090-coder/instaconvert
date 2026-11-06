@@ -96,12 +96,20 @@ fn image_page(bytes: &[u8]) -> Result<GrayImage, InputError> {
     limits.max_image_width = Some(MAX_SIDE_PX);
     limits.max_image_height = Some(MAX_SIDE_PX);
     limits.max_alloc = Some(512 * 1024 * 1024);
-    r.limits(limits);
-    let img = r.decode().map_err(|e| match e {
+    r.limits(limits.clone());
+    let err = |e| match e {
         image::ImageError::Limits(_) => InputError::TooBig,
         e => InputError::Corrupt(e.to_string()),
-    })?;
-    let mut g = img.to_luma8();
+    };
+    let mut dec = r.into_decoder().map_err(err)?;
+    // `into_decoder` sets the limits but, unlike `decode`, does not reserve the buffer.
+    limits.reserve(image::ImageDecoder::total_bytes(&dec)).map_err(err)?;
+    // Phone cameras store the turn in EXIF and leave the pixels sideways. A missing or
+    // unreadable tag means upright; the pipeline's own orientation check still runs after.
+    let turn = image::ImageDecoder::orientation(&mut dec).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::ImageLuma8(image::DynamicImage::from_decoder(dec).map_err(err)?.into_luma8());
+    img.apply_orientation(turn);
+    let mut g = img.into_luma8();
     // Phone photos and screenshots are often small: bring them near 300 dpi A4 width.
     if g.width() < 1600 {
         // Never past MAX_SIDE_PX: the parent refuses larger pages (long phone screenshots).
@@ -278,6 +286,59 @@ mod tests {
         png.extend_from_slice(&100_000u32.to_be_bytes());
         png.extend_from_slice(&[8, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(matches!(decode_image(&png), Err(InputError::TooBig) | Err(InputError::Corrupt(_))));
+    }
+
+    /// A synthetic 300×100 JPEG, dark in its left third, carrying EXIF orientation `tag`.
+    fn jpeg_with_orientation(tag: Option<u16>) -> Vec<u8> {
+        use image::ImageEncoder;
+        let g = image::GrayImage::from_fn(300, 100, |x, _| image::Luma([if x < 100 { 0 } else { 255 }]));
+        let mut out = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95);
+        if let Some(t) = tag {
+            // Little-endian TIFF: one IFD with one SHORT entry, Orientation (0x0112).
+            let mut exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+            exif.extend_from_slice(&t.to_le_bytes());
+            exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+            enc.set_exif_metadata(exif).unwrap();
+        }
+        enc.write_image(g.as_raw(), 300, 100, image::ExtendedColorType::L8).unwrap();
+        out
+    }
+
+    /// Mean brightness of the image's top, bottom, left and right quarters.
+    fn quarters(g: &GrayImage) -> [f64; 4] {
+        let (w, h) = g.dimensions();
+        let mean = |xs: std::ops::Range<u32>, ys: std::ops::Range<u32>| {
+            let n = (xs.len() * ys.len()) as f64;
+            ys.flat_map(|y| xs.clone().map(move |x| (x, y))).map(|(x, y)| g.get_pixel(x, y)[0] as f64).sum::<f64>() / n
+        };
+        [mean(0..w, 0..h / 4), mean(0..w, h - h / 4..h), mean(0..w / 4, 0..h), mean(w - w / 4..w, 0..h)]
+    }
+
+    #[test]
+    fn exif_orientation_turns_phone_photos_upright() {
+        let page = |tag| decode_image(&jpeg_with_orientation(tag)).unwrap().pages.remove(0).image;
+        // No tag, or "upright": as stored, wide, dark on the left.
+        for tag in [None, Some(1)] {
+            let g = page(tag);
+            let [_, _, left, right] = quarters(&g);
+            assert!(g.width() > g.height() && left < 64.0 && right > 192.0, "{tag:?}: {}x{} {left} {right}", g.width(), g.height());
+        }
+        // 6: turn 90° clockwise, so the dark left side ends on top.
+        let g = page(Some(6));
+        let [top, bottom, ..] = quarters(&g);
+        assert!(g.height() > g.width() && top < 64.0 && bottom > 192.0, "6: {}x{} {top} {bottom}", g.width(), g.height());
+        // 3: turn 180°, dark on the right.
+        let g = page(Some(3));
+        let [_, _, left, right] = quarters(&g);
+        assert!(g.width() > g.height() && left > 192.0 && right < 64.0, "3: {left} {right}");
+        // 8: turn 90° counter-clockwise, dark at the bottom.
+        let g = page(Some(8));
+        let [top, bottom, ..] = quarters(&g);
+        assert!(g.height() > g.width() && top > 192.0 && bottom < 64.0, "8: {top} {bottom}");
+        // An out-of-range tag is ignored, never an error.
+        let g = page(Some(42));
+        assert!(g.width() > g.height());
     }
 
     #[test]
