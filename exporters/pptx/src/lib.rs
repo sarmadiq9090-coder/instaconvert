@@ -4,7 +4,8 @@
 //! RTL: LibreOffice ignores `a:tblPr rtl="1"` (prototype `out/lo4`), and PowerPoint would
 //! flip a table that has it. So RTL tables are written with their columns already in
 //! visual order (first logical column on the right) and no `rtl` table flag; Arabic
-//! paragraphs get `a:pPr rtl="1" algn="r"`. Text is written as printed (`display_text`).
+//! paragraphs get `a:pPr rtl="1" algn="r"`. Text is written as printed (`display_text`), with
+//! the user's fixes to words highlighted like a fixed cell; the original is on a Review slide.
 
 mod parts;
 
@@ -14,7 +15,7 @@ use std::io::Write;
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
 use model::{BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, REASONS, Reason, Role, RowKind, Table, reason_text};
-use ooxml::{Package, esc, first_strong_rtl, review_flags, review_texts, runs};
+use ooxml::{Line, Mark, Package, esc, first_strong_rtl, line_text, review_flags, review_texts, review_where, runs};
 
 pub struct Pptx;
 
@@ -75,7 +76,12 @@ enum Align {
 /// One DrawingML paragraph. Direction = first strong character; only Arabic runs carry
 /// an Arabic `lang` and the complex-script font.
 fn para(text: &str, bold: bool, rtl_container: bool, align: Align, size: u32) -> String {
-    let rtl = first_strong_rtl(text).unwrap_or(false);
+    para_parts(text, &[(text.to_string(), None)], bold, rtl_container, align, size)
+}
+
+/// One paragraph of `parts` (text, highlight); `whole` is their text, which sets the direction.
+fn para_parts(whole: &str, parts: &[(String, Option<&str>)], bold: bool, rtl_container: bool, align: Align, size: u32) -> String {
+    let rtl = first_strong_rtl(whole).unwrap_or(false);
     let algn = match (rtl, align) {
         (true, _) | (_, Align::Right) => "r",
         (false, Align::Natural) if rtl_container => "r",
@@ -84,13 +90,16 @@ fn para(text: &str, bold: bool, rtl_container: bool, align: Align, size: u32) ->
     let rtl_attr = if rtl { r#" rtl="1""# } else { "" };
     let mut s = format!(r#"<a:p><a:pPr algn="{algn}"{rtl_attr}/>"#);
     let b = if bold { r#" b="1""# } else { "" };
-    for (ar, txt) in runs(text) {
-        let lang = if ar { "ar-IQ" } else { "en-US" };
-        let _ = write!(
-            s,
-            r#"<a:r><a:rPr lang="{lang}" sz="{size}"{b} dirty="0"><a:latin typeface="Calibri"/><a:cs typeface="Arial"/></a:rPr><a:t>{}</a:t></a:r>"#,
-            esc(&txt)
-        );
+    for (text, mark) in parts {
+        let hl = mark.map(|c| format!(r#"<a:highlight><a:srgbClr val="{c}"/></a:highlight>"#)).unwrap_or_default();
+        for (ar, txt) in runs(text) {
+            let lang = if ar { "ar-IQ" } else { "en-US" };
+            let _ = write!(
+                s,
+                r#"<a:r><a:rPr lang="{lang}" sz="{size}"{b} dirty="0">{hl}<a:latin typeface="Calibri"/><a:cs typeface="Arial"/></a:rPr><a:t>{}</a:t></a:r>"#,
+                esc(&txt)
+            );
+        }
     }
     let _ = write!(s, r#"<a:endParaRPr lang="en-US" sz="{size}" dirty="0"/></a:p>"#);
     s
@@ -257,6 +266,27 @@ fn data_row(doc: &Document, tb: &Table, r: &model::Row, order: &[usize], rtl: bo
 
 /// A paragraph with the block's alignment (logical: start = right in Arabic).
 fn block_para(text: &str, bold: bool, align: BlockAlign, size: u32) -> String {
+    block_para_parts(text, &[(text.to_string(), None)], bold, align, size)
+}
+
+/// A printed line of a block: a word the user fixed, or one with an open flag, is highlighted
+/// like such a cell.
+fn line_para(line: &Line, bold: bool, align: BlockAlign, size: u32) -> String {
+    let parts: Vec<(String, Option<&str>)> = line
+        .iter()
+        .map(|x| {
+            let fill = match x.mark {
+                Mark::Plain => None,
+                Mark::Fixed => Some(FIXED_FILL),
+                Mark::Open => Some(OPEN_FILL),
+            };
+            (x.text.clone(), fill)
+        })
+        .collect();
+    block_para_parts(&line_text(line), &parts, bold, align, size)
+}
+
+fn block_para_parts(text: &str, parts: &[(String, Option<&str>)], bold: bool, align: BlockAlign, size: u32) -> String {
     let rtl = first_strong_rtl(text).unwrap_or(false);
     let algn = match (align, rtl) {
         (BlockAlign::Start, true) | (BlockAlign::End, false) => "r",
@@ -264,7 +294,7 @@ fn block_para(text: &str, bold: bool, align: BlockAlign, size: u32) -> String {
         (BlockAlign::Center, _) => "ctr",
         (BlockAlign::Justify, _) => "just",
     };
-    let p = para(text, bold, rtl, Align::Natural, size);
+    let p = para_parts(text, parts, bold, rtl, Align::Natural, size);
     // Swap in the block's alignment (para() picked one from the text direction).
     let start = p.find("algn=\"").map_or(0, |i| i + 6);
     let end = p[start..].find('"').map_or(start, |i| start + i);
@@ -288,6 +318,8 @@ fn page_slides(doc: &Document, opts: &ExportOpts<'_>, geo: Geo, out: &mut Vec<Sl
     pages.dedup();
     let mut later = Vec::new();
     let mut placed = std::collections::HashSet::new();
+    let block_text = ooxml::block_lines(doc);
+    let last = pages.last().copied();
     for pg in pages {
         let (pw, ph) = doc.pages.iter().find(|p| p.i == pg).filter(|p| p.width > 0 && p.height > 0).map_or((1240, 1754), |p| (p.width, p.height));
         let (kx, ky) = (geo.w as f64 / f64::from(pw), geo.h as f64 / f64::from(ph));
@@ -299,7 +331,7 @@ fn page_slides(doc: &Document, opts: &ExportOpts<'_>, geo: Geo, out: &mut Vec<Sl
         let mut id = 2u32;
         // Blocks without a box flow from the top, one under the other.
         let mut flow_y = MARGIN;
-        for b in doc.blocks.iter().filter(|b| b.page == pg) {
+        for (b, printed) in doc.blocks.iter().zip(&block_text).filter(|(b, _)| b.page == pg) {
             let lines = b.text.split('\n').count().max(1) as i64;
             let (x, y, w, h) = match b.bbox {
                 Some(bb) => emu(bb),
@@ -354,7 +386,7 @@ fn page_slides(doc: &Document, opts: &ExportOpts<'_>, geo: Geo, out: &mut Vec<Sl
                         text_y = cy + ch;
                     }
                     if !b.text.trim().is_empty() {
-                        let ps: String = b.text.split('\n').map(|t| block_para(t, b.kind == BlockKind::Signature, b.align, 1100)).collect();
+                        let ps: String = printed.iter().map(|t| line_para(t, b.kind == BlockKind::Signature, b.align, 1100)).collect();
                         let th = 320_040 * lines;
                         shapes.push_str(&text_box_at(id, x, text_y, w, th, &ps));
                         flow_y = flow_y.max(text_y + th + 91_440);
@@ -366,10 +398,16 @@ fn page_slides(doc: &Document, opts: &ExportOpts<'_>, geo: Geo, out: &mut Vec<Sl
                         BlockKind::Footer => (false, 900),
                         _ => (false, 1100),
                     };
-                    let ps: String = b.text.split('\n').map(|t| block_para(t, bold, b.align, size)).collect();
+                    let ps: String = printed.iter().map(|t| line_para(t, bold, b.align, size)).collect();
                     shapes.push_str(&text_box_at(id, x, y, w, h, &ps));
                 }
             }
+        }
+        // Tables have this line under them; a page of text has no other place for the open count.
+        if Some(pg) == last && doc.summary.open > 0 {
+            id += 1;
+            let line = block_para(&summary_line(doc, opts.lang), false, BlockAlign::Start, 900);
+            shapes.push_str(&text_box_at(id, MARGIN, geo.h - 365_760, geo.w - 2 * MARGIN, 274_320, &line));
         }
         out.push(Slide { xml: slide_xml(&shapes), pictures });
     }
@@ -391,8 +429,8 @@ fn review_slides(doc: &Document, flags: &[&model::Flag], geo: Geo, l: Lang, out:
     for (si, flags) in flags.chunks(REVIEW_ROWS_PER_SLIDE).enumerate() {
         let mut trs = vec![head.clone()];
         for fl in flags {
-            let (at, orig, used) = review_texts(doc, fl);
-            let vals = [at, orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)];
+            let (_, orig, used) = review_texts(doc, fl);
+            let vals = [review_where(fl, l), orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)];
             let fill = if fl.is_open() { Some(OPEN_FILL) } else { None };
             let tr: String = order.iter().map(|&i| tc(&para(&vals[i], false, rtl_doc, Align::Natural, 1000), if i == 4 { fill } else { None })).collect();
             trs.push(tr);

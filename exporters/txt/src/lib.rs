@@ -38,13 +38,14 @@ fn table_text(doc: &Document, ti: usize, l: model::Lang, o: &mut String) {
     }
 }
 
-/// Letters, memos, invoices: blocks in reading order (each printed line on its own line,
-/// text exactly as read), tables in place. Tables no block points at follow.
+/// Letters, memos, invoices: blocks in reading order (each printed line on its own line, text
+/// as read with the user's fixes to its words), tables in place. Tables no block points at follow.
 pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
     let mut o = String::new();
     let l = opts.lang;
     let mut used = std::collections::HashSet::new();
-    for b in &doc.blocks {
+    let lines = ooxml::block_lines(doc);
+    for (b, lines) in doc.blocks.iter().zip(&lines) {
         if b.kind == BlockKind::Table {
             if let Some(ti) = b.table.as_deref().and_then(|id| doc.tables.iter().position(|t| t.id == id))
                 && used.insert(ti)
@@ -56,8 +57,8 @@ pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
         if b.text.trim().is_empty() {
             continue;
         }
-        for line in b.text.split('\n') {
-            o.push_str(&line.trim_end_matches('\r').replace('\t', " "));
+        for line in lines {
+            o.push_str(&ooxml::line_text(line).replace('\t', " "));
             o.push_str("\r\n");
         }
         o.push_str("\r\n");
@@ -80,8 +81,10 @@ pub fn render(doc: &Document, opts: &ExportOpts<'_>) -> String {
         o.push_str(&[t("exp_cell", l), t("exp_original", l), t("exp_value", l), t("exp_reason", l), t("exp_status", l)].join("\t"));
         o.push_str("\r\n");
         for f in flags {
-            let (at, orig, val) = ooxml::review_texts(doc, f);
-            o.push_str(&[at, clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), ooxml::status_label(f, l)].join("\t"));
+            let (_, orig, val) = ooxml::review_texts(doc, f);
+            o.push_str(
+                &[ooxml::review_where(f, l), clean(&orig), clean(&val), clean(&reason_text(&f.reason, &f.args, l)), ooxml::status_label(f, l)].join("\t"),
+            );
             o.push_str("\r\n");
         }
     }

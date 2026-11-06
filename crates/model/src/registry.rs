@@ -82,7 +82,9 @@ pub fn reason_text(key: &str, args: &std::collections::BTreeMap<String, String>,
     let base = all_reasons().find(|r| r.key == key).map(|r| r.text(lang)).unwrap_or(key);
     let mut s = base.to_string();
     for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+        // A reader is named for the user, not by its slot.
+        let slot = (k == "slot").then(|| format!("slot_{v}")).and_then(|sk| all_reasons().find(|r| r.key == sk));
+        s = s.replace(&format!("{{{k}}}"), slot.map_or(v.as_str(), |r| r.text(lang)));
     }
     s
 }

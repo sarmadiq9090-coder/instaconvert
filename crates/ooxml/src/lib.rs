@@ -3,9 +3,13 @@
 //! - only Arabic runs get `w:rtl` (whole-paragraph rtl flipped "-125000" to "125000-");
 //! - never emit fields or external relationships; strip XML-1.0-illegal characters.
 
+mod blocks;
+
 use std::io::{Cursor, Write};
 
 use model::Reason;
+
+pub use blocks::{Line, Mark, Piece, block_lines, line_text};
 
 /// Labels for named fields and the words the exporters share for them.
 static FIELD_REASONS: &[Reason] = &[
@@ -13,6 +17,10 @@ static FIELD_REASONS: &[Reason] = &[
     Reason { key: "exp_note", ar: "ملاحظة", en: "Note" },
     Reason { key: "exp_text", ar: "النص", en: "Text" },
     Reason { key: "exp_field", ar: "الحقل", en: "Field" },
+    Reason { key: "exp_where", ar: "الموضع", en: "Where" },
+    Reason { key: "exp_at_page", ar: "الصفحة {p}", en: "Page {p}" },
+    Reason { key: "exp_at_row", ar: "الصفحة {p}، الصف {r}", en: "Page {p}, row {r}" },
+    Reason { key: "exp_at_word", ar: "كلمة في الصفحة {p}", en: "Word on page {p}" },
     Reason { key: "fld_ref_no", ar: "العدد", en: "Reference no." },
     Reason { key: "fld_doc_date", ar: "التاريخ", en: "Date" },
     Reason { key: "fld_invoice_no", ar: "رقم الفاتورة", en: "Invoice no." },
@@ -105,10 +113,57 @@ pub fn has_fix(doc: &model::Document, f: &model::Flag) -> bool {
     }
 }
 
+/// The page a flag about a whole page is on (0-based): no target and no crop, its page in the
+/// arguments (`pipe_page_unread`, `pipe_page_turned`, `pipe_read_poor` …).
+pub fn whole_page(f: &model::Flag) -> Option<u32> {
+    if f.cell.is_some() || f.crop_ref.is_some() {
+        return None;
+    }
+    f.args.get("page")?.parse::<u32>().ok()?.checked_sub(1)
+}
+
 /// The flags a Review part lists. With the Review option off it still lists every fix, so the
-/// original of a changed value never leaves the file (every fix has a flag: `model::apply_decision`).
+/// original of a changed value never leaves the file (every fix has a flag:
+/// `model::apply_decision`), and every open flag about a whole page, which has no cell to
+/// highlight: a page that was not read is never left out without a word.
 pub fn review_flags(doc: &model::Document, review: bool) -> Vec<&model::Flag> {
-    doc.flags.iter().filter(|f| review || has_fix(doc, f)).collect()
+    doc.flags.iter().filter(|f| review || has_fix(doc, f) || (f.is_open() && whole_page(f).is_some())).collect()
+}
+
+/// Where a Review row points, for the reader: a cell or table keeps its reference, the rest say
+/// their page or name (a flag on the whole document says nothing).
+pub fn review_where(f: &model::Flag, l: model::Lang) -> String {
+    use model::{Target, reason_text, walk::t};
+    let at = |key: &str, p: u32| reason_text(key, &[("p".to_string(), (p + 1).to_string())].into(), l);
+    match f.target() {
+        Some(Target::Word(p, _)) => at("exp_at_word", p),
+        Some(Target::Field(k)) => {
+            let key = format!("fld_{k}");
+            let label = t(&key, l);
+            if label == key { k } else { label }
+        }
+        Some(Target::Cell(_)) => f.cell.clone().unwrap_or_default(),
+        None => match (&f.cell, whole_page(f), &f.crop_ref) {
+            (Some(c), _, _) => c.clone(),
+            (None, Some(p), _) => at("exp_at_page", p),
+            (None, None, Some(c)) => at("exp_at_page", c.page),
+            (None, None, None) => String::new(),
+        },
+    }
+}
+
+/// Where a fix is, for a reader with no references to follow: its page, and its row in a table.
+pub fn fix_where(doc: &model::Document, f: &model::Flag, l: model::Lang) -> String {
+    use model::{Target, reason_text};
+    if let Some(Target::Cell(r)) = f.target()
+        && let Some(tb) = doc.table(&r.table)
+        && let Some(ri) = tb.rows.iter().filter(|x| x.kind == model::RowKind::Data).position(|x| x.id == r.row)
+    {
+        let row = tb.rows.iter().find(|x| x.id == r.row);
+        let page = row.and_then(|x| x.cell(&r.col)).and_then(|c| c.crop_ref.as_ref()).map(|c| c.page).or(row.map(|x| x.page)).unwrap_or(0);
+        return reason_text("exp_at_row", &[("p".to_string(), (page + 1).to_string()), ("r".to_string(), (ri + 1).to_string())].into(), l);
+    }
+    review_where(f, l)
 }
 
 pub fn review_texts(doc: &model::Document, f: &model::Flag) -> (String, String, String) {

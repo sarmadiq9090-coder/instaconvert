@@ -214,3 +214,54 @@ fn review_off_keeps_the_original_of_a_fix() {
     assert!(slides[0].contains(">26,000<") && !slides[0].contains(">25,000<"));
     assert!(slides[1].contains(">25,000<") && slides[1].contains(">26,000<"), "{}", slides[1]);
 }
+
+/// A letter line with a number the user corrected through its word, and the page's words.
+fn letter_with_word_fix() -> model::Document {
+    let mut d = doc(vec![]);
+    d.blocks = vec![model::Block {
+        page: 0,
+        kind: model::BlockKind::Paragraph,
+        text: "المبلغ 150 ثم 150".into(),
+        bbox: Some([0, 0, 500, 40]),
+        align: model::BlockAlign::Start,
+        table: None,
+        crop_ref: None,
+    }];
+    let word = |t: &str, x: u32| model::Word { text: t.into(), bbox: [x, 5, 40, 20], fix: None };
+    d.pages = vec![model::Page {
+        i: 0,
+        dpi: 150,
+        width: 500,
+        height: 200,
+        words: vec![word("المبلغ", 400), word("150", 300), word("ثم", 200), word("150", 100)],
+        ..Default::default()
+    }];
+    model::user_edit(&mut d, "word/0/3", "160".into(), model::Value::Text { s: "160".into() }).unwrap();
+    d
+}
+
+/// The fix is in the slide's text, highlighted like a fixed cell; the original is on a Review slide.
+#[test]
+fn a_fixed_word_is_highlighted_in_the_text() {
+    let d = letter_with_word_fix();
+    for review in [true, false] {
+        let mut out = Vec::new();
+        exporter_pptx::Pptx.export(&d, &ExportOpts { lang: Lang::En, review, images: None }, &mut out).unwrap();
+        let slides: Vec<String> = parts(&out).into_iter().filter(|(k, _)| k.starts_with("ppt/slides/slide")).map(|(_, v)| v).collect();
+        assert!(slides[0].contains(r#"<a:highlight><a:srgbClr val="D9F2EF"/></a:highlight>"#), "{}", slides[0]);
+        assert!(slides[0].contains(">160<"), "{}", slides[0]);
+        assert!(slides[1].contains(">150<") && slides[1].contains(">160<") && slides[1].contains("Word on page 1"), "{}", slides[1]);
+    }
+}
+
+/// With nothing else to carry it, the last page of a letter says how much is open.
+#[test]
+fn a_letter_slide_gives_the_open_count() {
+    let mut d = letter_with_word_fix();
+    d.summary.open = 2;
+    d.summary.match_bar = "mb_open".into();
+    let mut out = Vec::new();
+    exporter_pptx::Pptx.export(&d, &ExportOpts { lang: Lang::En, review: false, images: None }, &mut out).unwrap();
+    let slides: Vec<String> = parts(&out).into_iter().filter(|(k, _)| k.starts_with("ppt/slides/slide")).map(|(_, v)| v).collect();
+    assert!(slides[0].contains("2 flags need review"), "{}", slides[0]);
+}
