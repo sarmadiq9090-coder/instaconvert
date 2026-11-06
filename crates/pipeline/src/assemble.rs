@@ -212,7 +212,15 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                     .iter()
                     .map(|&(r, c)| {
                         let t = text_of(r, c);
-                        if t.is_empty() { vec![] } else { vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }] }
+                        if !t.is_empty() {
+                            vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }]
+                        } else if role.is_money() && boxes[r][c].is_some() {
+                            // No text there, but the page shows ink: a number drawn as a picture.
+                            // Without this the cell would look like one with nothing in it.
+                            vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }]
+                        } else {
+                            vec![]
+                        }
                     })
                     .collect();
                 return (v, vec![]);

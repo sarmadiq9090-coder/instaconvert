@@ -205,6 +205,18 @@ fn amount_key(row: u32) -> String {
 
 const AGREED: &str = "the text layer says what the page shows";
 
+/// A blank number cell in a text layer must say whether the page shows anything there.
+#[test]
+fn a_blank_in_the_text_layer_is_told_apart_from_ink_with_no_text() {
+    let _g = lock();
+    let layer = |r: u32| if r == 2 { String::new() } else { amount_of(r).to_string() };
+    let d = go(text_pdf(&layer, None), Mode::Fast, SourceKind::Text);
+    assert_eq!(reads_at(&d, 2, "amount"), vec!["text-layer-ink"], "ink on the page, no text in the layer");
+    assert_eq!(raw_at(&d, 2, "amount"), "");
+    let d = go(text_pdf(&layer, Some(2)), Mode::Fast, SourceKind::Text);
+    assert!(reads_at(&d, 2, "amount").is_empty(), "nothing on the page and nothing in the layer");
+}
+
 #[test]
 fn a_text_layer_is_read_again_only_in_high_accuracy() {
     let _g = lock();

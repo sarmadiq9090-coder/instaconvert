@@ -14,13 +14,18 @@ Source of truth: `origin/claude/train-2026-11-06`. Nothing is merged to `main`.
 ## Known gaps
 - Gate with default Windows fonts fails only on Indic flag rate (corpus font differs); 0 silent errors. With CI fonts it passes.
 - High accuracy differs from fast now, but on the scanned quick corpus it is no better on any number. Its measured gain is on text-layer PDFs (corrupted digits: 9 silent numeric errors in fast, 1 in accurate). Online modes and chat hand-off do not exist.
-- `pdf::decode` renders every page into memory first, so long scans exceed the job limit.
-- A page with ink and nothing read refuses the whole document: strict, and a decision is pending.
+- Long documents stream page by page: 500 synthetic pages peak at 2.2 GB in the sandbox. `MAX_PAGES` stays 500; about 1,000 is the estimated ceiling of this design.
+- The synthetic gate's pages are clean. Real poor scans found what it could not (a sideways page losing its table). Real files have no truth to compare with, so their rows and flags are counts, not accuracy.
+- About 63% of numbers in Arabic text lines sit on a flagged line. 19 Arabic lines are wrong with no flag (colons, joined words), with no number lost.
+- Decided by the owner (2026-11-06): a page with writing and nothing read gets an open error (`pipe_page_unread`) and the document continues; a document with nothing read is refused.
+- Decided by the owner (2026-11-06): the owner's files are never used for training, local or shipped. Kaggle first as far as its quota allows; the local GPU only while Kaggle is idle (`claude/qa-local-train`). r1 and r2 were rejected: far better overall, worse on held-out words.
+- `Templates::build` once hung every fresh worker on Arabic-Indic text pages. Fixed; check other work inside a `OnceLock` called from the rayon pool before adding any.
+- `cargo build -p app` does not rebuild the worker. A release run needs `-p app -p worker-bin`.
 - MSIX limit, decision pending: the packaged worker's container is a child of the package's, and Windows lets it read and write the package's own data folder even with an explicit deny entry (CI msix job). The user's home is refused. A compromised worker could read or change that folder's history, settings and learned layouts. Moving the data outside the package would change the frozen data path and needs a restricted capability.
 
 ## Owner's hands
 - `packaging/msix/test-install.ps1` on this PC: adds a throwaway certificate to the machine trust store, so only the owner runs it, when the msix job is green.
-- Decisions listed by the qa review: Claude-typed training vocabulary, real licensed training data, python-bidi (LGPL, training only), Kaggle training.
+- Decisions listed by the qa review: Claude-typed training vocabulary, python-bidi (LGPL, training only), real institution names in the frozen training vocabulary.
 - minisign key and `release` secret; Partner Center identity.
 
 The owner's real files stay in a private folder outside this repository and are never committed.

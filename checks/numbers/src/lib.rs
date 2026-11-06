@@ -12,12 +12,40 @@
 //! - a cell with a different number of decimals from the rest of its column (the
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
 
+use std::collections::BTreeMap;
+
 use linkme::distributed_slice;
-use model::walk::cells_with;
-use model::{CHECKS, Check, Document, Flag, Reason, Role, Shape, Table};
+use model::walk::{CellView, cells_with};
+use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
 use numparse::{AmountError, CurrencyRules, Issue, SepUse, parse_amount, separator_use};
 
 pub struct Numbers;
+
+/// Fewer rows than this say nothing about what is usual in a column.
+const MIN_ROWS_SPARSE: usize = 4;
+
+/// Filled and all data cells of a column, when under half of them hold anything.
+fn sparse_counts(table: &Table, key: &str) -> Option<(usize, usize)> {
+    let cells = || table.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(key));
+    let (all, filled) = (cells().count(), cells().filter(|c| !c.raw.trim().is_empty()).count());
+    (all >= MIN_ROWS_SPARSE && filled >= 1 && filled * 2 < all).then_some((filled, all))
+}
+
+/// An empty amount cell that need not be flagged by itself: no reader had anything to read there,
+/// the row has its number in another money column, and most of this column is empty anyway. Its
+/// column gets one open warning instead. Balances are always flagged: reconciliation needs them.
+fn plainly_blank(v: &CellView<'_>) -> Option<(usize, usize)> {
+    if v.column.role != Role::Amount || !v.cell.reads.is_empty() {
+        return None;
+    }
+    let sibling = v
+        .table
+        .columns
+        .iter()
+        .filter(|c| c.key != v.column.key && MONEY.contains(&c.role))
+        .any(|c| v.row.cell(&c.key).is_some_and(|x| !x.raw.trim().is_empty()));
+    if sibling { sparse_counts(v.table, &v.column.key) } else { None }
+}
 
 #[distributed_slice(CHECKS)]
 static NUMBERS: &dyn Check = &Numbers;
@@ -25,6 +53,11 @@ static NUMBERS: &dyn Check = &Numbers;
 static REASONS: &[Reason] = &[
     Reason { key: "num_unparsed", ar: "تعذّرت قراءة الرقم «{raw}»", en: "Could not read the number “{raw}”" },
     Reason { key: "num_empty", ar: "خلية المبلغ فارغة", en: "The amount cell is empty" },
+    Reason {
+        key: "num_sparse_column",
+        ar: "عمود المبلغ «{column}» ممتلئ في {filled} من {total} صفًا، ولم يُرصد حبر في خلاياه الفارغة؛ قارن العمود بالأصل",
+        en: "The amount column “{column}” is filled in {filled} of {total} rows, and no ink was detected in its empty cells; compare the column with the original",
+    },
     Reason { key: "num_too_large", ar: "الرقم أطول من المسموح", en: "The number is too long" },
     Reason {
         key: "num_mixed_scripts", ar: "أرقام هندية وعربية مختلطة في خلية واحدة", en: "Western and Arabic-Indic digits mixed in one cell"
@@ -201,14 +234,23 @@ impl Check for Numbers {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         let roles = [Role::Amount, Role::Debit, Role::Credit, Role::Balance];
+        let mut sparse: BTreeMap<(&str, &str), (usize, usize, String)> = BTreeMap::new();
         for v in cells_with(&doc.tables, &roles) {
             let raw = v.cell.raw.trim();
             let f = |reason: &str| Flag::new("numbers", reason).at(&v.cref()).crop(v.cell.crop_ref.as_ref()).arg("raw", &v.cell.raw);
             if raw.is_empty() {
                 // Debit/credit cells are legitimately empty; an amount or balance is not.
                 let required = matches!(v.column.role, Role::Balance) || (v.column.role == Role::Amount && v.table.shape != Shape::Balance);
-                if required {
-                    out.push(f("num_empty"));
+                // Ink with no text in the layer can be a number drawn as a picture, in any column.
+                let ink = v.cell.reads.iter().any(|r| r.reader == "text-layer-ink");
+                if !required && !ink {
+                    continue;
+                }
+                match plainly_blank(&v) {
+                    Some((filled, total)) => {
+                        sparse.insert((v.table.id.as_str(), v.column.key.as_str()), (filled, total, model::walk::header(v.column, model::Lang::Ar)));
+                    }
+                    None => out.push(f("num_empty")),
                 }
                 continue;
             }
@@ -232,6 +274,17 @@ impl Check for Numbers {
                 }
             }
         }
+        for ((table, col), (filled, total, column)) in sparse {
+            out.push(
+                Flag::new("numbers", "num_sparse_column")
+                    .on_table(table)
+                    .arg("col", col)
+                    .arg("column", column)
+                    .arg("filled", filled)
+                    .arg("total", total)
+                    .warn(),
+            );
+        }
         for t in &doc.tables {
             column_rules(doc, t, &mut out);
         }
@@ -243,6 +296,73 @@ impl Check for Numbers {
 mod tests {
     use super::*;
     use model::build::{doc, table};
+
+    /// A sheet whose number columns are mostly blank: real files have hundreds of these cells.
+    #[test]
+    fn a_plainly_blank_cell_in_a_sparse_column_leaves_one_warning_on_the_column() {
+        let read = |raw: &str| model::Read { reader: "r".into(), raw: raw.into(), p_min: 0.2, alts: vec![] };
+        let cols = [("a", Role::Amount), ("b", Role::Amount)];
+        let rows: &[&[&str]] = &[&["1.00", "9.00"], &["", "9.00"], &["", "9.00"], &["", "9.00"], &["", "9.00"]];
+        let empties = |d: &model::Document| Numbers.run(d).into_iter().filter(|f| f.reason == "num_empty").filter_map(|f| f.cell).collect::<Vec<_>>();
+        let warned = |d: &model::Document| Numbers.run(d).into_iter().filter(|f| f.reason == "num_sparse_column").collect::<Vec<_>>();
+
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &cols, rows)]);
+        assert!(empties(&d).is_empty());
+        let w = warned(&d);
+        assert_eq!(w.len(), 1, "one for the column, none per cell");
+        assert_eq!(w[0].severity, model::Severity::Warn);
+        assert!(w[0].is_open(), "open, so the document cannot read as consistent");
+        assert_eq!(w[0].args.get("col").map(String::as_str), Some("a"));
+        assert_eq!((w[0].args.get("filled").map(String::as_str), w[0].args.get("total").map(String::as_str)), (Some("1"), Some("5")));
+
+        // A reader was given ink there and returned nothing: that can be a lost number.
+        d.tables[0].rows[2].cells[0].reads = vec![read("")];
+        assert_eq!(empties(&d), vec!["t0/r2/a"]);
+        assert_eq!(warned(&d).len(), 1, "the other blank cells");
+
+        // A row with no number at all may have lost it.
+        let lone: &[&[&str]] = &[&["1.00", "9.00"], &["", ""], &["", "9.00"], &["", "9.00"], &["", "9.00"]];
+        let d = doc(vec![table("t0", Shape::NoTotal, &cols, lone)]);
+        assert!(empties(&d).contains(&"t0/r1/a".to_string()), "{:?}", empties(&d));
+
+        // A column with nothing in it at all, and a short column, stay flagged.
+        let none: &[&[&str]] = &[&["", "9.00"], &["", "9.00"], &["", "9.00"], &["", "9.00"]];
+        assert_eq!(empties(&doc(vec![table("t0", Shape::NoTotal, &cols, none)])).len(), 4);
+        let short: &[&[&str]] = &[&["1.00", "9.00"], &["", "9.00"], &["", "9.00"]];
+        assert_eq!(empties(&doc(vec![table("t0", Shape::NoTotal, &cols, short)])).len(), 2);
+        // In a mostly filled column a blank stays in doubt.
+        let full: &[&[&str]] = &[&["1.00", "9.00"], &["2.00", "9.00"], &["3.00", "9.00"], &["", "9.00"]];
+        assert_eq!(empties(&doc(vec![table("t0", Shape::NoTotal, &cols, full)])), vec!["t0/r3/a"]);
+    }
+
+    /// A number drawn as a picture in a text-layer PDF, in columns where a blank is normal.
+    #[test]
+    fn ink_with_no_text_is_flagged_even_where_a_blank_is_normal() {
+        let ink = model::Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] };
+        let empties = |d: &model::Document| Numbers.run(d).into_iter().filter(|f| f.reason == "num_empty").filter_map(|f| f.cell).collect::<Vec<_>>();
+
+        let cols = [("debit", Role::Debit), ("credit", Role::Credit)];
+        let rows: &[&[&str]] = &[&["1.00", ""], &["", "2.00"]];
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &cols, rows)]);
+        assert!(empties(&d).is_empty(), "a blank debit is normal");
+        d.tables[0].rows[1].cells[0].reads = vec![ink.clone()];
+        assert_eq!(empties(&d), vec!["t0/r1/debit"]);
+
+        let cols = [("a", Role::Amount), ("bal", Role::Balance)];
+        let rows: &[&[&str]] = &[&["1.00", "1.00"], &["", "1.00"]];
+        let mut d = doc(vec![table("t0", Shape::Balance, &cols, rows)]);
+        assert!(empties(&d).is_empty(), "a blank amount in a balance table is normal");
+        d.tables[0].rows[1].cells[0].reads = vec![ink];
+        assert_eq!(empties(&d), vec!["t0/r1/a"]);
+    }
+
+    #[test]
+    fn a_balance_is_never_plainly_blank() {
+        let cols = [("a", Role::Amount), ("bal", Role::Balance)];
+        let rows: &[&[&str]] = &[&["1.00", "9.00"], &["2.00", ""], &["3.00", ""], &["4.00", ""], &["5.00", ""]];
+        let f = Numbers.run(&doc(vec![table("t0", Shape::Balance, &cols, rows)]));
+        assert_eq!(f.iter().filter(|f| f.reason == "num_empty").count(), 4);
+    }
 
     #[test]
     fn flags_bad_numbers_only() {
