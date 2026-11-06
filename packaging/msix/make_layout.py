@@ -10,7 +10,8 @@ reading models and ONNX Runtime: nothing is downloaded after install), Assets/
 and an AppxManifest.xml filled from identity.json, Cargo.toml's version and the
 CPU. OUT/identity.txt says which identity was used. While identity.json still
 has a TODO, the `test` identity (FastKiwi.InstaConvert.Test) is used and the
-run says so. From InstaFind's make_layout.py.
+run says so. It stops if a binary imports anything imports-allowed.json does not
+name (check_imports.py). From InstaFind's make_layout.py.
 """
 import argparse
 import json
@@ -21,6 +22,9 @@ import sys
 from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check_imports  # noqa: E402  (next to this file)
+
 ROOT = os.path.dirname(os.path.dirname(HERE))
 FIELDS = ("name", "publisher", "publisherDisplayName", "displayName")
 ARCHS = ("x64", "x86", "arm64")
@@ -154,6 +158,10 @@ def main(argv=None):
     })
     with open(os.path.join(dest, "AppxManifest.xml"), "w", encoding="utf-8", newline="\r\n") as f:
         f.write(manifest)
+    # A new non-system import works on a developer's PC and fails on a clean one.
+    wrong = check_imports.check_layout(dest)
+    if wrong:
+        sys.exit("\n".join(["The package's binaries import something a clean PC may not have:"] + wrong))
     with open(os.path.join(args.out, "identity.txt"), "w", encoding="utf-8") as f:
         f.write(f"version={version}\narchs={args.arch}\ntest={'true' if is_test else 'false'}\n"
                 f"name={ident['name']}\npublisher={ident['publisher']}\n")

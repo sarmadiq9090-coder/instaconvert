@@ -39,6 +39,11 @@
 
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <!-- models\onnxruntime.dll imports MSVCP140, MSVCP140_1, VCRUNTIME140 and VCRUNTIME140_1.
+         Not Microsoft's sample MinVersion 14.0.24217.0: the runtime must be at least as new as the
+         build tools of what uses it, and onnxruntime.dll was linked by 14.40; this framework version
+         holds the four DLLs at 14.40.33728. check_imports.py stops a newer linker from slipping by. -->
+    <PackageDependency Name="Microsoft.VCLibs.140.00.UWPDesktop" MinVersion="14.0.33728.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
   </Dependencies>
 
   <Capabilities>
