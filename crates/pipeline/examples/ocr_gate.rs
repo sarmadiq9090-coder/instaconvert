@@ -221,6 +221,9 @@ struct PageResult {
     line_wrong: Vec<(bool, String)>,
     /// Open flags on text lines, by reason.
     line_flags: BTreeMap<String, u64>,
+    /// Open flags per reason, table-level ones too. The flag rate sees only cell and row flags on
+    /// cells the truth scores, so a flag on a blank cell or a column shows only here.
+    open_flags: BTreeMap<String, u64>,
 }
 
 /// `OCR_GATE_MODE`: `None` when it names no mode.
@@ -395,7 +398,11 @@ fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
         corrupted,
         line_wrong: vec![],
         line_flags: BTreeMap::new(),
+        open_flags: BTreeMap::new(),
     };
+    for f in doc.flags.iter().filter(|f| f.is_open()) {
+        *r.open_flags.entry(f.reason.clone()).or_default() += 1;
+    }
     let text_page = truth["group"].as_str() == Some("text");
     score_doc(&doc, &truth, &digits, if text_page { "page_table/" } else { "" }, &mut r);
     if text_page {
@@ -916,6 +923,7 @@ fn main() -> ExitCode {
     let (mut numeric_cells, mut corrupted) = (0u64, 0u64);
     let mut line_wrong: Vec<(bool, String)> = Vec::new();
     let mut line_flags: BTreeMap<String, u64> = BTreeMap::new();
+    let mut open_flags: BTreeMap<String, u64> = BTreeMap::new();
     for r in results {
         let r = match r {
             Ok(r) => r,
@@ -957,6 +965,9 @@ fn main() -> ExitCode {
         for (k, n) in r.line_flags {
             *line_flags.entry(k).or_default() += n;
         }
+        for (k, n) in r.open_flags {
+            *open_flags.entry(k).or_default() += n;
+        }
         structure.extend(r.structure_errors.into_iter().map(|e| format!("{}: {e}", r.id)));
     }
     ms.sort_unstable();
@@ -997,6 +1008,7 @@ fn main() -> ExitCode {
             "by_doc_type": runs_per_page,
         },
         "line_flags": line_flags,
+        "open_flags": open_flags,
         "line_wrong_silent": line_wrong.iter().filter(|l| !l.0).map(|l| l.1.clone()).collect::<Vec<_>>(),
         "line_wrong_flagged": line_wrong.iter().filter(|l| l.0).map(|l| l.1.clone()).collect::<Vec<_>>(),
         // For choosing pipeline::TAU_TEXT on the calib split: p_min of wrong text reads.
