@@ -21,15 +21,12 @@ Source of truth: `origin/claude/train-2026-11-06`. Nothing is merged to `main`.
 - Decided by the owner (2026-11-06): the owner's files are never used for training, local or shipped. Kaggle first as far as its quota allows; the local GPU only while Kaggle is idle (`claude/qa-local-train`). r1 and r2 were rejected: far better overall, worse on held-out words.
 - `Templates::build` once hung every fresh worker on Arabic-Indic text pages. Fixed; check other work inside a `OnceLock` called from the rayon pool before adding any.
 - `cargo build -p app` does not rebuild the worker. A release run needs `-p app -p worker-bin`.
-- High accuracy differs from fast now, but on the scanned quick corpus it is no better on any number. Its measured gain is on text-layer PDFs (corrupted digits: 9 silent numeric errors in fast, 1 in accurate). Online modes and chat hand-off are built on `claude/platform-online`, off by default, tested only against a mock server.
-- `pdf::decode` renders every page into memory first, so long scans exceed the job limit.
-- A page with ink and nothing read refuses the whole document: strict, and a decision is pending.
-- MSIX limit, decision pending: the packaged worker's container is a child of the package's, and Windows lets it read and write the package's own data folder even with an explicit deny entry (CI msix job). The user's home is refused. A compromised worker could read or change that folder's history, settings and learned layouts. Moving the data outside the package would change the frozen data path and needs a restricted capability.
-
+- MSIX limit, accepted for the first Store release on the specialist's ruling, with its conditions applied: the packaged worker's container is a child of the package's, and Windows lets it read and write the package's own data folder even with an explicit deny entry (CI msix job). The user's home is refused. A compromised worker could read or change that folder's history, settings and learned layouts. Moving the data outside the package would change the frozen data path and needs a restricted capability.
+- No trained model is in the app. The training council rejected r1, r2 and the r1 blend; r4 is still running on Kaggle. A model enters only through the council's gate, then the tests and the app-level gate.
 - Static CRT in our binaries: decided by the integrator at the owner's request (2026-11-06), an engineering decision, not legal advice. Check `NOTICES.md` wording before a release. A truly clean PC (VM with no Redistributable or VCLibs) is still untested.
 
 ## Owner's hands
-- `packaging/msix/test-install.ps1` on this PC: adds a throwaway certificate to the machine trust store, so only the owner runs it, when the msix job is green.
+- `packaging/msix/test-install.ps1` adds a throwaway certificate to the machine trust store, so only the owner runs it. Run by the owner on 2026-11-06 at 0794f47: passed (models found, write denied, synthetic scan read, C++ runtime from the framework, upgrade, package and certificate removed). Still by hand: the right-click item in Explorer (the script warned 80040154 from an elevated shell; CI passed).
 - Decisions listed by the qa review: Claude-typed training vocabulary, python-bidi (LGPL, training only), real institution names in the frozen training vocabulary.
 - minisign key and `release` secret; Partner Center identity.
 
