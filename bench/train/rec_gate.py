@@ -231,7 +231,7 @@ def main():
            "s_per_crop_batched": round(ms, 4), "calib": {k: v for k, v in calib.items() if k.count("/") == 0},
            "gate": gate,
            "errors_sample": [{"id": r["id"], "kind": r["kind"], "truth": visual(r["text"]), "read": t, "p_min": round(p, 3)}
-                             for r, (t, p) in zip(grow, gpred) if t != r["text"]][:80]}
+                             for r, (t, p) in zip(grow, gpred) if t != visual(r["text"])][:80]}
     if a.baseline:
         base = json.load(open(a.baseline))
         if base.get("conf", "pmin") != a.conf:
