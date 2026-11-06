@@ -218,7 +218,7 @@ fn run_window(files: Vec<String>, after_update: bool) -> anyhow::Result<()> {
 
 fn cli(args: &[String]) -> i32 {
     let Some(input) = args.first() else {
-        eprintln!("usage: instaconvert --cli <file> [--out <path>] [--format xlsx|docx|txt] [--json] [--lang ar|en]");
+        eprintln!("usage: instaconvert --cli <file> [--out <path>] [--format xlsx|docx|pptx|txt] [--mode fast|accurate] [--json] [--lang ar|en]");
         return 2;
     };
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
@@ -230,7 +230,15 @@ fn cli(args: &[String]) -> i32 {
         }
     };
     let name = std::path::Path::new(input).file_name().map(|n| n.to_string_lossy().into_owned());
-    let req = worker::Request { name, mode: model::Mode::Fast, password: opt("--password"), probe: None };
+    let mode = match opt("--mode").as_deref() {
+        None | Some("fast") => model::Mode::Fast,
+        Some("accurate") => model::Mode::Accurate,
+        Some(other) => {
+            eprintln!("unknown mode: {other}");
+            return 2;
+        }
+    };
+    let req = worker::Request { name, mode, password: opt("--password"), probe: None };
     // Untrusted bytes are parsed only in the sandboxed worker.
     let res = worker::convert_in_child(&worker::worker_exe_in(&exe_dir()), &bytes, &req);
     let mut out = match res {
