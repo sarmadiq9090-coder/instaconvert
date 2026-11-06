@@ -19,7 +19,15 @@ from synth.render import render_line, font as get_font, has_arabic  # noqa: E402
 import fonts as F  # noqa: E402
 
 SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000,
-             "dev": 4_000_000, "dev_vocab": 5_000_000}  # dev: calib fonts, fresh seeds; tunes recipes, never the gate
+             "dev": 4_000_000, "dev_vocab": 5_000_000,  # dev: calib fonts, fresh seeds (rules v2; replaced by devf)
+             # rules v3 (2026-11-06)
+             "devf": 6_000_000, "devf_vocab": 6_500_000, "calibB": 7_000_000,
+             "gateB": 8_000_000, "gateB_num": 8_300_000, "gateB_vocab": 8_600_000}
+FONT_POOL = {"gate_vocab": "gate", "dev": "calib", "dev_vocab": "calib", "devf": "devf", "devf_vocab": "devf",
+             "calibB": ("calib", "calibB"), "gateB": "gate", "gateB_num": "gate", "gateB_vocab": "gate"}
+VOCAB_SPLITS = ("gate_vocab", "dev_vocab", "devf_vocab", "gateB_vocab")
+_b = sorted(SEED_BASE.values())  # rng seeds are base*7 + i*7919: bases must not collide modulo 7919
+assert len({(b * 7) % 7919 for b in _b}) == len(_b), "seed bases collide"
 TASHKEEL = "ًٌٍَُِّْ"
 H, MAX_RATIO = 48, 20
 
@@ -143,20 +151,24 @@ def check_heldout_disjoint():
 
 
 def job(args):
-    split, start, n, phase, out, boost, rand = args
-    pool = F.load({"gate_vocab": "gate", "dev": "calib", "dev_vocab": "calib"}.get(split, split))
+    split, start, n, phase, out, boost, rand, kinds = args
+    pool = F.load(FONT_POOL.get(split, split))
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
     rows, i = [], start
     while len(rows) < n:
         rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
         dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]; i += 1
-        if split in ("gate_vocab", "dev_vocab"):
+        if split in VOCAB_SPLITS:
             dt, its = "vocab_heldout", heldout_doc(rng, lang)
         elif split == "train" and rng.random() < rand:
             dt, its = "random", random_doc(rng, lang)
         else:
             doc = TEMPLATES[dt].build(rng, lang)
             its = items(doc)
+        if kinds:
+            its = [x for x in its if x[1] in kinds]
+            if not its:
+                continue
         # numbers, dates and fields are what must never be silently wrong: oversample them
         wts = [3 if k in ("amount", "date", "field") else 2 if k in ("serial", "ref") else 1 for _, k, _ in its]
         wts = [w * boost.get(k, 1) * math.prod(boost.get(tag, 1) for tag, f in TAGS.items() if f(t))
@@ -191,17 +203,18 @@ def main():
     ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
     ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
+    ap.add_argument("--kinds", default="", help="keep only these kinds, e.g. amount,date,serial (numeric sets)")
     ap.add_argument("--random", type=float, default=0.0, help="train: share of documents made of random letters/numbers")
     ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (a kind, or a TAGS name)")
     a = ap.parse_args()
     boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
-    if a.split != "train" and (boost or a.start or a.random):
-        raise SystemExit("--start/--boost are for train data only")
+    if a.split != "train" and (a.start or a.random):
+        raise SystemExit("--start/--random are for train data only")
     check_heldout_disjoint()
     out = pathlib.Path(a.out) / a.split
     (out / "img").mkdir(parents=True, exist_ok=True)
     chunk = 500
-    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random) for s in range(a.start, a.start + a.n, chunk)]
+    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random, set(filter(None, a.kinds.split(",")))) for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
     with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
         for rows in p.imap(job, jobs):
