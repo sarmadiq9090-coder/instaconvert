@@ -16,7 +16,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -D warnings
+  # Not RUSTFLAGS: that would silently replace the Windows static C runtime in .cargo/config.toml.
+  # Per target, these are joined to it.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -D warnings
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -D warnings
 
 jobs:
   static:
@@ -193,7 +196,14 @@ jobs:
         run: |
           $first = (Get-ChildItem msix-out0 -Filter *.msix | Select-Object -First 1).FullName
           $next = (Get-ChildItem msix-out1 -Filter *.msix | Select-Object -First 1).FullName
-          ./packaging/msix/test-install.ps1 -Package $first -Upgrade $next -Name $env:MSIX_name -Publisher $env:MSIX_publisher
+          # The manifest's framework, for this throwaway runner only (never in a package or a zip).
+          # Windows checks Microsoft's signature when it installs it.
+          $dep = ''
+          if (-not (Get-AppxPackage -Name Microsoft.VCLibs.140.00.UWPDesktop | Where-Object { $_.Architecture -eq 'X64' -and [version]$_.Version -ge [version]'14.0.33728.0' })) {
+            $dep = Join-Path $env:RUNNER_TEMP 'Microsoft.VCLibs.x64.14.00.Desktop.appx'
+            Invoke-WebRequest https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx -OutFile $dep
+          }
+          ./packaging/msix/test-install.ps1 -Package $first -Upgrade $next -Name $env:MSIX_name -Publisher $env:MSIX_publisher -Dependency $dep
       - uses: actions/upload-artifact@v4
         with:
           name: instaconvert-msix-ci

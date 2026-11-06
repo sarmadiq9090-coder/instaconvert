@@ -3,3 +3,11 @@ xtask = "run --quiet --package xtask --"
 
 [build]
 incremental = false
+
+# Windows binaries carry the C runtime inside them: a clean PC has no VCRUNTIME140.dll, and without
+# this the app would not even start there. Nothing passes CRT objects between them and the DLLs
+# (ONNX Runtime's and pdfium's APIs are plain C, Rust's allocator is HeapAlloc). A RUSTFLAGS
+# variable would replace this table without a word: ci.yml uses CARGO_TARGET_<triple>_RUSTFLAGS,
+# which is joined to it, and packaging/msix/check_imports.py fails the package if it is ever lost.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
