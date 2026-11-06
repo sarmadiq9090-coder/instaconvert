@@ -323,3 +323,174 @@ def pseudo_word(rng, lang):
         return w
     w = "".join(rng.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(n))
     return w.capitalize() if rng.random() < 0.3 else w
+
+
+# ---------------------------------------------------------------- MODEL-SELECTION vocabulary
+# Used only by the val_vocab split, which picks the checkpoint during training. In no template and
+# in no gate: make_rec_data.py asserts these are disjoint from the training lists and from HELDOUT_*.
+HELDOUT_VAL_AR = [
+    "مدرسة", "جامعة", "طريق", "دراجة", "طائرة", "سفينة", "ميناء", "مطار", "حقيبة", "طاولة", "سرير", "وسادة",
+    "مرآة", "مصباح", "ثلاجة", "فرن", "ملعقة", "سكين", "صحن", "كوب", "إبريق", "قلم", "ممحاة", "مسطرة",
+    "لوحة", "تمثال", "متحف", "مسرح", "حفلة", "أغنية", "قصيدة", "رواية", "حكاية", "جريدة", "مجلة", "هدية",
+    "عيد", "غروب", "فجر", "مساء", "ليلة", "ظهيرة", "رعد", "برق", "عاصفة", "زلزال", "بركان", "كهف", "صخرة",
+    "رمل", "طين", "عشب", "شجرة", "غصن", "جذر", "بذرة", "ثمرة", "ليمون", "بطيخ", "خيار", "طماطم", "بصل", "ثوم",
+    "أرز", "عدس", "فلفل", "زبدة", "جبن", "بيضة", "لحم", "حساء", "أرنب", "ثعلب", "فيل", "زرافة", "قرد", "ببغاء",
+    "حمامة", "صقر", "ضفدع", "سلحفاة", "عنكبوت", "ذبابة", "خنفساء", "مزرعة", "حظيرة", "بستان", "ينبوع", "شلال",
+]
+HELDOUT_VAL_EN = [
+    "school", "university", "road", "car", "airplane", "ship", "harbour", "airport", "suitcase", "table", "bed",
+    "pillow", "mirror", "lamp", "fridge", "oven", "spoon", "knife", "plate", "cup", "kettle", "pencil", "eraser",
+    "ruler", "painting", "statue", "museum", "theatre", "concert", "song", "poem", "novel", "tale", "newspaper",
+    "magazine", "gift", "holiday", "dawn", "evening", "night", "noon", "thunder", "lightning", "storm", "earthquake",
+    "volcano", "cave", "rock", "sand", "clay", "grass", "tree", "twig", "root", "seed", "fruit", "lemon", "melon",
+    "cucumber", "tomato", "onion", "garlic", "rice", "lentil", "pepper", "butter", "cheese", "egg", "meat", "soup",
+    "rabbit", "fox", "elephant", "giraffe", "monkey", "parrot", "pigeon", "falcon", "frog", "turtle", "spider", "fly",
+    "beetle", "farm", "barn", "orchard", "fountain", "waterfall",
+]
+
+# ---------------------------------------------------------------- Phase 2: invented institutions
+# Fictional places and bodies only; never a real government body, bank or company.
+AR_INV_PLACES = ["سفوح الندى", "مرج الياقوت", "سهل الزعفران", "جرف السوسن", "تلال الريحان", "رأس الكافور",
+                 "ضفاف اللؤلؤ", "واحة المها", "ربوة العقيق", "هضبة الغار", "عين الصفصاف", "بطحاء الورد"]
+AR_INV_KINDS = ["هيئة", "مجلس", "مؤسسة", "معهد", "مركز", "إدارة", "سلطة", "صندوق", "جمعية", "دائرة", "مديرية", "وكالة"]
+AR_INV_FIELDS = ["الخدمات العامة", "المياه والبيئة", "التدريب المهني", "النقل المحلي", "الأرشيف والوثائق", "الإسكان",
+                 "التنمية الريفية", "الرعاية الصحية", "التعليم المستمر", "الطاقة المتجددة", "شؤون البلدية", "التراث والثقافة"]
+AR_INV_UNITS = ["قسم الشؤون الإدارية", "وحدة المتابعة", "شعبة الأرشيف", "سكرتارية المجلس", "مكتب الرئيس", "إدارة الديوان",
+                "قسم العقود", "شعبة الرواتب", "وحدة التخطيط", "قسم العلاقات العامة", "مكتب الشكاوى", "قسم تقنية المعلومات"]
+AR_INV_TRADES = ["للتوريدات", "للمقاولات العامة", "للنقل والتخزين", "للاستشارات", "للطباعة والنشر", "للتجارة"]
+EN_INV_PLACES = ["Larkmoor", "Bramblefield", "Quillhaven", "Thornmere", "Wrenfield", "Fenwick Vale",
+                 "Harrowdene", "Merrowbrook", "Silverlyn", "Oakhollow", "Tamsin Ridge", "Corvale"]
+EN_INV_KINDS = ["Authority", "Council", "Foundation", "Institute", "Centre", "Administration",
+                "Board", "Fund", "Society", "Directorate", "Agency", "Commission"]
+EN_INV_FIELDS = ["Public Services", "Water and Environment", "Vocational Training", "Local Transport", "Records and Archives",
+                 "Housing", "Rural Development", "Health Care", "Continuing Education", "Renewable Energy",
+                 "Municipal Affairs", "Heritage and Culture"]
+EN_INV_UNITS = ["Administrative Affairs", "Follow-up Unit", "Archives Section", "Council Secretariat", "President's Office",
+                "Registry", "Contracts Section", "Payroll Section", "Planning Unit", "Public Relations",
+                "Complaints Office", "Information Technology"]
+EN_INV_TRADES = ["Supplies Ltd.", "General Contracting", "Haulage and Storage", "Consultants", "Printing and Publishing", "Trading Co."]
+
+# Letters and correspondence: common terms and formulaic phrases, combined by the seeded RNG.
+AR_OFF_REF = ["العدد", "الرقم", "الإشارة", "رقم الصادر", "رقم الكتاب", "إشارتنا", "إشارتكم", "رقم الوارد"]
+AR_OFF_DATE = ["التاريخ", "تحريرا في", "الموافق", "بتاريخ", "تاريخ الصادر"]
+AR_OFF_SUBJ = ["الموضوع:", "م/", "بشأن:", "الموضوع/", "حول:"]
+AR_OFF_ADDR = ["السيد/", "السيدة/", "الأخ/", "الأخت/", "حضرة السيد/", "سعادة السيد/", "الأستاذ/", "الدكتور/"]
+AR_OFF_SUBJECTS = ["طلب تمديد عقد", "تسوية مستحقات", "تجديد ترخيص", "نقل موظف", "الموافقة على صرف", "اعتماد جدول الأعمال",
+                   "إيفاد موظفين", "صيانة المبنى", "توريد أجهزة", "إجازة بدون راتب", "تشكيل لجنة", "نتائج التدقيق",
+                   "دعوة لحضور اجتماع", "تعديل الدوام الرسمي", "شهادة خبرة", "ترقية موظف"]
+AR_OFF_PHRASES = ["بالإشارة إلى كتابكم أعلاه", "نحيطكم علما بأن", "وبعد دراسة الطلب المقدم", "تقرر الموافقة على",
+                  "يرجى اتخاذ ما يلزم", "وموافاتنا بالنتيجة", "في موعد أقصاه", "خلال مدة لا تتجاوز", "حسب الأصول",
+                  "وفقا للنظام الداخلي", "استنادا إلى قرار المجلس", "ونرفق لكم طيه", "للعلم والإحاطة", "يسرنا إبلاغكم",
+                  "نأسف لعدم إمكانية", "ولكم جزيل الشكر", "على أن تقدم الوثائق الأصلية", "وذلك لحاجة العمل", "اعتبارا من بداية الشهر",
+                  "نرجو التكرم بالموافقة", "ويعتبر هذا الكتاب نافذا", "حرصا على سير العمل", "كما هو موضح في المرفق",
+                  "تم استلام طلبكم المؤرخ", "وسيتم الرد عليكم لاحقا", "يتوجب مراجعة القسم المختص", "بعد استكمال المتطلبات"]
+AR_OFF_CLOSE = ["وتفضلوا بقبول فائق الاحترام", "ودمتم بخير", "وشكرا لتعاونكم", "وتقبلوا تحياتنا", "مع خالص الشكر والتقدير",
+                "والله ولي التوفيق", "ولكم منا كل التقدير"]
+AR_OFF_CC = ["صورة إلى:", "صورة مع التحية إلى:", "نسخة إلى:", "للحفظ في الملف", "الملف الدوري", "الأرشيف", "المرفقات:"]
+AR_OFF_SIGN = ["الرئيس", "نائب الرئيس", "الأمين العام", "مدير الإدارة", "رئيس اللجنة", "عن رئيس المجلس", "المفوض بالتوقيع", "مسؤول الوحدة"]
+AR_OFF_ROUTE = ["للعلم", "للإجراء", "للدراسة", "للتوقيع", "للحفظ", "عاجل", "سري", "للمتابعة", "للرد المباشر", "لإبداء الرأي"]
+AR_OFF_TITLES = ["كتاب رسمي", "كتاب صادر", "تعميم", "تعميم إداري", "أمر إداري", "مذكرة داخلية", "مذكرة رد", "إشعار", "محضر اجتماع", "قرار إداري"]
+AR_LETTER_ASK = ["أتقدم إليكم بهذا الطلب", "أرجو التكرم بالنظر في", "أود الاستفسار عن", "نشكركم على حسن تعاونكم", "أود إعلامكم برغبتي في",
+                 "نحن بصدد مراجعة", "يسعدني أن أكتب إليكم", "أرجو إفادتي بموعد", "وقد سبق أن راسلناكم بخصوص", "نرجو تأكيد الاستلام"]
+AR_STAMP_WORDS = ["صادر", "وارد", "سري", "عاجل", "مصدق", "اطلع", "نسخة طبق الأصل", "للحفظ", "ألغي", "مدفوع", "تم الاستلام", "مراجع"]
+EN_OFF_REF = ["Our Ref", "Your Ref", "Ref. No.", "File No.", "Outgoing No.", "Letter No.", "Reference", "Incoming No."]
+EN_OFF_DATE = ["Date", "Dated", "Issued on", "Date of issue", "Date of letter"]
+EN_OFF_SUBJ = ["Subject:", "Re:", "Regarding:", "Ref:", "Concerning:"]
+EN_OFF_ADDR = ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof.", "The Director,", "The Manager,", "Attention:"]
+EN_OFF_SUBJECTS = ["Contract extension request", "Settlement of dues", "Licence renewal", "Staff transfer", "Approval of payment",
+                   "Adoption of the agenda", "Staff secondment", "Building maintenance", "Supply of equipment", "Unpaid leave",
+                   "Formation of a committee", "Audit findings", "Invitation to a meeting", "Change of working hours",
+                   "Certificate of employment", "Staff promotion"]
+EN_OFF_PHRASES = ["With reference to your letter above", "we wish to inform you that", "after studying the submitted application",
+                  "it has been agreed to", "please take the necessary action", "and notify us of the outcome", "no later than",
+                  "within a period not exceeding", "in due form", "under the internal regulations", "pursuant to the council's decision",
+                  "enclosed herewith please find", "for your information", "we are pleased to advise", "we regret that we are unable to",
+                  "with many thanks", "provided that the original documents are submitted", "owing to operational needs",
+                  "as of the beginning of the month", "kindly grant your approval", "this letter shall take effect",
+                  "to ensure the smooth running of work", "as shown in the enclosure", "your application dated", "you will be contacted shortly",
+                  "you must visit the competent section", "once the requirements are complete"]
+EN_OFF_CLOSE = ["Please accept our highest regards", "With our best wishes", "Thank you for your cooperation.", "Yours truly,",
+                "With sincere thanks and appreciation", "Respectfully yours,", "Cordially,"]
+EN_OFF_CC = ["cc:", "Copy with compliments to:", "Copy to:", "File copy", "Periodic file", "Archives", "Enclosures:"]
+EN_OFF_SIGN = ["President", "Vice President", "Secretary General", "Head of Administration", "Committee Chair", "For the Council President",
+               "Authorised Signatory", "Unit Officer"]
+EN_OFF_ROUTE = ["For information", "For action", "For study", "For signature", "For filing", "Urgent", "Confidential", "For follow-up",
+                "Reply direct", "For comment"]
+EN_OFF_TITLES = ["OFFICIAL LETTER", "OUTGOING LETTER", "CIRCULAR", "Administrative Circular", "Administrative Order", "Internal Memorandum",
+                 "Reply Memo", "NOTICE", "Minutes of Meeting", "Administrative Decision"]
+EN_LETTER_ASK = ["I am writing to request", "I would be grateful if you could review", "I would like to enquire about", "Thank you for your help with",
+                 "I wish to let you know that", "we are currently reviewing", "It is my pleasure to write to you", "Please let me know the date of",
+                 "We wrote to you earlier about", "Please confirm receipt"]
+EN_STAMP_WORDS = ["OUTGOING", "RECEIVED", "CONFIDENTIAL", "URGENT", "APPROVED", "SEEN", "TRUE COPY", "FILED", "CANCELLED", "PAID", "CHECKED"]
+
+# Forms: label lists by the kind of value they take; values are random.
+AR_FORM_TITLES = ["استمارة طلب", "طلب تجديد", "طلب إجازة", "نموذج تسجيل", "استمارة معلومات", "طلب توظيف", "إقرار وتعهد", "نموذج صرف", "طلب نقل"]
+AR_FORM_PERSON = ["الاسم الكامل:", "اسم مقدم الطلب:", "اسم المستفيد:", "اسم الكفيل:", "اسم الأم:", "اسم الموظف:"]
+AR_FORM_TEXT = ["المهنة:", "جهة العمل:", "القسم:", "الحالة الاجتماعية:", "محل الولادة:", "نوع الطلب:", "سبب الطلب:", "الدرجة الوظيفية:"]
+AR_FORM_NUM = ["رقم الهوية:", "رقم الهاتف:", "رقم الملف:", "الرقم الوظيفي:", "عدد أفراد الأسرة:", "رقم الحساب:", "الرمز البريدي:", "العمر:"]
+AR_FORM_DATE = ["تاريخ الميلاد:", "تاريخ الإصدار:", "تاريخ الانتهاء:", "تاريخ الطلب:", "تاريخ التعيين:", "تاريخ المباشرة:"]
+AR_FORM_MONEY = ["الراتب الشهري:", "المبلغ المطلوب:", "قيمة الرسوم:", "المبلغ بالأرقام:", "مبلغ الدفعة:"]
+AR_FORM_LATIN = ["رقم الجواز:", "البريد الإلكتروني:", "رمز المرجع:", "الاسم باللغة الإنجليزية:"]
+AR_FORM_VALUES = ["أعزب", "متزوج", "محاسب", "موظف", "سائق", "ممرضة", "تاجر", "مراقب", "إجازة اعتيادية", "تجديد سنوي", "شؤون الموظفين", "الدرجة الثالثة"]
+AR_FORM_OPTIONS = ["نعم", "لا", "ذكر", "أنثى", "أعزب", "متزوج", "جديد", "تجديد", "بدل فاقد", "نقدا", "شيك", "تحويل", "موافق", "غير موافق", "دائم", "مؤقت"]
+AR_FORM_NOTES = ["يملأ من قبل الموظف المختص", "للاستعمال الرسمي فقط", "أقر بأن المعلومات أعلاه صحيحة", "توقيع مقدم الطلب", "ختم الجهة",
+                 "توقيع الموظف المختص", "يرجى الكتابة بخط واضح", "ترفق نسخة من الوثائق", "القسم الأول", "القسم الثاني", "البيانات الشخصية", "معلومات الوظيفة"]
+EN_FORM_TITLES = ["Application Form", "Renewal Request", "Leave Request", "Registration Form", "Information Sheet", "Job Application",
+                  "Declaration and Undertaking", "Payment Form", "Transfer Request"]
+EN_FORM_PERSON = ["Full name:", "Applicant's name:", "Beneficiary's name:", "Guarantor's name:", "Mother's name:", "Employee name:"]
+EN_FORM_TEXT = ["Occupation:", "Employer:", "Section:", "Marital status:", "Place of birth:", "Request type:", "Reason for request:", "Job grade:"]
+EN_FORM_NUM = ["ID number:", "Telephone:", "File number:", "Employee No.:", "Household size:", "Account number:", "Postal code:", "Age:"]
+EN_FORM_DATE = ["Date of birth:", "Date of issue:", "Expiry date:", "Request date:", "Hiring date:", "Start date:"]
+EN_FORM_MONEY = ["Monthly salary:", "Amount requested:", "Fee amount:", "Amount in figures:", "Instalment amount:"]
+EN_FORM_LATIN = ["Passport No.:", "E-mail:", "Reference code:", "Name in Arabic:"]
+EN_FORM_VALUES = ["Single", "Married", "Accountant", "Employee", "Driver", "Nurse", "Merchant", "Supervisor", "Annual leave", "Yearly renewal", "Personnel", "Grade three"]
+EN_FORM_OPTIONS = ["Yes", "No", "Male", "Female", "Single", "Married", "New", "Renewal", "Replacement", "Cash", "Cheque", "Transfer", "Agree", "Disagree", "Permanent", "Temporary"]
+EN_FORM_NOTES = ["To be completed by the competent officer", "For official use only", "I declare that the above is correct", "Applicant's signature",
+                 "Office stamp", "Officer's signature", "Please write clearly", "Attach a copy of the documents", "Section one", "Section two",
+                 "Personal details", "Employment details"]
+
+
+def inv_body(rng, lang):
+    """An invented institution name: fictional place + generic kind and field."""
+    if lang == "ar":
+        return f"{rng.choice(AR_INV_KINDS)} {rng.choice(AR_INV_FIELDS)} في {rng.choice(AR_INV_PLACES)}"
+    return rng.choice([f"{rng.choice(EN_INV_PLACES)} {rng.choice(EN_INV_FIELDS)} {rng.choice(EN_INV_KINDS)}",
+                       f"{rng.choice(EN_INV_KINDS)} for {rng.choice(EN_INV_FIELDS)}, {rng.choice(EN_INV_PLACES)}"])
+
+
+def inv_company(rng, lang):
+    if lang == "ar":
+        return f"شركة {rng.choice(AR_INV_PLACES)} {rng.choice(AR_INV_TRADES)}"
+    return f"{rng.choice(EN_INV_PLACES)} {rng.choice(EN_INV_TRADES)}"
+
+
+def digits(rng, k, indic=False):
+    s = "".join(rng.choice("0123456789") for _ in range(k))
+    return s.translate(TO_INDIC) if indic else s
+
+
+def off_line(rng, lang, max_chars, extra=None):
+    """A body line of an official letter: formulaic phrases, words, inline numbers and dates, and
+    sometimes a run in the other script (mixed Arabic and English lines)."""
+    phr = (AR_OFF_PHRASES if lang == "ar" else EN_OFF_PHRASES) + (extra or [])
+    parts = []
+    while len(" ".join(parts)) < max_chars * rng.uniform(0.5, 1.0):
+        r = rng.random()
+        if r < 0.5:
+            parts.append(rng.choice(phr))
+        elif r < 0.65:
+            parts.append(words(rng, lang, 1, 3))
+        elif r < 0.74:
+            parts.append(amount(rng, lang, indic=lang == "ar" and rng.random() < 0.5))
+        elif r < 0.83:
+            parts.append(date(rng, lang, indic=lang == "ar" and rng.random() < 0.5))
+        elif r < 0.9:
+            parts.append(ref_no(rng, lang, indic=lang == "ar" and rng.random() < 0.5))
+        elif lang == "ar":
+            parts.append(rng.choice(AR_LATIN_TOKENS + EN_INV_PLACES))
+        else:
+            parts.append(rng.choice(AR_INV_PLACES + AR_STAMP_WORDS))
+    s = " ".join(parts)
+    if len(s) > max_chars and " " in s[:max_chars]:
+        s = s[:max_chars].rsplit(" ", 1)[0]
+    return s.strip()

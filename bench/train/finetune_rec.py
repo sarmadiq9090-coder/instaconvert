@@ -13,8 +13,29 @@ Recipe (CPU-feasible, ~minutes per epoch on 3 threads):
 
 usage: python bench/train/finetune_rec.py DATA_DIR OUT.onnx [--base BASE.onnx] [--epochs 8]
        [--lr 5e-4] [--l2sp 1e-3] [--threads 3] [--limit N]
+
+GPU recipe (--full, backbone unfrozen), all optional:
+ * --amp: float16 autocast + GradScaler for the network; the CTC loss and L2-SP stay float32.
+ * --max-px P: batches by size, N x W <= P, with W rounded up to --width-step, so few batch shapes occur
+   and memory stays flat. Use both on a small GPU. Measured on an RTX 2070: peak memory grows with
+   N x W, and past 8 GB Windows pages GPU memory and a step takes 10x longer; with --amp the first
+   step of every new shape takes about 6 s, so --amp needs --max-px when widths vary.
+ * --gpus 0 (or 2): DistributedDataParallel, one process per GPU; --bs and --max-px are per GPU. Each
+   process gets its own batches from a shared shuffled list and only gradients are averaged, so the
+   batch width may differ between GPUs. Not nn.DataParallel: its replicas of this onnx2torch graph
+   crash ("CUDA error: misaligned address" in a Reshape, even one replica at a time). NOT YET RUN:
+   the only machine tried has one GPU, and its Windows torch has no working gloo device, so
+   --ddp-same-gpu N (N processes on one GPU) fails there too. Try it on two GPUs for a few minutes
+   before relying on it. The default stays one GPU.
+ * --hours: learning rate follows the same one-cycle shape, on max(step progress, time progress), and
+   training stops when it reaches 1, mid-epoch if need be. A time cut therefore always ends annealed.
+ * --val-vocab DIR (or DATA_DIR/val_vocab, make_rec_data.py split val_vocab): checkpoint selection
+   by held-out words and pseudo-words, per language, among checkpoints whose train-font slice is
+   within --select-margin of the best. Never point this at gate_vocab: the gate's words must not
+   choose the model.
+ * OUT.ckpt.onnx holds the best checkpoint so far, in case the run dies.
 """
-import argparse, json, math, pathlib, random, sys, time
+import argparse, json, math, os, pathlib, random, sys, time
 import numpy as np
 
 HERE = pathlib.Path(__file__).parent
@@ -42,13 +63,14 @@ def extract(base, out, ins, outs):
     onnx.checker.check_model(m); onnx.save(m, out)
 
 
-def split_model(base, work):
+def split_model(base, work, write=True):
     import onnx
     m = onnx.load(base)
     inp = m.graph.input[0].name
     bb, hd = f"{work}/backbone.onnx", f"{work}/head_logits.onnx"
-    extract(base, bb, [inp], [CUT])
-    extract(base, hd, [CUT], [LOGITS])
+    if write:
+        extract(base, bb, [inp], [CUT])
+        extract(base, hd, [CUT], [LOGITS])
     chars = dict((p.key, p.value) for p in m.metadata_props)["character"]
     return bb, hd, inp, chars, m
 
@@ -61,30 +83,76 @@ def load_img(d, split, rid):
 
 class Crops:
     """Batches of padded image tensors for --full, decoded in DataLoader worker processes."""
-    def __init__(self, d, rows):
-        self.d, self.ids = d, [r["id"] for r in rows]
+    def __init__(self, d, rows, split="train", step=1):
+        self.d, self.ids, self.split, self.step = d, [r["id"] for r in rows], split, step
 
     def __call__(self, idx):
-        ims = [_load_id(self.d, self.ids[i]) for i in idx]
-        x = np.zeros((len(idx), 3, 48, max(320, max(im.shape[2] for im in ims))), np.float32)
+        ims = [load_img(self.d, self.split, self.ids[i]) for i in idx]
+        W = max(320, max(im.shape[2] for im in ims))
+        x = np.zeros((len(idx), 3, 48, math.ceil(W / self.step) * self.step), np.float32)
         for j, im in enumerate(ims):
             x[j, :, :, : im.shape[2]] = im
         return x
 
 
-def _load_id(d, rid):
-    return load_img(d, "train", rid)
+class Batches:
+    """Module level, not a local class: Windows starts workers by spawn and must pickle this."""
+    def __init__(self, fn, batches):
+        self.fn, self.batches = fn, batches
+
+    def __len__(self):
+        return len(self.batches)
+
+    def __getitem__(self, k):
+        return self.fn(self.batches[k])
+
+
+def thread_loader(fn, batches, workers):
+    """Same as the DataLoader below, with threads (PNG decoding releases the GIL)."""
+    import collections, torch
+    from concurrent.futures import ThreadPoolExecutor
+    ex = ThreadPoolExecutor(workers)
+    try:
+        todo, pending = iter(batches), collections.deque()
+        for b in todo:
+            pending.append(ex.submit(fn, b))
+            if len(pending) >= 2 * workers:
+                break
+        while pending:
+            yield torch.from_numpy(pending.popleft().result())
+            for b in todo:
+                pending.append(ex.submit(fn, b))
+                break
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
 
 
 def loader(fn, batches, workers):
-    """Iterate fn(b) for b in batches, in order, prefetched by worker processes."""
+    """Iterate fn(b) for b in batches, in order, prefetched by worker processes. On Windows, by
+    threads: every DataLoader there spawns its workers anew, each importing torch (measured: a
+    2-minute run spent over 60 s on that and made 3 training steps)."""
+    if os.name == "nt" and workers:
+        return thread_loader(fn, batches, workers)
     import torch.utils.data as tud
-
-    class DS(tud.Dataset):
-        def __len__(self): return len(batches)
-        def __getitem__(self, k): return fn(batches[k])
-    return tud.DataLoader(DS(), batch_size=None, shuffle=False, num_workers=workers, pin_memory=True,
+    return tud.DataLoader(Batches(fn, batches), batch_size=None, shuffle=False, num_workers=workers, pin_memory=True,
                           persistent_workers=False, prefetch_factor=4 if workers else None)
+
+
+def _count_widths(ids, Tlen, step):
+    out = {}
+    for i in ids:
+        w = math.ceil(Tlen[i] * 8 / step) * step
+        out[w] = out.get(w, 0) + 1
+    return out
+
+
+def one_cycle(lr, p, pct_start=0.1):
+    """The shape of OneCycleLR(pct_start=0.1, anneal_strategy='cos') at progress p in [0, 1]."""
+    p = min(1.0, max(0.0, p))
+    if p < pct_start:
+        return lr / 25 + (lr - lr / 25) * (1 - math.cos(math.pi * p / pct_start)) / 2
+    q = (p - pct_start) / (1 - pct_start)
+    return lr / 25e4 + (lr - lr / 25e4) * (1 + math.cos(math.pi * q)) / 2
 
 
 def features(bb, inp, d, split, rows, threads):
@@ -161,13 +229,46 @@ def main():
     ap.add_argument("--val", type=int, default=1500); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--full", action="store_true", help="unfreeze the backbone (GPU recommended)")
     ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
-    ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
+    ap.add_argument("--hours", type=float, default=0, help="wall-clock budget: the learning rate anneals to its end value by then, and training stops there")
+    ap.add_argument("--amp", action="store_true", help="float16 autocast + GradScaler (CTC stays float32)")
+    ap.add_argument("--max-px", type=int, default=0, help="batch by size instead of --bs: crops x width <= this (per GPU)")
+    ap.add_argument("--width-step", type=int, default=64, help="with --max-px: round batch widths up to a multiple of this")
+    ap.add_argument("--gpus", type=int, default=1, help="GPUs to use, 0 = all present; --bs and --max-px are per GPU")
+    ap.add_argument("--ddp-same-gpu", type=int, default=0, help="test only: this many processes on GPU 0")
+    ap.add_argument("--eval-bs", type=int, default=128, help="validation batch size")
+    ap.add_argument("--val-vocab", default="", help="folder with val_vocab/ (default DATA/val_vocab if present): select the checkpoint by held-out words")
+    ap.add_argument("--select-margin", type=float, default=0.01, help="a checkpoint must be within this of the best train-font slice to be selected")
+    ap.add_argument("--log-every", type=int, default=200, help="steps between speed and loss lines")
     a = ap.parse_args()
-    import torch, onnx
-    from onnx2torch import convert
-    torch.set_num_threads(a.threads); torch.manual_seed(a.seed); random.seed(a.seed)
+    import torch
+    n = torch.cuda.device_count()
+    world = a.ddp_same_gpu or ((min(n, a.gpus or n) or 1) if a.full else 1)
     work = pathlib.Path(a.out).with_suffix("").as_posix() + ".work"; pathlib.Path(work).mkdir(exist_ok=True)
-    bb, hd, inp, chars_s, base_model = split_model(a.base, work)
+    if world > 1:
+        pathlib.Path(f"{work}/ddp.store").unlink(missing_ok=True)
+        torch.multiprocessing.spawn(run, args=(a, world, work), nprocs=world, join=True)
+    else:
+        run(0, a, 1, work)
+
+
+def run(rank, a, world, work):
+    import builtins, datetime, torch, onnx
+    from onnx2torch import convert
+    print = builtins.print if rank == 0 else (lambda *x, **k: None)  # one process talks
+    dist, backend = None, None
+    if world > 1:
+        import torch.distributed as dist
+        backend = "nccl" if dist.is_nccl_available() and torch.cuda.is_available() else "gloo"
+        if os.name == "nt":
+            os.environ.setdefault("GLOO_DEVICE_TRANSPORT", "UV")
+            os.environ.setdefault("USE_LIBUV", "1")
+        dist.init_process_group(backend, init_method=f"file:///{work}/ddp.store", rank=rank, world_size=world,
+                                timeout=datetime.timedelta(hours=6))  # waits while rank 0 validates
+    sync = (lambda: dist.barrier()) if world > 1 else (lambda: None)
+    torch.set_num_threads(a.threads); torch.manual_seed(a.seed); random.seed(a.seed)  # same seed: every process shuffles alike
+    if rank:
+        sync()  # rank 0 writes the split models first
+    bb, hd, inp, chars_s, base_model = split_model(a.base, work, write=rank == 0)
     chars = chars_s.splitlines()
     rows = [json.loads(x) for x in open(f"{a.data}/train/labels.jsonl", encoding="utf-8")]
     if a.limit:
@@ -177,16 +278,35 @@ def main():
     keep = [i for i, t in enumerate(targets) if t is not None]
     rows = [rows[i] for i in keep]; targets = [targets[i] for i in keep]
     t0 = time.time()
-    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    dev = torch.device(("cuda:0" if a.ddp_same_gpu else f"cuda:{rank}") if torch.cuda.is_available() else "cpu")
+    use_amp = a.amp and dev.type == "cuda"
+    bs, eval_bs = a.bs, a.eval_bs
+    # validation by held-out words: the word list is in no template and in no gate
+    vroot = a.val_vocab or (a.data if pathlib.Path(f"{a.data}/val_vocab/labels.jsonl").exists() else "")
+    vrows, vtargets = [], []
+    if vroot:
+        if not a.full:
+            raise SystemExit("--val-vocab needs --full")
+        vrows = [json.loads(x) for x in open(f"{vroot}/val_vocab/labels.jsonl", encoding="utf-8")]
+        vtargets, vmiss = encode(vrows, chars)
+        keep = [i for i, t in enumerate(vtargets) if t is not None]
+        vrows = [vrows[i] for i in keep]; vtargets = [vtargets[i] for i in keep]
+        vTlen = [max(40, math.ceil(r["w"] / 8)) for r in vrows]
+        print(f"model selection: {len(vrows)} held-out word crops in {vroot}; chars missing: {vmiss}", flush=True)
     if a.full:  # end-to-end (backbone unfrozen): images in, meant for a GPU (Kaggle/Colab)
         from PIL import Image
-        hd = f"{work}/full_logits.onnx"; extract(a.base, hd, [inp], [LOGITS])
+        hd = f"{work}/full_logits.onnx"
+        if rank == 0:
+            extract(a.base, hd, [inp], [LOGITS])
+            sync()
         from concurrent.futures import ThreadPoolExecutor  # many threads: slow network file systems (Kaggle input)
         size = lambda r: r["w"] if "w" in r else Image.open(f"{a.data}/train/img/{r['id']}.png").size[0]
         with ThreadPoolExecutor(64) as ex:
             widths = list(ex.map(size, rows, chunksize=256))
         Tlen = [max(40, math.ceil(w / 8)) for w in widths]
     else:
+        if rank == 0:
+            sync()
         feats, pad = features(bb, inp, a.data, "train", rows, a.threads)
         Tlen = [f.shape[1] for f in feats]
     print(f"inputs ready: {len(rows)} crops in {time.time() - t0:.0f}s (full={a.full}, device={dev})", flush=True)
@@ -199,15 +319,24 @@ def main():
     net = convert(onnx.load(hd))
     pmap = make_trainable_and_map(net, onnx.load(hd))
     net.to(dev)
-    print(f"trainable tensors {len(pmap)}, params {sum(p.numel() for p in net.parameters())}", flush=True)
+    print(f"trainable tensors {len(pmap)}, params {sum(p.numel() for p in net.parameters())}; processes {world} ({backend}), batch {f"N x W <= {a.max_px}" if a.max_px else bs} each, amp {use_amp}", flush=True)
     init = {k: v.detach().clone() for k, v in net.named_parameters()}  # L2-SP anchor
+    fwd = net
+    if world > 1:  # buffers are constants here and BatchNorm is frozen: nothing to broadcast
+        fwd = torch.nn.parallel.DistributedDataParallel(net, device_ids=[dev.index], broadcast_buffers=False)
     for m in net.modules():
         if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
             m.eval()  # frozen BN statistics (small batches of cached features)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=0.0)
-    steps = a.epochs * math.ceil(len(tr) / a.bs)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1, anneal_strategy="cos")
+    if a.max_px:
+        per_epoch = sum(c // max(1, a.max_px // w) for w, c in _count_widths(tr, Tlen, a.width_step).items()) // world
+    else:
+        per_epoch = math.ceil(len(tr) / (bs * world))
+    steps = a.epochs * max(1, per_epoch)
+    sched = None if a.hours else torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1, anneal_strategy="cos")
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
+    scaler = torch.amp.GradScaler(dev.type, enabled=use_amp)
+    autocast = lambda on=True: torch.amp.autocast(dev.type, dtype=torch.float16, enabled=use_amp and on)
 
     def batch(ids):
         if a.full:
@@ -222,21 +351,38 @@ def main():
             x[j, :, 0, : Tlen[i]] = feats[i]
         return torch.from_numpy(x).to(dev)
 
-    crops = Crops(a.data, rows) if a.full else None
+    step_w = a.width_step if a.max_px else 1
+    crops = Crops(a.data, rows, step=step_w) if a.full else None
+    vcrops = Crops(vroot, vrows, "val_vocab") if vroot else None
 
-    def stream(bl):
+    def by_size():
+        """Shuffled batches of one width each, all crops x width <= --max-px. Incomplete batches are
+        left out (the shuffle covers them over the epochs): every batch shape then repeats."""
+        buckets = {}
+        for i in tr:
+            buckets.setdefault(math.ceil(Tlen[i] * 8 / step_w) * step_w, []).append(i)
+        out = []
+        for w in sorted(buckets):
+            ids = buckets[w]; random.shuffle(ids)
+            n = max(1, a.max_px // w)
+            out += [ids[k:k + n] for k in range(0, len(ids) - n + 1, n)]
+        random.shuffle(out)
+        return out
+
+    def stream(bl, cr=None):
         if a.full:
-            for b, x in zip(bl, loader(crops, bl, a.workers)):
+            for b, x in zip(bl, loader(cr or crops, bl, a.workers)):
                 yield b, x.to(dev, non_blocking=True)
         else:
             for b in bl:
                 yield b, batch(b)
 
-    def evaluate(ids):
-        net.eval(); good = 0; ed = 0; n = 0
-        with torch.no_grad():
-            srt = sorted(ids, key=lambda i: Tlen[i])
-            for b, x in stream([srt[k:k + 128] for k in range(0, len(srt), 128)]):
+    def read_ok(ids, tgts, tl, cr=None):
+        """-> {index: exact?} on a set of crops; network in eval mode, then back."""
+        net.eval(); ok = {}
+        with torch.no_grad():  # float32: without gradients it fits, and new shapes cost nothing extra
+            srt = sorted(ids, key=lambda i: tl[i])
+            for b, x in stream([srt[k:k + eval_bs] for k in range(0, len(srt), eval_bs)], cr):
                 am = net(x).argmax(-1).cpu().numpy()
                 for j, i in enumerate(b):
                     seq, prev = [], -1
@@ -244,59 +390,153 @@ def main():
                         if c != prev and c != 0:
                             seq.append(int(c))
                         prev = c
-                    good += seq == targets[i]; n += 1
+                    ok[i] = seq == tgts[i]
         net.train()
         for m in net.modules():
             if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
                 m.eval()
-        return good / max(1, n)
+        return ok
 
-    base_val = evaluate(val)
-    print(f"val exact (train-font slice) before: {base_val:.4f}", flush=True)
-    best, best_state, step = base_val, None, 0
-    hist = []
-    for ep in range(a.epochs):
-        # length-bucketed shuffled batches
-        srt = sorted(tr, key=lambda i: Tlen[i] + random.random() * 6)
-        bl = [srt[k:k + a.bs] for k in range(0, len(srt), a.bs)]; random.shuffle(bl)
-        t1 = time.time(); tot = 0.0
-        for b, x in stream(bl):
-            lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
-            tg = torch.tensor(sum((targets[i] for i in b), []))
-            loss = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
-                       torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev),
-                       torch.tensor([len(targets[i]) for i in b]).to(dev))
-            if a.l2sp:
-                loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
-            opt.zero_grad(); loss.backward()
-            torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
-            opt.step(); sched.step(); step += 1; tot += loss.item()
+    def evaluate(ids):
+        ok = read_ok(ids, targets, Tlen)
+        return sum(ok.values()) / max(1, len(ok))
+
+    def evaluate_vocab():
+        """Mean of the two languages' exact rate (equal weight), plus each slice for the log."""
+        if not vroot:
+            return None, {}
+        ok = read_ok(range(len(vrows)), vtargets, vTlen, vcrops)
+        out = {}
+        for key, pred in (("ar", lambda r: r["lang"] == "ar"), ("en", lambda r: r["lang"] == "en"),
+                          ("ar_pseudo", lambda r: r["lang"] == "ar" and r["kind"] == "pseudo_word"),
+                          ("en_pseudo", lambda r: r["lang"] == "en" and r["kind"] == "pseudo_word")):
+            hits = [ok[i] for i, r in enumerate(vrows) if pred(r)]
+            out[key] = round(sum(hits) / max(1, len(hits)), 4)
+        return (out["ar"] + out["en"]) / 2, out
+
+    def write_onnx(state, path, info):
+        """Trained tensors in a copy of the FULL base model (same graph, Softmax, metadata)."""
+        from onnx import numpy_helper
+        full = onnx.load(a.base)
+        byname = {i.name: i for i in full.graph.initializer}
+        for pname, iname in pmap.items():
+            byname[iname].CopyFrom(numpy_helper.from_array(state[pname].detach().cpu().numpy().astype(np.float32), iname))
+        full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
+            {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic crops",
+             "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "train_crops": len(tr), "val_exact_before": round(base_val, 4), **info})))
+        onnx.checker.check_model(full)
+        onnx.save(full, path)
+
+    def pick(cands):
+        """The checkpoint to keep. With held-out words: the best on them, among those within
+        --select-margin of the best train-font slice, so a checkpoint that reads documents worse
+        cannot win on pseudo-words alone. Without: the best train-font slice, as before."""
+        if not cands:
+            return None
+        if vroot:
+            top = max(c["val_exact"] for c in cands)
+            return max((c for c in cands if c["val_exact"] >= top - a.select_margin), key=lambda c: (c["vocab"], c["val_exact"], c["step"]))
+        return max(cands, key=lambda c: (c["val_exact"], -c["step"]))
+
+    t_eval = time.time()
+    base_val, base_vocab, base_vocab_d = 0.0, None, {}
+    if rank == 0:
+        base_val = evaluate(val)
+        base_vocab, base_vocab_d = evaluate_vocab()
+    sync()
+    t_eval = time.time() - t_eval
+    print(f"validation takes {t_eval:.0f} s", flush=True)
+    print(f"val exact (train-font slice) before: {base_val:.4f}; held-out words before: {base_vocab} {base_vocab_d}", flush=True)
+    step, cands, hist, stop = 0, [], [], False
+    t_train = time.time()
+    # time left for training: what is left of the budget, minus one validation and the export
+    budget = max(30.0, a.hours * 3600 - (t_train - t0) - t_eval - 60) if a.hours else 0
+
+    def progress():
+        """Rank 0's clock decides for all, or the processes could stop at different steps."""
+        p = torch.tensor([max(step / steps, (time.time() - t_train) / budget)], dtype=torch.float32, device=dev if backend == "nccl" else "cpu")
+        if world > 1:
+            dist.broadcast(p, 0)
+        return float(p)
+
+    def checkpoint(ep, tot, nb, t1):
+        if rank:
+            sync()
+            return
         v = evaluate(val)
-        hist.append({"epoch": ep + 1, "loss": round(tot / len(bl), 4), "val_exact": round(v, 4), "s": round(time.time() - t1)})
-        print(json.dumps(hist[-1]), flush=True)
-        if v > best:
-            best = v; best_state = {k: t.detach().clone() for k, t in net.state_dict().items()}
-        if a.hours and time.time() - t0 > a.hours * 3600:
-            print(f"time budget {a.hours} h reached after epoch {ep + 1}", flush=True)
-            break
-    if best_state is None:
-        print("no improvement on the train-font slice; not exporting", flush=True)
-        return
-    net.load_state_dict(best_state); net.eval()
+        vo, vo_d = evaluate_vocab()
+        h = {"epoch": ep, "step": step, "loss": round(tot / max(1, nb), 4), "val_exact": round(v, 4), "s": round(time.time() - t1)}
+        if vroot:
+            h.update(vocab=round(vo, 4), vocab_detail=vo_d)
+        hist.append(h)
+        print(json.dumps(h), flush=True)
+        cands.append({**h, "state": {k: t.detach().cpu().clone() for k, t in net.state_dict().items()}})
+        if v > base_val:
+            b = pick([c for c in cands if c["val_exact"] > base_val])
+            write_onnx(b["state"], f"{pathlib.Path(a.out).with_suffix('')}.ckpt.onnx", {"checkpoint_epoch": b["epoch"]})
+        sync()
 
-    # write the trained tensors into a copy of the FULL base model (same graph, Softmax, metadata)
-    from onnx import numpy_helper
-    full = onnx.load(a.base)
-    byname = {i.name: i for i in full.graph.initializer}
-    sd = dict(net.named_parameters())
-    for pname, iname in pmap.items():
-        byname[iname].CopyFrom(numpy_helper.from_array(sd[pname].detach().cpu().numpy().astype(np.float32), iname))
-    full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
-        {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic phase-1 crops",
-         "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "train_crops": len(tr), "val_exact_before": round(base_val, 4),
-         "val_exact_after": round(best, 4)})))
-    onnx.checker.check_model(full)
-    onnx.save(full, a.out)
+    for ep in range(a.epochs):
+        if a.max_px:
+            bl = by_size()
+        else:  # length-bucketed shuffled batches
+            srt = sorted(tr, key=lambda i: Tlen[i] + random.random() * 6)
+            bl = [srt[k:k + bs] for k in range(0, len(srt), bs)]; random.shuffle(bl)
+        if world > 1:  # the same number of batches each, or the last process waits for ever
+            bl = bl[rank::world][:len(bl) // world]
+        t1 = time.time(); tot = 0.0; nb = 0
+        tw, seen, px, sctc, sreg = time.time(), 0, 0, 0.0, 0.0
+        for b, x in stream(bl):
+            if a.hours:
+                p = progress()
+                if p >= 1:
+                    stop = True
+                    break
+                for g in opt.param_groups:
+                    g["lr"] = one_cycle(a.lr, p)
+            with autocast():
+                logits = fwd(x)
+            with autocast(False):  # CTC and L2-SP in float32 whatever the network ran in
+                lp = logits.float().log_softmax(-1).permute(1, 0, 2)  # T,N,C
+                tg = torch.tensor(sum((targets[i] for i in b), []))
+                lctc = ctc(lp, tg.to(dev), torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev),
+                           torch.tensor([len(targets[i]) for i in b]).to(dev))
+                lreg = a.l2sp * sum(((p_ - init[k]) ** 2).sum() for k, p_ in net.named_parameters()) if a.l2sp else torch.zeros(())
+                loss = lctc + lreg
+            opt.zero_grad()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)  # the clip below must see true gradients
+            torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
+            scaler.step(opt); scaler.update()
+            if sched:
+                sched.step()
+            step += 1; nb += 1; tot += loss.item()
+            seen += len(b); px += x.shape[0] * x.shape[3]; sctc += lctc.item(); sreg += lreg.item()
+            if a.log_every and step % a.log_every == 0:
+                dt = time.time() - tw
+                print(json.dumps({"step": step, "crops_s": round(seen / dt, 1), "Mpx_s": round(px * 48 / dt / 1e6, 1), "lr": float(f"{opt.param_groups[0]['lr']:.3g}"),
+                                  "ctc": round(sctc / a.log_every, 4), "l2sp_term": round(sreg / a.log_every, 5),
+                                  "gpu_gb": round(torch.cuda.max_memory_allocated(dev) / 2**30, 2) if dev.type == "cuda" else 0}), flush=True)
+                tw, seen, px, sctc, sreg = time.time(), 0, 0, 0.0, 0.0
+        checkpoint(ep + 1, tot, nb, t1)
+        if stop:
+            print(f"time budget {a.hours} h reached in epoch {ep + 1}, step {step}, lr {opt.param_groups[0]['lr']:.3g}", flush=True)
+            break
+    if rank:
+        dist.destroy_process_group()
+        return
+    good = [c for c in cands if c["val_exact"] > base_val]
+    if not good:
+        print("no improvement on the train-font slice; not exporting", flush=True)
+        if world > 1:
+            dist.destroy_process_group()
+        return
+    chosen = pick(good)
+    best = chosen["val_exact"]
+    print("selected checkpoint:", json.dumps({k: v for k, v in chosen.items() if k != "state"}), flush=True)
+    net.load_state_dict(chosen["state"]); net.eval()
+    write_onnx(chosen["state"], a.out, {"val_exact_after": round(best, 4), "selected_epoch": chosen["epoch"], "vocab_before": base_vocab, "vocab_after": chosen.get("vocab")})
+    cands = None
     # parity: exported ONNX == torch (backbone feats -> trained head -> softmax) at several widths
     import onnxruntime as ort
     s_full = ort.InferenceSession(a.out, providers=["CPUExecutionProvider"])
@@ -311,8 +551,11 @@ def main():
         worst = max(worst, float(np.abs(y1 - y2).max()))
     print("exported", a.out, "parity max|diff|", worst, flush=True)
     assert worst < 1e-3, "export parity failed"
-    json.dump({"history": hist, "val_before": base_val, "val_best": best, "train_crops": len(tr),
-               "missing_chars": miss}, open(pathlib.Path(a.out).with_suffix(".train.json"), "w"), ensure_ascii=False, indent=1)
+    json.dump({"history": hist, "val_before": base_val, "val_best": best, "train_crops": len(tr), "selected_epoch": chosen["epoch"],
+               "vocab_before": base_vocab_d, "vocab_selected": chosen.get("vocab_detail"), "processes": world, "amp": use_amp, "bs": bs,
+               "missing_chars": miss}, open(pathlib.Path(a.out).with_suffix(".train.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    if world > 1:
+        dist.destroy_process_group()
 
 
 if __name__ == "__main__":

@@ -110,12 +110,13 @@ Each item is added as templates + data + gate slices. Nothing in the pipeline is
 
 | Area | What gets added |
 |---|---|
-| contracts, forms, receipts, certificates | new templates (clauses, numbered articles, form fields with boxes, receipt rows, certificate titles) |
+| official and plain letters, internal correspondence, forms (in `gate2`, see README) | templates `outgoing_letter`, `plain_letter`, `correspondence`, `form`: invented bodies only |
+| contracts, receipts, certificates | new templates (clauses, numbered articles, receipt rows, certificate titles) |
 | multi-column reports, books, newspapers, academic papers, presentations | page templates with 2–3 columns, footnotes, headings, captions; slide layouts (method 2 reading order) |
 | charts and figure captions | caption lines + chart-label crops (axis numbers are `amount`/`serial` kinds, so they are gated as numbers) |
 | menus and price lists | dotted leaders, aligned price columns, mixed-script item names |
 | borderless tables, mixed-language pages | more `bordered=False` tables; templates that switch language per block |
-| low-quality phone photos | a `phone` render profile (stronger perspective, shadows, moiré, motion blur) as its own gate slice |
+| low-quality phone photos | a `phone` render profile (stronger perspective, shadows, moiré, motion blur) as its own gate slice (`gate2`, `profile:phone`) |
 | handwriting in printed-form fields | kind `handwriting`, **flag only**: the gate requires 100% of these crops flagged; they are never accepted |
 | more languages | `LANGS` + vocabulary + fonts per language, with their own gate rows (the reject rule extends to every language) |
 

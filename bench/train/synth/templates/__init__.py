@@ -19,6 +19,22 @@ def block(type_, lines, align="start"):
     return {"type": type_, "align": align, "lines": lines}
 
 
+def field(label, value, style, kind="field"):
+    """A form line: printed label + a value on a dotted, dashed, ruled, boxed or comb field. The
+    leader is image-side only, so the text is `label value` (or either part alone when the crop has
+    only one, e.g. an empty field)."""
+    text = " ".join(p for p in (label, value) if p)
+    return {"text": text, "kind": kind, "deco": {"style": style, "label": label, "value": value}}
+
+
+def checkboxes(options, ticked):
+    """A row of options; the boxes are drawn, and their state is part of the text: □ ☑ ☒ are in the
+    recogniser's dictionary."""
+    marks = ["☑" if i == ticked else "□" for i in range(len(options))]
+    text = " ".join(f"{m} {o}" for m, o in zip(marks, options))
+    return {"text": text, "kind": "checkbox", "deco": {"style": "checkbox", "options": list(zip(marks, options))}}
+
+
 TEMPLATES = {}
 for _m in pkgutil.iter_modules(__path__):
     if _m.name.startswith("_"):

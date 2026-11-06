@@ -17,8 +17,19 @@ sys.path.insert(0, str(HERE))
 from synth.templates import TEMPLATES  # noqa: E402
 from synth.render import render_line, font as get_font, has_arabic  # noqa: E402
 import fonts as F  # noqa: E402
+from synth.content import AR_STAMP_WORDS as C_STAMP_AR, EN_STAMP_WORDS as C_STAMP_EN  # noqa: E402
 
-SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000}
+SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000,
+             "calib2": 4_000_000, "gate2": 5_000_000, "val_vocab": 6_000_000}
+# calib, gate and gate_vocab stay phase 1 and scan-only for good (frozen, comparable across rounds).
+# gate2/calib2: new kinds and phone photos, gate/calib fonts, scored apart by rec_gate.py.
+# val_vocab: model selection during training (train fonts; its word list is in no template or gate).
+FROZEN = ("calib", "gate", "gate_vocab")
+FONT_SPLIT = {"gate_vocab": "gate", "gate2": "gate", "calib2": "calib", "val_vocab": "train"}
+# OFL fonts in fonts.json that look hand-written, all in the train split: filled form values only.
+# No gate font looks like this, so hand-like values have no held-out row yet.
+HANDLIKE = {"PlaypenSansArabic", "ArefRuqaa", "Katibeh", "Marhey"}
+MARKS = "□☑☒"
 TASHKEEL = "ًٌٍَُِّْ"
 H, MAX_RATIO = 48, 20
 
@@ -80,10 +91,28 @@ def fit(text, fpath, rng):
         text = text.rsplit(" ", 1)[0]
 
 
-def heldout_doc(rng, lang):
-    """GATE-ONLY: lines of held-out real words and of random-letter pseudo-words."""
+def deco_map(doc):
+    return {ln["text"]: ln["deco"] for b in doc["blocks"] if b["type"] != "table" for ln in b["lines"] if "deco" in ln}
+
+
+def deco_ok(text, deco):
+    """The field is drawn in pieces, so check that their left-to-right order is the visual(text) the
+    gate compares with. Otherwise the line is rendered plain (the label must match the ink)."""
+    from synth.order import visual
+    rtl = has_arabic(text)
+    if deco["style"] == "checkbox":
+        toks = [f"{visual(w)} {m}" if rtl else f"{m} {w}" for m, w in (deco["options"][::-1] if rtl else deco["options"])]
+        return " ".join(toks) == visual(text)
+    label, value = deco.get("label"), deco.get("value")
+    parts = [visual(p) for p in ((value, label) if rtl else (label, value)) if p]
+    return " ".join(parts) == visual(text)
+
+
+def heldout_doc(rng, lang, val=False):
+    """Lines of held-out real words and of random-letter pseudo-words: GATE-ONLY, or with val=True
+    the model-selection list, which shares no word with the gate's."""
     from synth import content as C
-    words = C.HELDOUT_AR if lang == "ar" else C.HELDOUT_EN
+    words = (C.HELDOUT_VAL_AR if lang == "ar" else C.HELDOUT_VAL_EN) if val else (C.HELDOUT_AR if lang == "ar" else C.HELDOUT_EN)
     its = []
     for _ in range(4):
         k = rng.randint(1, 6)
@@ -111,18 +140,37 @@ def random_number(rng, indic):
     return rng.choice(["", "", "-", "(", "+"]) + s + rng.choice(["", "", "-", ")", "%"])
 
 
+CONFUSE_AR = ["بتثنيئ", "جحخ", "دذ", "رز", "سش", "صض", "طظ", "عغ", "فق", "هة", "ىي", "اأإآ", "وؤ"]
+CONFUSE_EN = ["ce", "il", "mn", "ao", "uv", "bh", "pq", "gq", "IJ", "OQ", "EF", "PR"]
+
+
+def mutated_word(rng, lang):
+    """A training word with one or two letters swapped for a look-alike (ب/ت/ث, ج/ح/خ, c/e): the
+    word looks familiar, but only the glyphs say what it is, so a word prior gets it wrong."""
+    from synth import content as C
+    w = list(rng.choice(C.words(rng, lang, 1, 1).split()))
+    groups = CONFUSE_AR if lang == "ar" else CONFUSE_EN
+    hits = [i for i, c in enumerate(w) if any(c in g for g in groups)]
+    for i in rng.sample(hits, min(len(hits), rng.randint(1, 2))):
+        g = next(g for g in groups if w[i] in g)
+        w[i] = rng.choice([c for c in g if c != w[i]])
+    return "".join(w)
+
+
 def random_doc(rng, lang):
-    """TRAIN-ONLY lines of random letters and numbers (not the gate's pseudo_word generator: other
-    alphabet, lengths and mixing), so reading cannot lean on a memorised vocabulary."""
+    """TRAIN-ONLY lines of random letters, look-alike words and numbers (not the gate's pseudo_word
+    generator: other alphabet, lengths and mixing), so reading cannot lean on a memorised vocabulary."""
     its = []
     for _ in range(4):
         toks = []
         for _ in range(rng.randint(1, 7)):
             r = rng.random()
-            if r < 0.55:
+            if r < 0.35:
                 let = AR_LET if lang == "ar" else EN_LET
                 toks.append("".join(rng.choice(let) for _ in range(rng.randint(1, 11))))
-            elif r < 0.85:
+            elif r < 0.6:
+                toks.append(mutated_word(rng, lang))
+            elif r < 0.87:
                 toks.append(random_number(rng, lang == "ar" and rng.random() < 0.6))
             else:
                 let = EN_LET if lang == "ar" else AR_LET
@@ -137,39 +185,76 @@ def check_heldout_disjoint():
     from synth import content as C
     train_text = " ".join(" ".join(v) for k, v in vars(C).items() if k.isupper() and isinstance(v, list) and not k.startswith("HELDOUT"))
     train_words = set(train_text.split())
-    clash = [w for w in C.HELDOUT_AR + C.HELDOUT_EN if w in train_words]
+    val = C.HELDOUT_VAL_AR + C.HELDOUT_VAL_EN
+    clash = [w for w in C.HELDOUT_AR + C.HELDOUT_EN + val if w in train_words]
     assert not clash, f"held-out words also in training lists: {clash}"
+    clash = set(val) & set(C.HELDOUT_AR + C.HELDOUT_EN)
+    assert not clash, f"model-selection words also in the gate's held-out lists: {clash}"
 
 
 def job(args):
-    split, start, n, phase, out, boost, rand = args
-    pool = F.load("gate" if split == "gate_vocab" else split)
+    split, start, n, phase, out, boost, rand, phone, occl = args
+    pool = F.load(FONT_SPLIT.get(split, split))
+    if split in ("gate2", "calib2"):
+        phase = 2
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
+    # phase 1 data without the new options takes the old code path: same random numbers, same crops
+    extended = split in ("gate2", "calib2") or (split == "train" and (phase >= 2 or phone > 0 or occl > 0))
     rows, i = [], start
     while len(rows) < n:
         rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
         dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]; i += 1
-        if split == "gate_vocab":
-            dt, its = "vocab_heldout", heldout_doc(rng, lang)
+        decos, stamp_p = {}, occl
+        if split in ("gate_vocab", "val_vocab"):
+            dt, its = ("vocab_heldout", heldout_doc(rng, lang)) if split == "gate_vocab" else ("val_heldout", heldout_doc(rng, lang, val=True))
         elif split == "train" and rng.random() < rand:
             dt, its = "random", random_doc(rng, lang)
         else:
             doc = TEMPLATES[dt].build(rng, lang)
             its = items(doc)
+            decos = deco_map(doc)
+            stamp_p = max(occl, getattr(TEMPLATES[dt], "RENDER", {}).get("stamp", 0.0))
         # numbers, dates and fields are what must never be silently wrong: oversample them
         wts = [3 if k in ("amount", "date", "field") else 2 if k in ("serial", "ref") else 1 for _, k, _ in its]
         wts = [w * boost.get(k, 1) * math.prod(boost.get(tag, 1) for tag, f in TAGS.items() if f(t))
                for w, (t, k, _) in zip(wts, its)]
         for text, kind, btype in rng.choices(its, wts, k=min(len(its), rng.randint(2, 5))):
-            fonts = F.covering(pool, text, lang, rng)
+            deco = decos.get(text)
+            if deco and not deco_ok(text, deco):
+                deco = None
+            fonts = F.covering(pool, "".join(c for c in text if c not in MARKS) if deco else text, lang, rng)
             if not fonts:
                 continue
             fo = rng.choice(fonts)
-            text = fit(text, fo["path"], rng)
-            shown = decorate(text, rng)
-            if not F.covering([fo], shown, lang):
+            if deco:  # the field keeps its text whole; no tatweel, since the pieces are measured
                 shown = text
-            arr, meta = render_line(shown, fo["path"], rng, lang, hard=rng.choice([0.3, 0.6, 1.0, 1.0]))
+            else:
+                text = fit(text, fo["path"], rng)
+                shown = decorate(text, rng)
+                if not F.covering([fo], shown, lang):
+                    shown = text
+            hard = rng.choice([0.3, 0.6, 1.0, 1.0])
+            if extended:
+                # a phase-1 document in gate2/calib2 is always a phone photo: its scan is in the frozen gate
+                is_phone = (split != "train" and TEMPLATES[dt].PHASE == 1) or rng.random() < phone
+                vfont = None
+                if deco and deco.get("value"):
+                    need = {ord(c) for c in deco["value"] if not c.isspace()}
+                    alts = [f for f in pool if need <= f["cmap"]]
+                    hand = [f for f in alts if f["family"] in HANDLIKE]
+                    r = rng.random()
+                    if hand and r < 0.4:
+                        vfont = rng.choice(hand)["path"]
+                    elif alts and r < 0.6:
+                        vfont = rng.choice(alts)["path"]
+                words = (C_STAMP_AR if lang == "ar" else C_STAMP_EN)
+                arr, meta = render_line(shown, fo["path"], rng, lang, hard=hard, profile="phone" if is_phone else None, deco=deco, vfont=vfont,
+                                        stamp={"p": stamp_p, "words": words, "sig": 0.35} if stamp_p > 0 else None)
+                meta["profile"] = "phone" if is_phone else "scan"
+                if deco:
+                    meta["deco"] = deco["style"]
+            else:
+                arr, meta = render_line(shown, fo["path"], rng, lang, hard=hard)
             h, w = arr.shape[:2]
             nw = max(8, min(int(round(w * H / h)), H * MAX_RATIO))
             img = Image.fromarray(arr).resize((nw, H), Image.BILINEAR)
@@ -192,15 +277,20 @@ def main():
     ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
     ap.add_argument("--random", type=float, default=0.0, help="train: share of documents made of random letters/numbers")
     ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (a kind, or a TAGS name)")
+    ap.add_argument("--phone", type=float, default=None, help="share of phone-photo crops (train default 0; gate2/calib2 default 0.35 on phase-2 documents)")
+    ap.add_argument("--occlude", type=float, default=0.0, help="train: share of crops with a lettered stamp or long signature over the text, on top of what scans already have")
     a = ap.parse_args()
     boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
-    if a.split != "train" and (boost or a.start or a.random):
-        raise SystemExit("--start/--boost are for train data only")
+    if a.split != "train" and (boost or a.start or a.random or a.occlude):
+        raise SystemExit("--start/--boost/--random/--occlude are for train data only")
+    if a.split in FROZEN and (a.phase != 1 or a.phone is not None):
+        raise SystemExit(f"{a.split} is frozen: phase 1, no phone profile. New kinds go to gate2/calib2")
+    phone = a.phone if a.phone is not None else (0.35 if a.split in ("gate2", "calib2") else 0.0)
     check_heldout_disjoint()
     out = pathlib.Path(a.out) / a.split
     (out / "img").mkdir(parents=True, exist_ok=True)
     chunk = 500
-    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random) for s in range(a.start, a.start + a.n, chunk)]
+    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random, phone, a.occlude) for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
     with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
         for rows in p.imap(job, jobs):

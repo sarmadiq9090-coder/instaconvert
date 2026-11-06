@@ -126,6 +126,9 @@ def score(rows, preds, tau):
         for key in (L, f"{L}/{r['doc_type']}", f"{L}/kind:{r['kind']}", f"{L}/{r['doc_type']}/kind:{r['kind']}",
                     f"{L}/style:{r['style']}", "all"):
             add(key, r, txt, p)
+        for field in ("profile", "deco"):  # gate2 only: phone photos, and form fields per style
+            if field in r:
+                add(f"{L}/{field}:{r[field]}", r, txt, p)
     out = {}
     for k, s in sorted(S.items()):
         o = {"n": int(s["n"]), "exact": round(s["exact"] / s["n"], 4), "cer": round(s["ed"] / max(1, s["chars"]), 4),
@@ -164,7 +167,9 @@ def compare(new, base):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model"); ap.add_argument("data"); ap.add_argument("out")
-    ap.add_argument("--baseline"); ap.add_argument("--threads", type=int, default=3)
+    ap.add_argument("--baseline", action="append", default=[], help="repeat to judge against several baselines; every one must pass")
+    ap.add_argument("--threads", type=int, default=3)
+    ap.add_argument("--dump", help="write every gate read to this JSONL (outside git), for the next round's analysis")
     a = ap.parse_args()
     import hashlib
     sha = hashlib.sha256(open(a.model, "rb").read()).hexdigest()
@@ -177,17 +182,45 @@ def main():
            "s_per_crop_batched": round(ms, 4), "calib": {k: v for k, v in calib.items() if k.count("/") == 0},
            "gate": gate,
            "errors_sample": [{"id": r["id"], "kind": r["kind"], "truth": visual(r["text"]), "read": t, "p_min": round(p, 3)}
-                             for r, (t, p) in zip(grow, gpred) if t != r["text"]][:80]}
-    if a.baseline:
-        base = json.load(open(a.baseline))
+                             for r, (t, p) in zip(grow, gpred) if t != visual(r["text"])][:80]}
+    # gate2: new kinds and phone photos. The frozen gate above keeps its calib-only tau, so it stays
+    # comparable with older JSONs. gate2 uses tau2, fitted on calib + calib2: a threshold that has
+    # never seen a phone photo cannot be expected to hold on one.
+    gate2, g2row, g2pred = None, [], []
+    if (pathlib.Path(a.data) / "gate2" / "labels.jsonl").exists():
+        c2row, c2pred, _ = run_model(a.model, a.data, "calib2", a.threads)
+        tau2 = fit_tau(crow + c2row, cpred + c2pred)
+        g2row, g2pred, _ = run_model(a.model, a.data, "gate2", a.threads)
+        gate2 = score(g2row, g2pred, tau2)
+        res.update(tau2=tau2, gate2=gate2, calib2={k: v for k, v in score(c2row, c2pred, tau2).items() if k.count("/") == 0})
+        res["errors_sample2"] = [{"id": r["id"], "kind": r["kind"], "truth": visual(r["text"]), "read": t, "p_min": round(p, 3)}
+                                 for r, (t, p) in zip(g2row, g2pred) if t != visual(r["text"])][:80]
+    silent = gate["all"].get("num_silent", 0) + (gate2["all"].get("num_silent", 0) if gate2 else 0)
+    res["vs"] = {}
+    for path in a.baseline:
+        base = json.load(open(path, encoding="utf-8"))
         regs = compare(gate, base["gate"])
-        silent = gate["all"].get("num_silent", 0)
-        res["verdict"] = "ACCEPT" if not regs and silent == 0 else "REJECT"
-        res["regressions"] = regs
-    json.dump(res, open(a.out, "w"), ensure_ascii=False, indent=1)
+        if gate2 and base.get("gate2"):
+            regs += [("gate2:" + k, m, b, n) for k, m, b, n in compare(gate2, base["gate2"])]
+        res["vs"][pathlib.Path(path).name] = {"sha256": base.get("sha256"), "verdict": "ACCEPT" if not regs and silent == 0 else "REJECT",
+                                              "regressions": regs}
+    if a.baseline:
+        res["verdict"] = "ACCEPT" if all(v["verdict"] == "ACCEPT" for v in res["vs"].values()) else "REJECT"
+        res["regressions"] = next(iter(res["vs"].values()))["regressions"]
+    json.dump(res, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    if a.dump:
+        with open(a.dump, "w", encoding="utf-8") as fo:
+            for r, (t, p) in list(zip(grow, gpred)) + list(zip(g2row, g2pred)):
+                fo.write(json.dumps({"id": r["id"], "split": r["_split"], "lang": r["lang"], "doc_type": r["doc_type"], "kind": r["kind"],
+                                     "truth": visual(r["text"]), "read": t, "p_min": round(p, 4), "occluded": r.get("occluded"),
+                                     "profile": r.get("profile"), "font": r["font"]}, ensure_ascii=False) + "\n")
     for k in ("ar", "en"):
         print(k, json.dumps(gate.get(k), ensure_ascii=False))
-    print("tau", tau, "verdict", res.get("verdict"), "regressions", len(res.get("regressions", [])))
+    if gate2:
+        for k in ("ar", "en", "ar/profile:phone", "en/profile:phone"):
+            print("gate2", k, json.dumps(gate2.get(k), ensure_ascii=False))
+    print("tau", tau, "tau2", res.get("tau2"), "silent", silent, "verdict", res.get("verdict"),
+          {k: (v["verdict"], len(v["regressions"])) for k, v in res["vs"].items()})
 
 
 if __name__ == "__main__":
