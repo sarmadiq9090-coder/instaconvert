@@ -14,6 +14,7 @@ const ALWAYS: u8 = 2;
 const UPSIDE_DOWN_IS_UPRIGHT: u8 = 3;
 const SURE_FRAGMENTS_UNLESS_WIDE: u8 = 4;
 const MORE_UNLESS_WIDE: u8 = 5;
+const SURER_WHEN_WIDE: u8 = 6;
 static READS: AtomicU8 = AtomicU8::new(ONLY_WIDE);
 
 struct FakeText;
@@ -33,21 +34,26 @@ impl Engine for FakeText {
         let mode = READS.load(Ordering::SeqCst);
         let reads = match mode {
             NEVER => false,
-            ALWAYS | UPSIDE_DOWN_IS_UPRIGHT | SURE_FRAGMENTS_UNLESS_WIDE | MORE_UNLESS_WIDE => true,
+            ALWAYS | UPSIDE_DOWN_IS_UPRIGHT | SURE_FRAGMENTS_UNLESS_WIDE | MORE_UNLESS_WIDE | SURER_WHEN_WIDE => true,
             _ => g.w > g.h,
         };
         // Upright for this mode: the page's corner mark sits at the bottom right.
-        let sure = match mode {
-            UPSIDE_DOWN_IS_UPRIGHT => g.get(g.w - 30, g.h - 30) < 128,
-            SURE_FRAGMENTS_UNLESS_WIDE => g.w <= g.h,
-            _ => true,
-        };
         let short = (mode == SURE_FRAGMENTS_UNLESS_WIDE && g.w <= g.h) || (mode == MORE_UNLESS_WIDE && g.w > g.h);
         for j in page.cells {
+            let sure = match mode {
+                UPSIDE_DOWN_IS_UPRIGHT => g.get(g.w - 30, g.h - 30) < 128,
+                SURE_FRAGMENTS_UNLESS_WIDE => g.w <= g.h,
+                // Reads plenty either way, but one line in three in doubt unless the page is wide.
+                SURER_WHEN_WIDE => g.w > g.h || j.idx % 3 != 0,
+                _ => true,
+            };
+            let line = "synthetic words read from this line of text";
             let raw = if short {
                 "ab12".to_string()
+            } else if mode == SURER_WHEN_WIDE && g.w > g.h {
+                line.repeat(3)
             } else if reads {
-                "synthetic words read from this line of text".to_string()
+                line.to_string()
             } else {
                 String::new()
             };
@@ -137,6 +143,14 @@ fn sideways_pages_are_turned_and_unreadable_ones_flagged() {
     let r = reasons(&d);
     assert!(images[0].width() > images[0].height(), "the page used is the turned one: {r:?}");
     assert!(d.flags.iter().any(|f| f.reason == "pipe_page_turned" && f.args.get("turn").is_some_and(|t| t == "270" || t == "90")), "{r:?}");
+
+    // Fragments of sideways writing read nearly as surely and as much as the real lines: being
+    // surer is enough on such a page, without being twice as sure.
+    READS.store(SURER_WHEN_WIDE, Ordering::SeqCst);
+    let (d, images) = convert_one(runs_down_page());
+    let r = reasons(&d);
+    assert!(images[0].width() > images[0].height(), "the page used is the turned one: {r:?}");
+    assert!(d.flags.iter().any(|f| f.reason == "pipe_page_turned"), "{r:?}");
 
     // Looks sideways from its pixels, but turning it finds less to read: it stays as scanned.
     READS.store(MORE_UNLESS_WIDE, Ordering::SeqCst);

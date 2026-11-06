@@ -396,7 +396,7 @@ pub fn convert_stream(
             break;
         }
         // The image is checked and encoded on the page's own thread, and released there.
-        let done = stream.push(&batch, &|g| (has_ink(&g), png(&g))).map_err(|e| ("internal".to_string(), e.to_string()))?;
+        let done = stream.push(&batch, &|g| (has_writing(&g), png(&g))).map_err(|e| ("internal".to_string(), e.to_string()))?;
         drop(batch);
         for page in done {
             let (inked, image) = page.output;
@@ -407,9 +407,10 @@ pub fn convert_stream(
         }
     }
     let source = Source { sha256: sha256_hex(bytes), kind: reader.kind(), pages, locked: reader.locked(), name: req.name.clone() };
-    let (doc, _) = stream.finish(&pipeline::Options { mode: req.mode, source });
+    let (mut doc, _) = stream.finish(&pipeline::Options { mode: req.mode, source });
     account_for_pages(&doc, pages, sent)?;
     refuse_unread(&doc, &ink)?;
+    flag_unread_pages(&mut doc, &ink);
     Ok(doc)
 }
 
@@ -434,20 +435,36 @@ fn account_for_pages(doc: &Document, pages: u32, images: u32) -> Result<(), (Str
     Ok(())
 }
 
-/// A missing reader, or a page with ink that gave nothing, or a document with nothing in it, is
-/// a failed conversion: never an empty successful document.
+/// A missing reader, or a document with nothing read from it, is a failed conversion: never an
+/// empty successful document. A page with ink that gave nothing is flagged, see
+/// [`flag_unread_pages`] (owner's decision, 2026-11-06: one page does not lose the rest).
 fn refuse_unread(doc: &Document, ink: &[bool]) -> Result<(), (String, String)> {
     if let Some(f) = doc.flags.iter().find(|f| f.reason == "pipe_engine_missing") {
         let arg = |k: &str| f.args.get(k).map_or("?", String::as_str);
         return Err(("no_engine".into(), format!("reader {} is not available (page {})", arg("slot"), arg("page"))));
     }
-    if let Some(i) = (0..ink.len()).find(|&i| ink[i] && !page_has_content(doc, i as u32)) {
-        return Err(("no_text_read".into(), format!("page {} has ink but nothing was read", i + 1)));
-    }
     if !(0..ink.len()).any(|i| page_has_content(doc, i as u32)) {
         return Err(("no_text_read".into(), "nothing was read from the document".into()));
     }
     Ok(())
+}
+
+/// An open error on each page with ink that gave nothing, first in review order: the document
+/// cannot read as consistent until it is looked at.
+fn flag_unread_pages(doc: &mut Document, ink: &[bool]) {
+    let unread: Vec<u32> = (0..ink.len() as u32).filter(|&i| ink[i as usize] && !page_has_content(doc, i)).collect();
+    if unread.is_empty() {
+        return;
+    }
+    let highest = doc.flags.iter().filter_map(|f| f.id.strip_prefix('f')?.parse::<u64>().ok()).max();
+    let first = highest.map_or(0, |m| m.saturating_add(1));
+    let flags = unread.iter().zip(first..).map(|(i, n)| {
+        let mut f = model::Flag::new("pipeline", "pipe_page_unread").arg("page", i + 1);
+        f.id = format!("f{n}");
+        f
+    });
+    doc.flags.splice(0..0, flags.collect::<Vec<_>>());
+    model::recompute_summary(doc);
 }
 
 fn page_has_content(doc: &Document, i: u32) -> bool {
@@ -458,6 +475,14 @@ fn page_has_content(doc: &Document, i: u32) -> bool {
 }
 
 /// At least 0.1% dark pixels inside the page's margins (scan shadows at the edges are not ink).
+/// Ink that looks like writing: the ruling lines of an empty form are ink, but nothing to read.
+fn has_writing(g: &image::GrayImage) -> bool {
+    has_ink(g) && layout::glyph_count(g, WRITING_DPI) >= MIN_GLYPHS
+}
+/// Sizes a glyph as at this resolution, whatever the page's own. Too few blobs are marks, not text.
+const WRITING_DPI: u32 = 150;
+const MIN_GLYPHS: usize = 5;
+
 fn has_ink(g: &image::GrayImage) -> bool {
     let (w, h) = g.dimensions();
     let (mx, my) = (w / 20, h / 20);
@@ -1029,8 +1054,33 @@ mod tests {
         let mut d = model::build::doc(vec![t]);
         d.pages = vec![model::Page { i: 0, ..Default::default() }, model::Page { i: 1, ..Default::default() }];
         assert!(refuse_unread(&d, &[false, false]).is_ok(), "row 0 is on page 0; page 1 is blank");
-        let r = refuse_unread(&d, &[false, true]);
-        assert!(matches!(&r, Err((code, m)) if code == "no_text_read" && m.contains("page 2")), "{r:?}");
+        assert!(refuse_unread(&d, &[false, true]).is_ok(), "one unread page does not lose the rest");
+        d.tables.clear();
+        let r = refuse_unread(&d, &[true, true]);
+        assert!(matches!(&r, Err((code, _)) if code == "no_text_read"), "nothing read from the whole document: {r:?}");
+    }
+
+    #[test]
+    fn a_page_with_ink_that_gave_nothing_is_an_open_error_on_that_page() {
+        let t = model::build::table("t0", model::Shape::NoTotal, &[("a", model::Role::Amount)], &[&["1,000"]]);
+        let mut d = model::build::doc(vec![t]);
+        d.pages = (0..3).map(|i| model::Page { i, ..Default::default() }).collect();
+        let open = d.summary.open;
+        flag_unread_pages(&mut d, &[false, false, false]);
+        assert_eq!(d.summary.open, open, "row 0 is on page 0; pages 1 and 2 are blank");
+        flag_unread_pages(&mut d, &[true, true, false]);
+        let unread: Vec<_> = d.flags.iter().filter(|f| f.reason == "pipe_page_unread").collect();
+        assert_eq!(unread.len(), 1, "only page 2: page 1 was read and page 3 is blank");
+        assert_eq!(unread[0].args.get("page").map(String::as_str), Some("2"));
+        assert_eq!(d.flags[0].reason, "pipe_page_unread", "first in review");
+        assert_eq!(unread[0].severity, model::Severity::Error);
+        assert_eq!(d.summary.open, open + 1);
+        assert_ne!(d.summary.state, model::State::Consistent, "not consistent while it is open");
+        let ids: std::collections::HashSet<_> = d.flags.iter().map(|f| f.id.clone()).collect();
+        assert_eq!(ids.len(), d.flags.len(), "ids stay unique");
+        let kept = d.flags.len();
+        pipeline::revalidate(&mut d);
+        assert!(d.flags.iter().any(|f| f.reason == "pipe_page_unread"), "a later check run keeps it: {kept} flags before");
     }
 
     #[test]
@@ -1043,6 +1093,37 @@ mod tests {
         }
         assert!(!has_ink(&g));
         assert!(has_ink(&image::load_from_memory(&synthetic_scan_png()).unwrap().to_luma8()));
+    }
+
+    /// An empty ruled form has plenty of ink and nothing to read; the same form with writing has.
+    #[test]
+    fn ruling_lines_alone_are_not_writing() {
+        let mut g = image::GrayImage::from_pixel(1650, 1275, image::Luma([255]));
+        let mut rect = |x0: u32, y0: u32, w: u32, h: u32| {
+            for y in y0..y0 + h {
+                for x in x0..x0 + w {
+                    g.put_pixel(x, y, image::Luma([0]));
+                }
+            }
+        };
+        for r in 0..=30 {
+            rect(100, 100 + r * 35, 1450, 2);
+        }
+        for c in 0..=8 {
+            rect(100 + c * 181, 100, 2, 1050);
+        }
+        assert!(has_ink(&g), "the lines are ink");
+        assert!(!has_writing(&g), "but nothing to read");
+        for i in 0..6 {
+            // Inside a cell: touching a ruling line, a glyph would count as part of the grid.
+            for y in 142..164 {
+                for x in 300 + i * 22..314 + i * 22 {
+                    g.put_pixel(x, y, image::Luma([0]));
+                }
+            }
+        }
+        assert!(has_writing(&g), "six glyphs in a cell");
+        assert!(has_writing(&image::load_from_memory(&synthetic_scan_png()).unwrap().to_luma8()));
     }
 
     /// The worker's page count may only raise its limits up to what the input can hold.

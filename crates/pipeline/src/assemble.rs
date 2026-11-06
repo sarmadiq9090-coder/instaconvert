@@ -70,6 +70,11 @@ pub(crate) static REASONS: &[model::Reason] = &[
         en: "The “{slot}” reader is not available; some numbers on page {page} were read only once",
     },
     model::Reason {
+        key: "pipe_page_unread",
+        ar: "الصفحة {page} فيها حبر ولم يُقرأ منها شيء؛ راجعها في الأصل",
+        en: "Page {page} has ink but nothing was read from it; check it in the original",
+    },
+    model::Reason {
         key: "pipe_third_read_skipped",
         ar: "لم تتسع الذاكرة لمراجعة أرقام الصفحة {page} بأرقام الصفحة نفسها؛ قارنها بالأصل",
         en: "Page {page} did not fit in memory, so its numbers were not checked against the page's own digits; compare them with the original",
@@ -718,10 +723,11 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
     for &deg in angles {
         let o = process_upright(&PageData { i: p.i, dpi: p.dpi, image: turn(deg), chars: vec![] }, mode);
         let rank = (confident_chars(&o), read_chars(&o));
-        // Fragments of sideways writing can read surer than the same page the right way up, on a
-        // poor scan. There, finding at least twice as much to read also counts; a page wrongly
-        // taken for sideways finds less when turned, and stays.
-        let better = better_turn(upright, &[(deg, rank.0)]).is_some() || (sideways && rank.1 >= upright_chars * 2);
+        // Writing that runs down the page is not upright, so a turn needs less proof: being surer
+        // is enough. On a poor scan its fragments can read surer than the same page the right way
+        // up, so finding at least twice as much to read also counts. A page wrongly taken for
+        // sideways reads less, and less surely, when turned, and stays.
+        let better = better_turn(upright, &[(deg, rank.0)]).is_some() || (sideways && (rank.0 > upright || rank.1 >= upright_chars * 2));
         if better && (best_deg.is_none() || rank > best_rank) {
             (best, best_rank, best_deg) = (o, rank, Some(deg));
         }
