@@ -186,26 +186,36 @@ impl Templates {
     /// Render `n` random strings over `fonts` (seeded), keep those whose components match
     /// the label one-to-one.
     pub fn build(fonts: &[PathBuf], n: usize, seed: u64) -> Templates {
-        use rayon::prelude::*;
         let loaded: Vec<FontVec> = fonts.iter().filter_map(load).collect();
         let mut t = Templates::default();
         if loaded.is_empty() {
             return t;
         }
-        // Each string has its own seed, so the set is the same however many threads run.
-        let crops: Vec<(ocr_common::Crop, String)> = (0..n as u64)
-            .into_par_iter()
-            .map(|i| {
-                let mut r = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(i));
-                let s = rand_string(&mut r);
-                let f = &loaded[r.range(0, loaded.len() as i64 - 1) as usize];
-                let size = r.range(22, 48) as f32;
-                let printed: String = s.chars().map(to_indic).collect();
-                let img = degrade(&render(f, size, &printed), &mut r);
-                debug_assert!(s.chars().all(|ch| VOC.contains(&ch)));
-                (ocr_common::Crop { w: img.width(), h: img.height(), px: img.into_raw() }, s)
-            })
-            .collect();
+        let one = |i: u64| {
+            let mut r = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(i));
+            let s = rand_string(&mut r);
+            let f = &loaded[r.range(0, loaded.len() as i64 - 1) as usize];
+            let size = r.range(22, 48) as f32;
+            let printed: String = s.chars().map(to_indic).collect();
+            let img = degrade(&render(f, size, &printed), &mut r);
+            debug_assert!(s.chars().all(|ch| VOC.contains(&ch)));
+            (ocr_common::Crop { w: img.width(), h: img.height(), px: img.into_raw() }, s)
+        };
+        // Plain threads, not the rayon pool: this runs once inside a `OnceLock`, called from a job
+        // on that pool. Waiting for pool work there, the thread could steal another job that wants
+        // this same lock, and hang forever. Each string has its own seed, so the set is the same
+        // however many threads run.
+        let threads = std::thread::available_parallelism().map_or(4, |t| t.get()).clamp(1, 16) as u64;
+        let step = (n as u64).div_ceil(threads).max(1);
+        let crops: Vec<(ocr_common::Crop, String)> = std::thread::scope(|scope| {
+            let parts: Vec<_> = (0..threads)
+                .map(|k| {
+                    let one = &one;
+                    scope.spawn(move || (k * step..((k + 1) * step).min(n as u64)).map(one).collect::<Vec<_>>())
+                })
+                .collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+        });
         for (c, s) in &crops {
             t.add_crop(c, s);
         }
