@@ -20,7 +20,12 @@ Each file in `crates/server/src/routes/` registers its router in `server::ROUTES
 |---|---|---|---|
 | GET | `/info` | | `{name, version, schema, lang, settings, exporters:[{id,ext}], features:[…], support_url, releases_url, accuracy, engines:[{id,slot,available}]}` |
 | GET | `/reasons` | | `{key: {ar, en}}` for every flag reason, Match bar line, column and exporter label |
-| GET / PUT | `/settings` | `Settings` | `{lang: auto\|ar\|en, theme: auto\|light\|dark, mode: fast\|accurate, review: bool, history: bool, format, learn_layouts: bool}`. `learn_layouts` is off by default |
+| GET / PUT | `/settings` | `Settings` | `{lang: auto\|ar\|en, theme: auto\|light\|dark, mode: fast\|accurate, review: bool, history: bool, format, learn_layouts: bool, online_enabled: bool, azure_endpoint, gemini_model}`. `learn_layouts` and `online_enabled` are off by default. `azure_endpoint` keeps only `https://<resource>.cognitiveservices.azure.com` |
+| GET | `/online/status` | | `{enabled, azure_endpoint, gemini_model, providers: [{id, label, privacy, needs_key, has_key, host, ready}]}`. Never a key |
+| PUT / DELETE | `/online/key/{provider}` | `{key, endpoint?}` | saves under DPAPI and answers the status; DELETE works with the setting off. Off: PUT answers 409 `online_off` |
+| POST | `/docs/{id}/online/plan` | `{provider}` | `{plan, provider, label, host, pages, bytes, privacy}`: what would be sent and where, for the user to confirm. Sends nothing |
+| POST | `/docs/{id}/online/send` | `{plan, confirm: true, ack_not_private?}` | one JSON per line: `{ev:"start",job,pages}`, `{ev:"page",i}`, `{ev:"done",doc,provider_kept}` or `{ev:"error",error,message:{ar,en}}`. A plan works once, for its document, for 15 minutes. `POST /jobs/{job}/cancel` stops it |
+| POST | `/docs/{id}/online/handoff/start` · `/docs/{id}/online/handoff/{page}` | `{confirm: true}` · `{answer}` | chat hand-off: the prompt to copy, then the pasted answer (the app sends nothing) |
 | POST | `/convert?name=&mode=&stream=1` | raw file bytes; optional header `X-IC-Password` | `{id, doc}`; with `stream=1` (or `Accept: application/x-ndjson`) one JSON per line: `{ev:"start",job,pages}`, `{ev:"page",i,columns,rows,flags}`, `{ev:"done",id,doc}` or `{ev:"error",error}`. Errors `password`, `unsupported`, `corrupt`, `too_big`, `no_pdfium`, `sandbox`, `timeout`, `cancelled`, `internal`. The parent re-checks the worker's answer (own sha256, all checks re-run) before storing it |
 | POST | `/jobs/{id}/cancel` | | kills that conversion's worker (Job object); its stream ends with `{ev:"error",error:"cancelled"}` |
 | GET | `/docs/{id}` | | the canonical document (`instaconvert/doc@1`) |
@@ -51,5 +56,7 @@ never a value. While the setting is off, no route reads or writes that folder an
 see it. A learned layout gives hints and may raise `tpl_*` flags; it never changes a value and never
 clears a flag: a table is still checked against its bundled layout, and an open `tpl_*` flag stays
 open until the user decides it, even if the layout that raised it is switched off or forgotten.
+
+Online reading (`online_enabled`, off by default). Requests go from the parent process straight to the provider, with page images the worker already produced and nothing else: no file name and no local reading. There is no proxy. An answer is hostile input: capped in size, parsed strictly, refused whole on any doubt. It joins the document as one more `Read` (`online-azure`, `online-gemini`, `online-chat`) and never changes a value; `checks/online` flags every difference and keeps a table only an online reader read open. `provider` and `privacy` are set before the first request, `mode: online` and `readers` when the reading is merged. Errors are `online_*` codes whose ar and en texts are also in `/reasons`. Keys live in `<data folder>\keys\<provider>.key` under DPAPI (user scope) and are never logged, returned or written to a document.
 
 Images are fetched with the token and shown through `blob:` URLs (the CSP allows `img-src 'self' blob: data:`).

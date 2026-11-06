@@ -11,6 +11,7 @@ import { h, toast, modal } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
 import { showShortcuts } from "../review/review.js";
 import { syncNavPrivacy } from "../home/modes.js";
+import { onlineCard } from "../online/online.js";
 import strings from "./strings.js";
 
 registerStrings("settings", strings);
@@ -42,7 +43,7 @@ function seg(name, value, options) {
       ic ? h("span", { html: icon(ic) }) : null, t(label))));
 }
 
-const SWITCH_LABEL = { review: "se_review", history: "se_history_on", learn_layouts: "se_learn" };
+const SWITCH_LABEL = { review: "se_review", history: "se_history_on", learn_layouts: "se_learn", online_enabled: "onl_setting" };
 
 function sw(key, on) {
   return h("button", { class: `ex-switch${on ? " on" : ""}`, role: "switch", "aria-checked": String(on), "aria-label": t(SWITCH_LABEL[key]), onclick: () => save({ [key]: !on }) });
@@ -71,6 +72,7 @@ async function render() {
   const crashes = await api.get("/crashes").catch(() => ({ count: 0 }));
   // Off: not even asked for (the server would not read them anyway).
   const layouts = s.learn_layouts ? await api.get("/layouts").catch(() => null) : null;
+  const online = await onlineCard({ row, sw: () => sw("online_enabled", !!s.online_enabled), refresh: render });
   root.textContent = "";
   root.append(
     h("div", { class: "hello" }, h("div", {}, h("h1", {}, t("se_title")), h("p", {}, t("se_sub")))),
@@ -86,6 +88,7 @@ async function render() {
         layouts ? h("small", {}, t("se_learn_n", { n: n(layouts.items.length) })) : null,
         layouts && layouts.items.length ? h("button", { class: "btn subtle sm", onclick: forgetLayouts }, t("se_learn_forget")) : null,
         sw("learn_layouts", s.learn_layouts)))),
+    online,
     h("section", { class: "se-card" },
       row(t("se_keys"), null, h("button", { class: "btn", onclick: () => showShortcuts() }, h("span", { html: icon("keyboard") }), " ", t("se_keys_show"), " ", h("kbd", {}, "F1")))),
     h("section", { class: "se-card about" },
