@@ -35,6 +35,7 @@ MODEL_FILES = ("PP-OCRv6_rec_small.onnx", "arabic_PP-OCRv5_rec_mobile.onnx", "in
 # onnxruntime-LICENSE.txt is onnxruntime/LICENSE from the pinned wheel (crates/models/src/lib.rs).
 LICENCE_FILES = (
     (os.path.join(HERE, "licenses", "onnxruntime-LICENSE.txt"), "onnxruntime-LICENSE.txt"),
+    (os.path.join(HERE, "licenses", "ThirdPartyNotices-crates.txt"), "ThirdPartyNotices-crates.txt"),
     (os.path.join(ROOT, "ui", "core", "fonts", "OFL.txt"), "OFL-fonts.txt"),
     (os.path.join(ROOT, "exporters", "pdf-ocr", "fonts", "OFL.txt"), "OFL-pdf-fonts.txt"),
 )
@@ -128,6 +129,8 @@ def main(argv=None):
     for src, _ in LICENCE_FILES:
         if not os.path.isfile(src):
             sys.exit(f"{src} is missing: NOTICES.md promises this licence text")
+    if not os.path.isdir(os.path.join(args.pdfium, "licenses", "pdfium")):
+        sys.exit(f"{args.pdfium}: licenses/pdfium is missing: NOTICES.md promises these licence texts")
 
     dest = os.path.join(args.out, args.arch)
     shutil.rmtree(dest, ignore_errors=True)
@@ -141,8 +144,7 @@ def main(argv=None):
         shutil.copyfile(p, os.path.join(dest, "models", os.path.basename(p)))
     lic = os.path.join(dest, "licenses")
     os.makedirs(lic, exist_ok=True)
-    if os.path.isdir(os.path.join(args.pdfium, "licenses", "pdfium")):
-        shutil.copytree(os.path.join(args.pdfium, "licenses", "pdfium"), os.path.join(lic, "pdfium"))
+    shutil.copytree(os.path.join(args.pdfium, "licenses", "pdfium"), os.path.join(lic, "pdfium"))
     for f in ("LICENSE", "NOTICE", "NOTICES.md", "TRADEMARKS.md"):
         if os.path.isfile(os.path.join(ROOT, f)):
             shutil.copyfile(os.path.join(ROOT, f), os.path.join(lic, f))

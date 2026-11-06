@@ -15,6 +15,8 @@ New-Item -ItemType Directory -Force -Path "$dir/licenses" | Out-Null
 Copy-Item -Recurse (Join-Path $Pdfium "licenses/pdfium") "$dir/licenses/"
 Copy-Item LICENSE, NOTICE, NOTICES.md, TRADEMARKS.md "$dir/licenses/"
 Copy-Item ui/core/fonts/OFL.txt "$dir/licenses/OFL-fonts.txt"
+Copy-Item exporters/pdf-ocr/fonts/OFL.txt "$dir/licenses/OFL-pdf-fonts.txt"
+Copy-Item packaging/msix/licenses/onnxruntime-LICENSE.txt, packaging/msix/licenses/ThirdPartyNotices-crates.txt "$dir/licenses/"
 if (Test-Path dist-models) { Copy-Item -Recurse dist-models "$dir/models" }
 $zip = Join-Path $Out "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip }

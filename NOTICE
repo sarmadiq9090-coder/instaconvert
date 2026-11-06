@@ -8,7 +8,9 @@ The Apache License grants no rights to these names or to the app icon.
 This product includes or downloads third-party software and data, listed with their
 licences in NOTICES.md, including:
 - PDFium and its bundled libraries (FreeType, libjpeg-turbo/IJG, zlib and others)
-- ONNX Runtime and the `ort` crate (MIT)
-- PaddleOCR PP-OCR models (Apache-2.0, PaddlePaddle Authors)
-- IBM Plex and Noto Naskh Arabic fonts (SIL Open Font License 1.1)
+- ONNX Runtime (MIT) and the `ort` crate (MIT or Apache-2.0)
+- PaddleOCR PP-OCR models (PaddlePaddle Authors; the licence of the weights is not settled, see
+  NOTICES.md)
+- IBM Plex, Noto Naskh Arabic and Noto Sans fonts (SIL Open Font License 1.1)
 - option-ext (MPL-2.0, unmodified)
+- Rust crates compiled in, with their licence texts in licenses/ThirdPartyNotices-crates.txt

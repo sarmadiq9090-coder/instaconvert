@@ -60,6 +60,25 @@ fn the_package_depends_on_the_vc_runtime_framework() {
     }
 }
 
+/// Both packages carry the licence texts NOTICES.md names, and those texts are in the repository.
+#[test]
+fn both_packages_carry_the_licence_texts() {
+    let layout = include_str!("../../../packaging/msix/make_layout.py");
+    let portable = include_str!("../../../packaging/portable/make.ps1");
+    let notices = include_str!("../../../NOTICES.md");
+    for name in ["onnxruntime-LICENSE.txt", "ThirdPartyNotices-crates.txt", "OFL-fonts.txt", "OFL-pdf-fonts.txt"] {
+        assert!(layout.contains(name), "make_layout.py leaves out {name}");
+        assert!(portable.contains(name), "make.ps1 leaves out {name}");
+        assert!(notices.contains(&format!("licenses/{name}")), "NOTICES.md does not name {name}");
+    }
+    for text in [include_str!("../../../packaging/msix/licenses/onnxruntime-LICENSE.txt"), include_str!("../../../packaging/msix/licenses/ThirdPartyNotices-crates.txt")] {
+        assert!(!text.trim().is_empty());
+    }
+    // What is waiting for the owner stays marked so: nothing may describe it as settled.
+    assert!(notices.contains("PP-OCR recognition models") && notices.lines().any(|l| l.contains("PP-OCR recognition models") && l.contains("Not settled")));
+    assert!(!notices.contains("PP-OCR models (detection"), "NOTICES.md lists a model the package does not carry");
+}
+
 /// The files `make_layout.py` puts in `<layout>\\models` are the Windows core pack the program
 /// looks for, no more and no less, and test-install.ps1 looks for them in the package.
 #[test]

@@ -181,6 +181,8 @@ jobs:
           cargo build --release -p app --no-default-features --features store
           cargo build --release -p worker-bin
           cargo build --release --manifest-path packaging/shell-ext/Cargo.toml
+      - name: the crates' licence texts match what is linked
+        run: python packaging/third_party_notices.py --check
       - name: lay out and pack (version .0 and .1 for the upgrade test)
         shell: pwsh
         run: |
