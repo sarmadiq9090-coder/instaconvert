@@ -83,7 +83,11 @@ fn carry_suggestion(doc: &Document, f: &mut Flag, old: &Flag) {
 pub fn revalidate(doc: &mut Document) {
     // A flag's identity across re-runs. Table- and page-level flags are told apart by their stable
     // column key or page: without them, a problem in one column would hide the same in another.
-    let key = |f: &Flag| (f.check.clone(), f.cell.clone(), f.reason.clone(), f.args.get("col").cloned(), f.args.get("page").cloned());
+    // A reader's flag on a text line has no cell: its crop tells one line from another.
+    let key = |f: &Flag| {
+        let line = (f.check == "pipeline").then(|| f.crop_ref.as_ref().map(|c| (c.page, c.bbox))).flatten();
+        (f.check.clone(), f.cell.clone(), f.reason.clone(), f.args.get("col").cloned(), f.args.get("page").cloned(), line)
+    };
     // The next free id. Ids this large never come from counting: renumber instead of wrapping
     // onto an id that is already in use (a decision would then hit the wrong flag).
     let highest = doc.flags.iter().filter_map(|f| f.id.strip_prefix('f')?.parse::<u64>().ok()).max();
@@ -184,6 +188,21 @@ mod tests {
         revalidate(&mut d);
         assert_eq!(d.flags.iter().filter(|f| f.reason == "same_reason").count(), 2);
         assert!(d.flags.iter().any(|f| f.id == "f1" && f.is_open()), "deciding one never closes the other");
+    }
+
+    #[test]
+    fn flags_on_different_text_lines_stay_apart() {
+        let mut d = doc(vec![]);
+        let line = |y: u32, id: &str| {
+            let crop = model::CropRef { page: 0, bbox: [10, y, 200, 30], sha256: None };
+            let mut f = Flag::new("pipeline", "pipe_text_number").arg("raw", "line").crop(Some(&crop)).warn();
+            f.id = id.into();
+            f
+        };
+        d.flags = vec![line(100, "p0"), line(200, "p1"), line(300, "p2")];
+        revalidate(&mut d);
+        revalidate(&mut d);
+        assert_eq!(d.flags.iter().filter(|f| f.reason == "pipe_text_number" && f.is_open()).count(), 3);
     }
 
     #[test]

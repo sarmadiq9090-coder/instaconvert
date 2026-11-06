@@ -2,14 +2,192 @@
 //! line by line (OCR, or the text layer), classified into blocks in reading order, and
 //! every word gets a box for the searchable PDF. Text under a stamp is flagged, never
 //! guessed; unclear text is flagged with its crop. Named fields are picked from the text.
+//!
+//! No number may vanish silently from a line: `guard_numbers` cross-checks the digits of every
+//! OCR'd line and flags the line when it finds doubt. A false flag costs a glance at the
+//! original; a silent loss costs a wrong document.
 
 use image::GrayImage;
 use layout::{MarkKind, page_text, under_stamp, word_boxes};
-use model::{Block, BlockAlign, BlockKind, CellJob, CropRef, Digits, Field, Flag, Role, Slot, TextChar, Word};
+use model::{Block, BlockAlign, BlockKind, CellJob, CropRef, Digits, Field, Flag, Gray, Read, Role, Slot, TextChar, Word};
+use ocr_common::{Crop, crop, digit_shaped, indic_shaped, ink_height, number_tokens, read_together, word_spans};
 
 use crate::read;
 use crate::text::cell_text;
 use crate::validate::parse_value;
+
+#[linkme::distributed_slice(model::REASONS)]
+static TEXT_REASONS: &[model::Reason] = &[
+    model::Reason {
+        key: "pipe_text_number",
+        ar: "قد يكون في السطر «{raw}» رقم ناقص أو خاطئ؛ قارنه بالأصل",
+        en: "A number in the line “{raw}” may be missing or wrong; compare it with the original",
+    },
+    model::Reason {
+        key: "pipe_text_number_order",
+        ar: "الأرقام المتجاورة في السطر «{raw}» قد يكون ترتيبها مختلفًا؛ قارنها بالأصل",
+        en: "The numbers next to each other in the line “{raw}” may be in another order; compare them with the original",
+    },
+];
+
+/// A reading of a span counts as a number from this confidence (masked reads keep the unmasked
+/// probability, so ink that is really letters scores low).
+const NUMBER_MIN_P: f32 = 0.5;
+
+/// What the number guard found on a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct LineDoubt {
+    /// A number is missing, or readers differ on it.
+    number: bool,
+    /// Their order in this Arabic line cannot be settled from the ink.
+    order: bool,
+    /// A second reader read the whole line the same, letter for letter: not unclear, whatever
+    /// the first reader's confidence.
+    confirmed: bool,
+}
+
+fn has_indic(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c))
+}
+
+/// Groups of digits whose order an Arabic line does not settle: numbers alone next to each other,
+/// or joined by a dash ("0770-123-4567"). A right-to-left paragraph prints those last group
+/// first; a left-to-right block inside it prints them first group first; the ink looks the same.
+fn number_order_open(text: &str) -> bool {
+    let bare = |w: &str| w.chars().any(ocr_common::is_digit) && !w.chars().any(|c| c.is_alphabetic());
+    let words: Vec<&str> = text.split_whitespace().collect();
+    has_arabic(text) && (words.windows(2).any(|p| bare(p[0]) && bare(p[1])) || number_tokens(text).iter().any(|t| t.contains('-')))
+}
+
+/// Seven or more Arabic-Indic digits in a row: a date or an amount whose separators may have been
+/// read as digits (a thin "/" looks like ١, and all three readers can agree on it).
+fn indic_run_too_long(text: &str) -> bool {
+    let mut run = 0;
+    for c in text.chars() {
+        run = if ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c) { run + 1 } else { 0 };
+        if run >= 7 {
+            return true;
+        }
+    }
+    false
+}
+
+/// A digit stuck to Arabic letters ("١شتراك", "٥٠ر"): a letter read as a digit, or a separator read
+/// as a letter. A separator between them is how references are written ("4567/ق").
+fn digit_glued_to_letters(text: &str) -> bool {
+    text.split_whitespace().any(|w| w.chars().any(ocr_common::is_digit) && has_arabic(w) && !w.contains(['/', '-']))
+}
+
+/// A second reader of a whole line: does it find the same numbers? (Order apart: the line's order
+/// has its own check, and a reader of pixels knows only left to right.)
+fn same_numbers(a: &[String], b: &[String]) -> bool {
+    let sorted = |v: &[String]| {
+        let mut s = v.to_vec();
+        s.sort();
+        s
+    };
+    sorted(a) == sorted(b)
+}
+
+/// Word spans of a one-line crop that look like numbers, close neighbours joined.
+fn number_spans(c: &Crop, shaped: &dyn Fn(&Crop, u32, u32) -> bool) -> Vec<(u32, u32)> {
+    let ink_h = ink_height(c);
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (x0, x1) in word_spans(c).into_iter().filter(|s| shaped(c, s.0, s.1)) {
+        match out.last_mut() {
+            Some(p) if read_together(*p, (x0, x1), ink_h) => p.1 = x1,
+            _ => out.push((x0, x1)),
+        }
+    }
+    out
+}
+
+/// Numbers in `reads` that a reader is sure of.
+fn sure_tokens(reads: &[&Read]) -> Vec<String> {
+    reads.iter().filter(|r| r.p_min >= NUMBER_MIN_P).flat_map(|r| number_tokens(&r.raw)).collect()
+}
+
+/// Cross-check the digits of each OCR'd line (`reads[i]` for `segs[i]`) with a second reader.
+///
+/// - The line reader already read number spans of Arabic lines with two readers; a difference
+///   comes as `alts`.
+/// - Latin lines (and lines read as nothing): v5-ar over the whole line, one run per line.
+/// - Arabic-Indic numbers alone on a line: their own readers on the spans shaped like numbers;
+///   each number must be read the same by one of them.
+/// - More number-shaped ink than numbers in the read: those spans are read, and a number
+///   found there that the line lacks is a loss. No run when the counts match.
+fn guard_numbers(page: u32, dpi: u32, img: &GrayImage, segs: &[[u32; 4]], reads: &[Read]) -> Vec<LineDoubt> {
+    let gray = Gray { w: img.width(), h: img.height(), px: img.as_raw() };
+    let mut out = vec![LineDoubt::default(); segs.len()];
+    let tokens: Vec<Vec<String>> = reads.iter().map(|r| number_tokens(&r.raw)).collect();
+    let mut whole: Vec<CellJob> = Vec::new();
+    let mut indic: Vec<(usize, u32, u32)> = Vec::new();
+    let mut western: Vec<(usize, u32, u32)> = Vec::new();
+    for (i, r) in reads.iter().enumerate() {
+        out[i].number = !r.alts.is_empty() || indic_run_too_long(&r.raw) || digit_glued_to_letters(&r.raw);
+        out[i].order = number_order_open(&r.raw);
+        if !has_arabic(&r.raw) && !has_indic(&r.raw) {
+            whole.push(CellJob { idx: i, bbox: segs[i], role: Role::Date });
+            continue;
+        }
+        let Some(c) = crop(&gray, segs[i]) else { continue };
+        if !has_arabic(&r.raw) {
+            indic.extend(number_spans(&c, &indic_shaped).into_iter().map(|(a, b)| (i, a, b)));
+        }
+        let shaped = number_spans(&c, &digit_shaped);
+        if tokens[i].len() < shaped.len() {
+            western.extend(shaped.into_iter().map(|(a, b)| (i, a, b)));
+        }
+    }
+    let span_jobs = |list: &[(usize, u32, u32)], role: Role| -> Vec<CellJob> {
+        list.iter().enumerate().map(|(k, &(i, a, b))| CellJob { idx: k, bbox: [segs[i][0] + a, segs[i][1], b - a, segs[i][3]], role }).collect()
+    };
+    let by_line = |list: &[(usize, u32, u32)], by_cell: &[Vec<Read>], i: usize| -> Vec<Read> {
+        list.iter().zip(by_cell).filter(|(s, _)| s.0 == i).flat_map(|(_, v)| v.iter().cloned()).collect()
+    };
+    if !whole.is_empty() {
+        let r = crate::read::run(&[Slot::NumB], page, dpi, img, &whole, Digits::Western);
+        // No second reader: numbers it should have checked stay in doubt.
+        if !r.missing.is_empty() {
+            for j in whole.iter().filter(|j| !tokens[j.idx].is_empty()) {
+                out[j.idx].number = true;
+            }
+        }
+        for j in &whole {
+            let Some(second) = r.by_cell.get(j.idx).and_then(|v| v.first()) else { continue };
+            let found = number_tokens(&second.raw);
+            // A line read as nothing: specks read as digits only with little confidence.
+            let doubt = if tokens[j.idx].is_empty() { second.p_min >= NUMBER_MIN_P && !found.is_empty() } else { !same_numbers(&tokens[j.idx], &found) };
+            out[j.idx].number |= doubt;
+            let letters = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+            out[j.idx].confirmed = !reads[j.idx].raw.trim().is_empty() && letters(&reads[j.idx].raw) == letters(&second.raw);
+        }
+    }
+    if !indic.is_empty() {
+        let r = crate::read::run(&[Slot::IndicA, Slot::IndicB], page, dpi, img, &span_jobs(&indic, Role::Amount), Digits::Indic);
+        for (i, doubt) in out.iter_mut().enumerate().filter(|(i, _)| !has_arabic(&reads[*i].raw) && has_indic(&reads[*i].raw)) {
+            let second = by_line(&indic, &r.by_cell, i);
+            let found: Vec<String> = second.iter().flat_map(|x| number_tokens(&x.raw)).collect();
+            doubt.number |= tokens[i].iter().any(|t| !found.contains(t));
+        }
+    }
+    if !western.is_empty() {
+        let jobs = span_jobs(&western, Role::Date);
+        let a = crate::read::run(&[Slot::NumA], page, dpi, img, &jobs, Digits::Western);
+        let b = crate::read::run(&[Slot::IndicA], page, dpi, img, &jobs, Digits::Indic);
+        for (i, doubt) in out.iter_mut().enumerate() {
+            let (ra, rb) = (by_line(&western, &a.by_cell, i), by_line(&western, &b.by_cell, i));
+            if western.iter().all(|s| s.0 != i) {
+                continue;
+            }
+            let found = sure_tokens(&ra.iter().collect::<Vec<_>>());
+            // v6 knows no Arabic-Indic digits: a line that lost those shows only in their reader.
+            let found = if found.is_empty() { sure_tokens(&rb.iter().collect::<Vec<_>>()) } else { found };
+            doubt.number |= found.iter().any(|t| !tokens[i].contains(t));
+        }
+    }
+    out
+}
 
 /// One page's non-table content.
 pub(crate) struct PageText {
@@ -88,6 +266,7 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
     let mut out = PageText { blocks: vec![], words: vec![], fields: vec![], flags: vec![], any_text: false };
     // Read every segment: from the text layer when present, else with the Text reader.
     let segs: Vec<[u32; 4]> = lines.iter().flat_map(|l| l.segments.iter().copied()).collect();
+    let mut doubts = vec![LineDoubt::default(); segs.len()];
     let texts: Vec<(String, f32)> = if !chars.is_empty() {
         segs.iter().map(|b| (cell_text(chars, *b), 1.0)).collect()
     } else if segs.is_empty() || model::engine(Slot::Text).is_none() {
@@ -95,7 +274,11 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
     } else {
         let jobs: Vec<CellJob> = segs.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
         let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
-        (0..segs.len()).map(|i| r.by_cell.get(i).and_then(|v| v.first()).map(|x| (x.raw.clone(), x.p_min)).unwrap_or_default()).collect()
+        let reads: Vec<Read> = (0..segs.len())
+            .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
+            .collect();
+        doubts = guard_numbers(page, dpi, img, &segs, &reads);
+        reads.into_iter().map(|x| (x.raw, x.p_min)).collect()
     };
     // Content margins for alignment.
     let (left, right) = segs.iter().fold((w, 0), |(a, b), s| (a.min(s[0]), b.max(s[0] + s[2])));
@@ -107,12 +290,19 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
     for l in &lines {
         for seg in &l.segments {
             let (text, p) = texts.get(si).cloned().unwrap_or_default();
+            let doubt = doubts.get(si).copied().unwrap_or_default();
             si += 1;
+            let crop = CropRef { page, bbox: *seg, sha256: None };
+            if doubt.number {
+                out.flags.push(Flag::new("pipeline", "pipe_text_number").arg("raw", &text).crop(Some(&crop)).warn());
+            }
+            if doubt.order {
+                out.flags.push(Flag::new("pipeline", "pipe_text_number_order").arg("raw", &text).crop(Some(&crop)).warn());
+            }
             if text.trim().is_empty() {
                 continue;
             }
             out.any_text = true;
-            let crop = CropRef { page, bbox: *seg, sha256: None };
             let rtl = has_arabic(&text);
             let cx = seg[0] + seg[2] / 2;
             let align = if cx.abs_diff(mid) < w / 20 && seg[2] < (right - left) * 4 / 5 {
@@ -138,7 +328,7 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             };
             if under_stamp(&marks, *seg) {
                 out.flags.push(Flag::new("pipeline", "pipe_text_stamp").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
-            } else if chars.is_empty() && p < crate::assemble::TAU_TEXT {
+            } else if chars.is_empty() && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
                 out.flags.push(Flag::new("pipeline", "pipe_text_unclear").arg("raw", &text).crop(Some(&crop)).warn());
             }
             out.words.extend(words_in(img, &text, *seg));
@@ -281,6 +471,39 @@ mod tests {
         let v = visual_order(&w);
         assert_eq!(v.iter().map(|&i| w[i]).collect::<Vec<_>>(), vec!["شهري", "Microsoft", "365", "اشتراك"]);
         assert_eq!(visual_order(&["Office", "furniture"]), vec![0, 1]);
+    }
+
+    #[test]
+    fn number_order_is_open_only_for_groups_in_an_arabic_line() {
+        assert!(number_order_open("الهاتف 0770 123 4567 الرسمي"));
+        assert!(number_order_open("الهاتف 0770-123-4567 الرسمي"));
+        assert!(!number_order_open("من 12/03/2025 إلى 15/03/2025"));
+        assert!(!number_order_open("اشتراك Microsoft 365 بمبلغ 1,000"));
+        assert!(!number_order_open("الفاتورة INV-117 صدرت"));
+        assert!(!number_order_open("Call 0770 123 4567 today"));
+    }
+
+    #[test]
+    fn digits_glued_to_letters_are_in_doubt() {
+        assert!(digit_glued_to_letters("١شتراك Microsoft"));
+        assert!(digit_glued_to_letters("٥٠ر ١٣٬٧٨١ دينار"));
+        assert!(!digit_glued_to_letters("العدد 4567/ق"));
+        assert!(!digit_glued_to_letters("بمبلغ 125,000 دينار"));
+    }
+
+    #[test]
+    fn long_arabic_indic_runs_are_in_doubt() {
+        assert!(indic_run_too_long("مدة العقد ١٥٠١٢٠٢٣"));
+        assert!(!indic_run_too_long("١٥/٠١/٢٠٢٣ ٨٧٠٬٦٤٨"));
+        assert!(!indic_run_too_long("07701234567"));
+    }
+
+    #[test]
+    fn numbers_compare_whatever_the_order() {
+        let t = |s: &str| number_tokens(s);
+        assert!(same_numbers(&t("A 12 B 34"), &t("34 12")));
+        assert!(!same_numbers(&t("A 12 B 34"), &t("34")));
+        assert!(!same_numbers(&t("125,000"), &t("125.000")));
     }
 
     #[test]

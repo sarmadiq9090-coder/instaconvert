@@ -222,22 +222,64 @@ pub fn otsu(px: &[u8]) -> u8 {
     thr
 }
 
-/// Word spans (x0, x1 exclusive) of a one-line crop, left → right: ink columns separated by
-/// gaps wider than a quarter of the ink height. Each span keeps up to 3 px of original
-/// pixels on both sides (never white padding).
-pub fn word_spans(c: &Crop) -> Vec<(u32, u32)> {
+/// The rows of `w` that hold ink, with up to 3 px of original pixels above and below, as in a table
+/// cell's crop: the Arabic-Indic readers are made for those. (PP-OCR is not: it reads a number
+/// worse without the line's height around it.)
+pub fn tight_rows(w: &Crop) -> Crop {
+    let thr = otsu(&w.px);
+    let rows: Vec<u32> = (0..w.h).filter(|&y| (0..w.w).any(|x| w.get(x, y) <= thr)).collect();
+    let (Some(&a), Some(&b)) = (rows.first(), rows.last()) else { return w.clone() };
+    let (y0, y1) = (a.saturating_sub(3), (b + 4).min(w.h));
+    Crop { w: w.w, h: y1 - y0, px: w.px[(y0 * w.w) as usize..(y1 * w.w) as usize].to_vec() }
+}
+
+/// Columns with ink, counting faint ink (a blurred ٠ or point stays above Otsu's threshold) in
+/// blobs of some pixels (paper noise at that threshold is finer), and the rows of Otsu's ink.
+fn ink_columns(c: &Crop) -> Vec<bool> {
     let thr = otsu(&c.px);
-    let ink_col: Vec<u32> = (0..c.w).map(|x| (0..c.h).filter(|&y| c.get(x, y) <= thr).count() as u32).collect();
-    let rows: Vec<u32> = (0..c.h).filter(|&y| (0..c.w).any(|x| c.get(x, y) <= thr)).collect();
-    let ink_h = match (rows.first(), rows.last()) {
-        (Some(a), Some(b)) => b - a + 1,
-        _ => return vec![],
-    };
-    let min_gap = (ink_h / 4).max(4);
+    let faint = thr.saturating_add((255 - thr) / 3);
+    let (w, h) = (c.w as usize, c.h as usize);
+    let mut seen = vec![false; w * h];
+    let mut cols = vec![false; w];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut blob: Vec<usize> = Vec::new();
+    for start in 0..w * h {
+        if seen[start] || c.px[start] > faint {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        blob.clear();
+        while let Some(p) = stack.pop() {
+            blob.push(p % w);
+            let (x, y) = (p % w, p / w);
+            for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                    let q = ny * w + nx;
+                    if !seen[q] && c.px[q] <= faint {
+                        seen[q] = true;
+                        stack.push(q);
+                    }
+                }
+            }
+        }
+        if blob.len() >= 6 {
+            for &x in &blob {
+                cols[x] = true;
+            }
+        }
+    }
+    cols
+}
+
+/// Spans of ink columns separated by gaps wider than `min_gap`, each with up to 3 px of original
+/// pixels on both sides (never white padding).
+fn spans_by_gap(c: &Crop, min_gap: u32) -> Vec<(u32, u32)> {
+    let ink_col = ink_columns(c);
     let mut spans: Vec<(u32, u32)> = Vec::new();
     let (mut start, mut last_ink): (Option<u32>, u32) = (None, 0);
     for x in 0..c.w {
-        if ink_col[x as usize] > 0 {
+        if ink_col[x as usize] {
             if let Some(s) = start {
                 if x - last_ink > min_gap {
                     spans.push((s, last_ink + 1));
@@ -253,6 +295,132 @@ pub fn word_spans(c: &Crop) -> Vec<(u32, u32)> {
         spans.push((s, last_ink + 1));
     }
     spans.into_iter().map(|(a, b)| (a.saturating_sub(3), (b + 3).min(c.w))).collect()
+}
+
+/// Word spans (x0, x1 exclusive) of a one-line crop, left → right: ink columns separated by
+/// gaps wider than a quarter of the ink height. A dot-sized span next to digits is part of the
+/// number: ٠ and ٫ are small and leave a wide gap on both sides.
+pub fn word_spans(c: &Crop) -> Vec<(u32, u32)> {
+    let ink_h = ink_height(c);
+    if ink_h == 0 {
+        return vec![];
+    }
+    let tiny = |s: (u32, u32)| s.1 - s.0 <= ink_h / 3 + 6;
+    let shaped = |s: (u32, u32)| digit_shaped(c, s.0, s.1) || indic_shaped(c, s.0, s.1);
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    let mut ends_small = false;
+    for s in spans_by_gap(c, (ink_h / 4).max(4)) {
+        let joins = out.last().is_some_and(|p| s.0 <= p.1 + ink_h * 7 / 10 && ((tiny(s) && shaped(*p)) || ((ends_small || tiny(*p)) && shaped(s))));
+        match out.last_mut() {
+            Some(p) if joins => p.1 = s.1,
+            _ => out.push(s),
+        }
+        ends_small = tiny(s);
+    }
+    out
+}
+
+/// Spans cut at gaps too narrow to end a word for sure: in some fonts a number stands that close
+/// to the Arabic around it.
+pub fn fine_spans(c: &Crop) -> Vec<(u32, u32)> {
+    spans_by_gap(c, (ink_height(c) / 7).max(3))
+}
+
+/// Connected ink components (8-neighbour) of `x0..x1` at threshold `thr`, as boxes
+/// (x, y, w, h) relative to the crop, specks of under 4 pixels left out.
+fn ink_boxes(c: &Crop, x0: u32, x1: u32, thr: u8) -> Vec<[u32; 4]> {
+    let w = (x1 - x0) as usize;
+    let h = c.h as usize;
+    let at = |x: usize, y: usize| c.get(x0 + x as u32, y as u32) <= thr;
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for sy in 0..h {
+        for sx in 0..w {
+            if seen[sy * w + sx] || !at(sx, sy) {
+                continue;
+            }
+            seen[sy * w + sx] = true;
+            stack.push((sx, sy));
+            let (mut bx0, mut bx1, mut by0, mut by1, mut n) = (sx, sx, sy, sy, 0u32);
+            while let Some((x, y)) = stack.pop() {
+                n += 1;
+                (bx0, bx1, by0, by1) = (bx0.min(x), bx1.max(x), by0.min(y), by1.max(y));
+                for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                    for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                        if !seen[ny * w + nx] && at(nx, ny) {
+                            seen[ny * w + nx] = true;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+            }
+            if n >= 4 {
+                out.push([x0 + bx0 as u32, by0 as u32, (bx1 - bx0 + 1) as u32, (by1 - by0 + 1) as u32]);
+            }
+        }
+    }
+    out
+}
+
+/// Height of the ink of a one-line crop.
+pub fn ink_height(c: &Crop) -> u32 {
+    let thr = otsu(&c.px);
+    let rows: Vec<u32> = (0..c.h).filter(|&y| (0..c.w).any(|x| c.get(x, y) <= thr)).collect();
+    rows.last().map_or(0, |b| b + 1) - rows.first().copied().unwrap_or(0)
+}
+
+/// Boxes of a span with the height of its tallest, unless it is too small beside its line to be
+/// a number (a dot or a dash alone).
+fn number_boxes(c: &Crop, x0: u32, x1: u32) -> Option<(Vec<[u32; 4]>, u32)> {
+    let boxes = ink_boxes(c, x0, x1, otsu(&c.px));
+    let tall = boxes.iter().map(|b| b[3]).max()?;
+    (tall * 3 >= ink_height(c)).then_some((boxes, tall))
+}
+
+/// Does the ink of the word span `x0..x1` have the shape of a number in Western digits? Digits
+/// stand apart, one height, on one baseline, with nothing floating above them and only a comma
+/// or a point below their middle; Arabic words join their letters, vary in height and carry
+/// dots. Meant to miss few numbers, so it also accepts Latin capitals and some short Arabic
+/// words: what it says is a reason to look closer, never a reading.
+pub fn digit_shaped(c: &Crop, x0: u32, x1: u32) -> bool {
+    let Some((boxes, tall)) = number_boxes(c, x0, x1) else { return false };
+    let big: Vec<&[u32; 4]> = boxes.iter().filter(|b| b[3] * 10 >= tall * 6).collect();
+    let top = big.iter().map(|b| b[1]).min().unwrap_or(0);
+    let bottom = big.iter().map(|b| b[1] + b[3]).max().unwrap_or(0);
+    let middle = (top + bottom) / 2;
+    let slack = (tall / 5).max(2);
+    // Touching digits (a blurred scan) make one wide box, but Arabic words are wider still.
+    let glyph_like = big.iter().all(|b| b[2] * 2 <= b[3] * 5 && b[1] <= top + slack && b[1] + b[3] + slack >= bottom);
+    // Small marks above the middle are dots or hamza; a comma or a point sits at the bottom.
+    let no_marks = boxes.iter().filter(|b| b[3] * 10 < tall * 6).all(|b| b[1] + b[3] / 2 > middle);
+    let no_tail = boxes.iter().all(|b| b[1] + b[3] <= bottom + tall / 3);
+    glyph_like && no_marks && no_tail
+}
+
+/// Marks too small to be letters (dots, hamza), faint ones included, as boxes in the crop.
+pub fn small_marks(c: &Crop) -> Vec<[u32; 4]> {
+    let thr = otsu(&c.px);
+    let limit = (ink_height(c) / 3).max(4);
+    ink_boxes(c, 0, c.w, thr.saturating_add((255 - thr) / 3)).into_iter().filter(|b| b[2] <= limit && b[3] <= limit).collect()
+}
+
+/// How many separate pieces of ink `x0..x1` holds.
+pub fn ink_count(c: &Crop, x0: u32, x1: u32) -> usize {
+    ink_boxes(c, x0, x1, otsu(&c.px)).len()
+}
+
+/// The same for Arabic-Indic digits: ٠ is a dot and ٬ can sit high, so marks prove nothing and
+/// only joined letters speak against it.
+pub fn indic_shaped(c: &Crop, x0: u32, x1: u32) -> bool {
+    let Some((boxes, tall)) = number_boxes(c, x0, x1) else { return false };
+    boxes.iter().all(|b| b[2] * 2 <= tall * 3)
+}
+
+/// Close enough to read as one piece? A narrow glyph ("1") stands apart in some fonts, as far as
+/// a word gap, and cuts a number in two; read together, the model itself sees any real gap.
+pub fn read_together(a: (u32, u32), b: (u32, u32), ink_h: u32) -> bool {
+    b.0 <= a.1 + (ink_h / 4).max(4) * 3 / 2 + 6
 }
 
 /// Columns `x0..x1` of a crop.
@@ -284,6 +452,8 @@ pub struct Decoded {
     /// Minimum over characters of their probability, also lowered by a likely dropped
     /// character (a non-emitted class that peaks at a blank frame).
     pub p_min: f32,
+    /// Those likely dropped characters: (frame, probability).
+    pub drops: Vec<(usize, f32)>,
 }
 
 impl Decoded {
@@ -391,17 +561,18 @@ pub fn ctc_decode(
     }
     // A near-winner at a blank frame that is neither neighbour is a character that may
     // have been dropped (boundary frames between two emitted characters are normal).
-    let mut drop_risk = 0.0f32;
+    let mut drops: Vec<(usize, f32)> = Vec::new();
     for (fi, cls, p) in near {
         let before = chars.iter().rposition(|d| d.frame < fi).map(|i| classes[i]);
         let after = chars.iter().position(|d| d.frame > fi).map(|i| classes[i]);
         if Some(cls) != before && Some(cls) != after {
-            drop_risk = drop_risk.max(p);
+            drops.push((fi, p));
         }
     }
+    let drop_risk = drops.iter().map(|d| d.1).fold(0.0f32, f32::max);
     let p_chars = chars.iter().map(|c| c.p).fold(1.0f32, f32::min);
     let p_min = if chars.is_empty() { 0.0 } else { p_chars.min(1.0 - drop_risk) };
-    Decoded { chars, p_min }
+    Decoded { chars, p_min, drops }
 }
 
 fn is_rtl(c: char) -> bool {
@@ -409,16 +580,76 @@ fn is_rtl(c: char) -> bool {
         && !matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' | '\u{066B}' | '\u{066C}')
 }
 
-/// Visual (left-to-right) recogniser output → logical order. Words split on spaces;
-/// Arabic words are reversed; in a line with any Arabic letter the word order is reversed
-/// too, except that runs of non-Arabic words keep their order (same rule as the text layer).
+/// Any digit a reader can print.
+pub fn is_digit(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
+}
+
+/// The numbers in a text, in order, in Western form: digit runs joined by one separator
+/// ("١٢٬٥٠٠" → "12,500", "INV-117" → "117", "12/03/2025." → "12/03/2025").
+pub fn number_tokens(s: &str) -> Vec<String> {
+    let c: Vec<char> = s.chars().collect();
+    let sep = |x: char| matches!(x, ',' | '.' | '/' | '-' | '\u{066B}' | '\u{066C}');
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        if !is_digit(c[i]) {
+            i += 1;
+            continue;
+        }
+        let mut t = String::new();
+        while i < c.len() && (is_digit(c[i]) || (sep(c[i]) && c.get(i + 1).is_some_and(|n| is_digit(*n)))) {
+            t.push(match c[i] {
+                '\u{0660}'..='\u{0669}' => char::from_u32('0' as u32 + c[i] as u32 - 0x0660).unwrap_or(c[i]),
+                '\u{06F0}'..='\u{06F9}' => char::from_u32('0' as u32 + c[i] as u32 - 0x06F0).unwrap_or(c[i]),
+                '\u{066C}' => ',',
+                '\u{066B}' => '.',
+                x => x,
+            });
+            i += 1;
+        }
+        out.push(t);
+    }
+    out
+}
+
+/// A visual word that holds Arabic letters → logical order. The letters are reversed; digits
+/// and Latin inside the word keep their left-to-right order ("ق/4567" → "4567/ق").
+fn word_to_logical(w: &str) -> String {
+    let c: Vec<char> = w.chars().rev().collect();
+    let ltr = |x: char| is_digit(x) || x.is_ascii_alphabetic();
+    let mut out = Vec::with_capacity(c.len());
+    let mut i = 0;
+    while i < c.len() {
+        if !ltr(c[i]) {
+            out.push(c[i]);
+            i += 1;
+            continue;
+        }
+        // One separator between digits belongs to the number ("5,21" here is printed 12,5).
+        let mut j = i + 1;
+        while j < c.len() && (ltr(c[j]) || (matches!(c[j], ',' | '.' | '/' | '-' | '\u{066B}' | '\u{066C}') && c.get(j + 1).is_some_and(|n| ltr(*n)))) {
+            j += 1;
+        }
+        out.extend(c[i..j].iter().rev());
+        i = j;
+    }
+    out.into_iter().collect()
+}
+
+/// Visual (left-to-right) recogniser output → logical order. Words split on spaces; in a word
+/// with Arabic letters the letters are reversed; in a line with any Arabic letter the word
+/// order is reversed too (same rule as the text layer). Runs of non-Arabic words keep their
+/// order ("Microsoft 365"), except numbers alone side by side: a right-to-left paragraph prints
+/// those in reverse. (Printed as a left-to-right block they would read reversed here: the line
+/// guard in `pipeline::blocks` flags such lines, because the page alone cannot settle it.)
 pub fn visual_to_logical(visual: &str) -> String {
     let words: Vec<(bool, String)> = visual
         .split(' ')
         .filter(|w| !w.is_empty())
         .map(|w| {
             let r = w.chars().any(is_rtl);
-            (r, if r { w.chars().rev().collect() } else { w.to_string() })
+            (r, if r { word_to_logical(w) } else { w.to_string() })
         })
         .collect();
     let mut ws = words;
@@ -431,7 +662,9 @@ pub fn visual_to_logical(visual: &str) -> String {
                 continue;
             }
             let j = (i..ws.len()).find(|&k| ws[k].0).unwrap_or(ws.len());
-            ws[i..j].reverse();
+            if !ws[i..j].iter().all(|w| w.1.chars().all(|c| is_digit(c) || matches!(c, ',' | '.' | '/' | '-' | '\u{066B}' | '\u{066C}'))) {
+                ws[i..j].reverse();
+            }
             i = j;
         }
     }
@@ -511,5 +744,78 @@ mod tests {
         assert_eq!(visual_to_logical("589,000 عاديإ"), "إيداع 589,000");
         assert_eq!(visual_to_logical("Microsoft 365 كارتشا"), "اشتراك Microsoft 365");
         assert_eq!(visual_to_logical("1,234.50"), "1,234.50");
+    }
+
+    #[test]
+    fn numbers_in_a_text() {
+        assert_eq!(number_tokens("نرفق فاتورة بمبلغ ١٢٥٬٠٠٠٫٥٠ دينار"), vec!["125,000.50"]);
+        assert_eq!(number_tokens("INV-117 on 12/03/2025."), vec!["117", "12/03/2025"]);
+        assert_eq!(number_tokens("1452/ق/7"), vec!["1452", "7"]);
+        assert!(number_tokens("بلا أرقام").is_empty());
+    }
+
+    /// Draw boxes (x, y, w, h) as ink on a white line.
+    fn line_of(w: u32, h: u32, boxes: &[[u32; 4]]) -> Crop {
+        let mut px = vec![230u8; (w * h) as usize];
+        for b in boxes {
+            for y in b[1]..b[1] + b[3] {
+                for x in b[0]..b[0] + b[2] {
+                    px[(y * w + x) as usize] = 20;
+                }
+            }
+        }
+        Crop { w, h, px }
+    }
+
+    #[test]
+    fn tight_rows_keep_only_the_ink() {
+        let c = line_of(50, 40, &[[5, 15, 10, 10]]);
+        let t = tight_rows(&c);
+        assert_eq!((t.w, t.h), (50, 16));
+    }
+
+    #[test]
+    fn marks_are_the_small_pieces() {
+        let c = line_of(200, 40, &[[10, 5, 60, 30], [100, 5, 6, 6]]);
+        assert_eq!(small_marks(&c), vec![[100, 5, 6, 6]]);
+    }
+
+    #[test]
+    fn number_shape() {
+        // "12,5": three glyphs of one height on one baseline, a low comma.
+        let number = line_of(200, 50, &[[10, 10, 16, 30], [32, 10, 16, 30], [54, 34, 5, 8], [66, 10, 16, 30]]);
+        assert!(digit_shaped(&number, 5, 90));
+        // A long joined word with a dot above: not a number.
+        let word = line_of(200, 50, &[[10, 20, 120, 20], [60, 5, 6, 6]]);
+        assert!(!digit_shaped(&word, 5, 135));
+        assert!(!indic_shaped(&word, 5, 135));
+        // A short word with a dot above is not Western digits, but Arabic-Indic ones may sit so.
+        let dotted = line_of(200, 50, &[[10, 15, 16, 30], [32, 15, 16, 30], [28, 2, 6, 6]]);
+        assert!(!digit_shaped(&dotted, 5, 60));
+        assert!(indic_shaped(&dotted, 5, 60));
+        // A dash alone, next to tall ink elsewhere on the line.
+        let dash = line_of(200, 50, &[[10, 25, 14, 3], [100, 5, 16, 40]]);
+        assert!(!digit_shaped(&dash, 5, 40));
+    }
+
+    #[test]
+    fn neighbours_read_together() {
+        assert!(read_together((10, 25), (30, 130), 40));
+        assert!(!read_together((10, 25), (200, 300), 40));
+    }
+
+    #[test]
+    fn digits_inside_arabic_words_keep_their_order() {
+        assert_eq!(visual_to_logical("ق/4567 ددعلا"), "العدد 4567/ق");
+        assert_eq!(visual_to_logical("7/ق/1452"), "1452/ق/7");
+        assert_eq!(visual_to_logical("٢٠٢٥/٠٣/١٢خيراتلا"), "التاريخ٢٠٢٥/٠٣/١٢");
+        assert_eq!(visual_to_logical("رانيد 125,000 غلبمب"), "بمبلغ 125,000 دينار");
+    }
+
+    #[test]
+    fn numbers_side_by_side_print_in_reverse() {
+        // A phone number in a right-to-left paragraph: bidi prints its groups last to first.
+        assert_eq!(visual_to_logical("يمسرلا 4567 123 0770 فتاهلا"), "الهاتف 0770 123 4567 الرسمي");
+        assert_eq!(visual_to_logical("Dell Latitude زاهج"), "جهاز Dell Latitude");
     }
 }

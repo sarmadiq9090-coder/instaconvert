@@ -216,14 +216,47 @@ fn lines_1d(proj: &[usize], thr: f64, min_gap: usize) -> (Vec<u32>, u32) {
 }
 
 /// How many glyph-sized blobs of ink a page holds: how much writing is on it, from pixels alone.
-/// Dots and specks are too small to count; ruling lines and pictures are too big.
+/// Dots and specks are too small to count; ruling lines and pictures are too big; scan noise is
+/// light and small, so a light blob counts only from the size of a letter.
 pub fn glyph_count(g: &GrayImage, dpi: u32) -> usize {
     let (w, h) = (g.width() as usize, g.height() as usize);
     if w == 0 || h == 0 {
         return 0;
     }
-    let (min, max) = ((dpi as usize / 60).max(3), (dpi as usize).max(30));
-    components(&binarize(g), w, h).iter().filter(|c| c[2].max(c[3]) >= min && c[2] <= max && c[3] <= max).count()
+    let (min, max) = ((dpi / 60).max(3), dpi.max(30));
+    components_ink(&binarize(g), g, w, h)
+        .iter()
+        .filter(|(_, n, mean)| *mean < 150.0 || *n >= 25)
+        .filter(|(c, _, _)| c[2].max(c[3]) as u32 >= min && c[2] as u32 <= max && c[3] as u32 <= max)
+        .count()
+}
+
+/// Does the writing run down the page? Letters have their nearest neighbour along the line, so on
+/// a page turned sideways most nearest neighbours sit above or below. From pixels alone, and
+/// indifferent to skew and to paper noise (only dark blobs of a letter's size count, and only
+/// those with a neighbour about a letter away: lone marks in table cells say nothing).
+pub fn runs_sideways(g: &GrayImage, dpi: u32) -> bool {
+    let (w, h) = (g.width() as usize, g.height() as usize);
+    if w == 0 || h == 0 {
+        return false;
+    }
+    let max = (dpi as usize / 3).max(10);
+    let blobs: Vec<(i64, i64, i64)> = components_ink(&binarize(g), g, w, h)
+        .iter()
+        .filter(|(c, n, mean)| *mean < 150.0 && *n >= 25 && c[2] <= max && c[3] <= max)
+        .map(|(c, _, _)| ((c[0] + c[2] / 2) as i64, (c[1] + c[3] / 2) as i64, c[2].min(c[3]) as i64))
+        .collect();
+    let (mut close, mut along_y) = (0usize, 0usize);
+    for (i, a) in blobs.iter().enumerate() {
+        let nearest = blobs.iter().enumerate().filter(|(j, _)| *j != i).min_by_key(|(_, b)| (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2));
+        let Some((_, b)) = nearest else { continue };
+        let (dx, dy) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+        if dx.max(dy) <= a.2 * 2 {
+            close += 1;
+            along_y += usize::from(dy > dx);
+        }
+    }
+    close >= 30 && along_y * 10 > close * 6
 }
 
 /// Detect ruled tables. Right-most table first (RTL reading order).
@@ -442,7 +475,8 @@ pub fn page_text(g: &GrayImage, exclude: &[[u32; 4]]) -> (Vec<TextLine>, Vec<Mar
         components_ink(&b, g, w, h).into_iter().filter(|(c, n, _)| c[2] * c[3] >= 6 && *n >= 6).partition(|(_, _, mean)| *mean < 150.0);
     let strip = |v: Vec<([usize; 4], usize, f32)>| v.into_iter().map(|(c, n, _)| (c.map(|x| x as u32), n as u32)).collect::<Vec<_>>();
     let mut comps = strip(dark);
-    comps.extend(pale_rows(strip(light)));
+    let light = strip(light);
+    comps.extend(pale_rows(light.clone()));
     // Text height from letter-sized components (not dots, not specks).
     let mut hs: Vec<u32> = comps.iter().filter(|(c, n)| *n >= 25 && c[3] >= 8).map(|(c, _)| c[3]).collect();
     if hs.is_empty() {
@@ -528,6 +562,25 @@ pub fn page_text(g: &GrayImage, exclude: &[[u32; 4]]) -> (Vec<TextLine>, Vec<Mar
             && (l.cy_sum / l.n).abs_diff(cy) <= u64::from(med)
         {
             l.comps.push(c);
+        }
+    }
+    // A blurred ٠ or point is light, like paper noise, and a few of them can cut a line in two or
+    // leave a number's tail outside it: light dots close to a line's ink, in its band, are ink.
+    for l in &mut ls {
+        let cy = l.cy_sum / l.n;
+        let mut band: Vec<[u32; 4]> = light
+            .iter()
+            .filter(|(c, n)| *n >= 6 && c[3] * 2 < med && c[2] * 2 < med && u64::from(c[1] + c[3] / 2).abs_diff(cy) <= u64::from(med) * 3 / 5)
+            .map(|(c, _)| *c)
+            .collect();
+        band.sort_by_key(|c| c[0]);
+        for _ in 0..2 {
+            for c in band.iter().chain(band.iter().rev()) {
+                let touches = |k: &[u32; 4]| c[0] <= k[0] + k[2] + med && k[0] <= c[0] + c[2] + med;
+                if !l.comps.contains(c) && l.comps.iter().any(touches) {
+                    l.comps.push(*c);
+                }
+            }
         }
     }
     let mut lines: Vec<TextLine> = Vec::new();
@@ -756,6 +809,66 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         let b = lines[0].bbox;
         assert!(b[1] < 705 && b[1] + b[3] > 725 && b[2] >= 170, "{b:?}");
+    }
+
+    #[test]
+    fn writing_that_runs_down_the_page_is_told_apart() {
+        // Lines of glyph-sized blobs, close along the line, far apart across it.
+        let mut g = GrayImage::from_pixel(1200, 1600, Luma([240]));
+        for row in 0..10u32 {
+            for col in 0..30u32 {
+                for y in 100 + row * 90..128 + row * 90 {
+                    for x in 100 + col * 30..118 + col * 30 {
+                        g.put_pixel(x, y, Luma([20]));
+                    }
+                }
+            }
+        }
+        assert!(!runs_sideways(&g, 300));
+        assert!(runs_sideways(&image::imageops::rotate90(&g), 300));
+        assert!(!runs_sideways(&image::imageops::rotate180(&g), 300));
+        assert!(!runs_sideways(&GrayImage::from_pixel(1200, 1600, Luma([240])), 300), "an empty page");
+    }
+
+    #[test]
+    fn scan_noise_is_not_counted_as_glyphs() {
+        let mut g = GrayImage::from_fn(1200, 1600, |x, y| Luma([if (x * 7 + y * 13) % 97 < 2 { 185 } else { 235 }]));
+        let clean = glyph_count(&g, 300);
+        assert!(clean < 20, "paper noise alone: {clean}");
+        for i in 0..30u32 {
+            for y in 300..330 {
+                for x in 100 + i * 30..116 + i * 30 {
+                    g.put_pixel(x, y, Luma([20]));
+                }
+            }
+        }
+        let n = glyph_count(&g, 300);
+        assert!((30..50).contains(&n), "30 glyphs: {n}");
+    }
+
+    #[test]
+    fn faint_dots_stay_with_their_line() {
+        // Digits, then light dots (a blurred ٠٠٠), then more digits far beyond a segment's gap.
+        let mut g = GrayImage::from_pixel(1400, 400, Luma([240]));
+        let mut put = |x0: u32, w: u32, y0: u32, h: u32, v: u8| {
+            for y in y0..y0 + h {
+                for x in x0..x0 + w {
+                    g.put_pixel(x, y, Luma([v]));
+                }
+            }
+        };
+        for i in 0..4u32 {
+            put(100 + i * 26, 18, 100, 30, 20);
+        }
+        for i in 0..9u32 {
+            put(210 + i * 22, 5, 120, 5, 170);
+        }
+        for i in 0..4u32 {
+            put(420 + i * 26, 18, 100, 30, 20);
+        }
+        let (lines, _) = page_text(&g, &[]);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].segments.len(), 1, "{:?}", lines[0].segments);
     }
 
     #[test]

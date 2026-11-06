@@ -694,7 +694,8 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
         return first;
     }
     let glyphs = layout::glyph_count(&p.image, p.dpi);
-    let angles: &[u32] = if read_too_little(read_chars(&first), glyphs) {
+    let sideways = layout::runs_sideways(&p.image, p.dpi);
+    let angles: &[u32] = if sideways || read_too_little(read_chars(&first), glyphs) {
         &[270, 90, 180]
     } else if mostly_doubtful(&first) {
         // A sideways page can read as plenty of doubtful fragments, not too little. With no
@@ -715,7 +716,9 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
     for &deg in angles {
         let o = process_upright(&PageData { i: p.i, dpi: p.dpi, image: turn(deg), chars: vec![] }, mode);
         let score = confident_chars(&o);
-        if better_turn(upright, &[(deg, score)]).is_some() && score > best_score {
+        // Writing that runs down the page is not upright, however sure its junk reads: then the
+        // surest angle wins, without having to be twice as sure.
+        if (sideways || better_turn(upright, &[(deg, score)]).is_some()) && score > best_score {
             (best, best_score, best_deg) = (o, score, Some(deg));
         }
     }
