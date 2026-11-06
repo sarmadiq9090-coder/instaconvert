@@ -5,8 +5,9 @@
 //!   as the local reader read it until the user decides; the online value is only a suggestion.
 //! - `onl_missing`: the online reader read nothing where the local reader read a number.
 //! - `onl_text_digits`: a text cell differs in its digits (a reference inside the details).
-//! - `onl_only`: a whole table only an online reader read. Nothing on this PC confirms it, and a
-//!   model can write numbers that add up, so it stays open and can never show green.
+//! - `onl_single`: a number only an online reader read. Nothing on this PC confirms it, and a
+//!   model can write numbers that add up, so each one stays open until the user decides.
+//! - `onl_only`: a table of text only an online reader read, so it has no number to hold it open.
 //! - `onl_not_compared`: a note, the answer could not be matched to this table.
 
 use linkme::distributed_slice;
@@ -35,6 +36,11 @@ static REASONS: &[Reason] = &[
         key: "onl_text_digits",
         ar: "أرقام النص مختلفة: قرأ جهازك «{a}» وقرأت {provider} «{b}»",
         en: "The digits in this text differ: your PC read “{a}” and {provider} read “{b}”",
+    },
+    Reason {
+        key: "onl_single",
+        ar: "قرأت {provider} هذا الرقم وحدها، ولم يقرأه شيء على جهازك؛ قارنه بالأصل",
+        en: "Only {provider} read this number; nothing on your PC read it: compare it with the original",
     },
     Reason {
         key: "onl_only",
@@ -111,7 +117,7 @@ impl Check for Online {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         for t in &doc.tables {
-            let (mut any_online, mut any_local, mut only_by) = (false, false, None);
+            let (mut any_online, mut any_local, mut only_by, mut held_open) = (false, false, None, false);
             for r in t.rows.iter().filter(|r| r.kind == RowKind::Data) {
                 for col in &t.columns {
                     let Some(c) = r.cell(&col.key) else { continue };
@@ -124,7 +130,16 @@ impl Check for Online {
                         any_local = true;
                     } else {
                         only_by = Some(on.reader.as_str());
-                        continue; // A cell only the online reader read has nothing to compare with.
+                        // Nothing to compare with, and no reader here to say it is right.
+                        let numeric = col.role.is_money() || matches!(col.role, Role::Date | Role::Serial | Role::Quantity);
+                        if numeric && !on.raw.trim().is_empty() {
+                            held_open = true;
+                            let cref = model::CellRef::new(&t.id, &r.id, &col.key);
+                            out.push(
+                                Flag::new("online", "onl_single").at(&cref).crop(c.crop_ref.as_ref()).arg("provider", provider(&on.reader)).arg("a", &on.raw),
+                            );
+                        }
+                        continue;
                     }
                     let rules = CurrencyRules::for_code(col.cur.as_deref());
                     if same(col.role, &c.raw, &on.raw, rules) {
@@ -149,7 +164,7 @@ impl Check for Online {
                     }
                 }
             }
-            if let (Some(reader), false) = (only_by, any_local) {
+            if let (Some(reader), false, false) = (only_by, any_local, held_open) {
                 let first = t.rows.iter().flat_map(|r| &r.cells).find_map(|c| c.crop_ref.as_ref());
                 out.push(Flag::new("online", "onl_only").on_table(&t.id).crop(first).arg("provider", provider(reader)));
             } else if !any_online && doc.mode == Mode::Online && !t.rows.is_empty() {
@@ -232,9 +247,25 @@ mod tests {
     }
 
     #[test]
-    fn a_table_only_online_read_stays_open() {
-        let mut t = table("online0x0", Shape::NoTotal, &[("c0", Role::Amount)], &[&["10.00"]]);
-        t.rows[0].cells[0].reads = vec![rd("online-gemini", "10.00")];
+    fn every_number_only_online_read_stays_open() {
+        let mut t = table("online0x0", Shape::NoTotal, &[("c0", Role::Details), ("c1", Role::Amount)], &[&["cash", "10.00"], &["fee", "2.50"]]);
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                c.reads = vec![rd("online-gemini", &c.raw.clone())];
+            }
+        }
+        let mut d = doc(vec![t]);
+        d.mode = Mode::Online;
+        let f = Online.run(&d);
+        assert_eq!(f.iter().map(|x| x.cell.as_deref().unwrap()).collect::<Vec<_>>(), ["online0x0/r0/c1", "online0x0/r1/c1"]);
+        assert!(f.iter().all(|x| x.reason == "onl_single" && x.severity == Severity::Error && x.is_open()));
+        assert_eq!(f[0].args["provider"], "Gemini");
+    }
+
+    #[test]
+    fn a_table_of_text_only_online_read_stays_open() {
+        let mut t = table("online0x0", Shape::NoTotal, &[("c0", Role::Details)], &[&["cash"]]);
+        t.rows[0].cells[0].reads = vec![rd("online-gemini", "cash")];
         let mut d = doc(vec![t]);
         d.mode = Mode::Online;
         let f = Online.run(&d);

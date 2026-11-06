@@ -13,7 +13,7 @@ import strings from "./strings.js";
 registerStrings("online", strings);
 
 const TOKEN = document.querySelector('meta[name="ic-token"]')?.content ?? "";
-let armed = false;
+let armed = false, ctx = null;
 
 export function armOnline(v) { armed = !!v; }
 export function onlineArmed() { return armed && !!state.settings?.online_enabled; }
@@ -36,13 +36,25 @@ const tag = (id, privacy) => h("span", { class: `onl-tag ${privacy}` }, t(INFO[i
 function keyForm(p, status, refresh) {
   const key = h("input", { type: "password", autocomplete: "off", spellcheck: "false", dir: "ltr", "aria-label": t("onl_key"), placeholder: p.has_key ? t("onl_replace") : "" });
   const endpoint = p.id === "azure" ? h("input", { type: "url", autocomplete: "off", spellcheck: "false", dir: "ltr", value: status.azure_endpoint || "", placeholder: "https://<resource>.cognitiveservices.azure.com" }) : null;
+  const model = p.id === "gemini" ? h("input", { type: "text", autocomplete: "off", spellcheck: "false", dir: "ltr", value: status.gemini_model || "" }) : null;
   const save = async () => {
-    const body = { key: key.value };
-    if (endpoint) body.endpoint = endpoint.value;
+    const typed = key.value;
     key.value = "";
     try {
-      await api.put(`/online/key/${p.id}`, body);
-      state.settings = await api.get("/settings");
+      // The address and the model can change with no new key. The server keeps only valid ones.
+      const patch = {};
+      if (endpoint && !typed) patch.azure_endpoint = endpoint.value;
+      if (model) patch.gemini_model = model.value;
+      if (Object.keys(patch).length) {
+        state.settings = await api.put("/settings", { ...state.settings, ...patch });
+        if (endpoint && !typed && endpoint.value.trim() && !state.settings.azure_endpoint) throw Object.assign(new Error("online_bad_endpoint"), { code: "online_bad_endpoint" });
+      }
+      if (typed) {
+        const body = { key: typed };
+        if (endpoint) body.endpoint = endpoint.value;
+        await api.put(`/online/key/${p.id}`, body);
+        state.settings = await api.get("/settings");
+      }
       emit("settings", state.settings);
       toast(t("onl_saved"));
       refresh();
@@ -55,6 +67,7 @@ function keyForm(p, status, refresh) {
     h("div", { class: "hd" }, t(INFO[p.id].title), tag(p.id, p.privacy)),
     h("p", {}, t(INFO[p.id].desc)),
     endpoint ? h("label", {}, t("onl_endpoint"), endpoint) : null,
+    model ? h("label", {}, t("onl_model"), model) : null,
     h("label", {}, t("onl_key"), key),
     h("div", { class: "acts" },
       h("button", { class: "btn primary sm", onclick: save }, t("onl_save")),
@@ -77,10 +90,10 @@ export async function onlineCard({ row, sw, refresh }) {
 
 // ---- After a local read
 
-function pickProvider(status) {
+function pickProvider(status, held) {
   return modal((box, close) => box.append(
     h("h2", {}, t("onl_pick_t")),
-    h("p", {}, t("onl_pick_d")),
+    h("p", {}, t(held ? "onl_pick_unread" : "onl_pick_d")),
     h("div", { class: "onl-list" }, ...status.providers.map((p) => h("button", { class: "onl-pick", disabled: !p.ready, onclick: () => close(p) },
       h("b", {}, t(INFO[p.id].title), tag(p.id, p.privacy)),
       h("small", {}, t(INFO[p.id].desc)),
@@ -225,19 +238,28 @@ async function runChat(id) {
 async function afterLocalRead(id) {
   try {
     const status = await api.get("/online/status");
+    const { held } = await api.get(`/docs/${id}/online/state`);
     if (!status.enabled) return;
-    const p = await pickProvider(status);
-    if (!p) return;
-    if (p.needs_key) await runSend(id, p.id);
-    else await runChat(id);
+    const p = await pickProvider(status, held);
+    if (p) {
+      if (p.needs_key) await runSend(id, p.id);
+      else await runChat(id);
+    }
   } catch (e) {
     toast(errText(e), true);
+  }
+  // Nothing has read it: there is nothing to review or export, so do not leave it open as if there were.
+  const after = await api.get(`/docs/${id}/online/state`).catch(() => null);
+  if (after?.held) {
+    toast(t("onl_unread"), true);
+    ctx?.show("home");
   }
 }
 
 export default {
   name: "online",
-  init() {
+  init(c) {
+    ctx = c;
     on("doc", (_d, id) => {
       if (!armed) return;
       armed = false; // One document, one choice.

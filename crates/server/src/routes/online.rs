@@ -36,6 +36,7 @@ fn router() -> Router<AppState> {
     Router::new()
         .route("/online/status", get(status))
         .route("/online/key/{provider}", put(set_key).delete(delete_key))
+        .route("/docs/{id}/online/state", get(doc_state))
         .route("/docs/{id}/online/plan", post(plan))
         .route("/docs/{id}/online/send", post(send))
         .route("/docs/{id}/online/handoff/start", post(handoff_start))
@@ -171,6 +172,13 @@ fn random_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// `GET /docs/{id}/online/state`: `held`: nothing has read this document yet, so no export.
+async fn doc_state(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(e) = entry(&st, &id).await else { return not_found() };
+    let held = e.read().await.held_for_online;
+    Json(json!({ "held": held })).into_response()
+}
+
 /// A second provider would hide where the first one's copy went.
 fn may_read(doc: &Document, provider: &str) -> Result<(), OnlineError> {
     if doc.provider.as_deref().is_some_and(|p| p != provider) {
@@ -282,6 +290,7 @@ async fn send(State(st): State<AppState>, Path(id): Path<String>, body: Bytes) -
         let guard = JobGuard::new(&st);
         let (job, cancel) = (guard.id.clone(), guard.cancel.clone());
         let (st2, tx2) = (st.clone(), tx.clone());
+        let doc_id = id.clone();
         let work = tokio::task::spawn_blocking(move || run_send(&st2, r, &e, &plan.base, &cfg, &job, &cancel, &tx2));
         let res = tokio::select! {
             x = work => x,
@@ -290,7 +299,12 @@ async fn send(State(st): State<AppState>, Path(id): Path<String>, body: Bytes) -
         };
         guard.finish();
         let _ = tx.send(match res {
-            Ok(Ok((doc, kept))) => json!({ "ev": "done", "doc": doc, "provider_kept": kept }),
+            Ok(Ok((doc, kept, was_held))) => {
+                if was_held {
+                    crate::routes::history::record(&st, &doc_id, &doc).await;
+                }
+                json!({ "ev": "done", "doc": doc, "provider_kept": kept })
+            }
             Ok(Err(x)) => json!({ "ev": "error", "error": x.code(), "message": message(x) }),
             Err(_) => json!({ "ev": "error", "error": "internal" }),
         });
@@ -314,7 +328,7 @@ fn run_send(
     job: &str,
     cancel: &worker::Cancel,
     tx: &tokio::sync::mpsc::UnboundedSender<Value>,
-) -> Result<(Document, bool), OnlineError> {
+) -> Result<(Document, bool, bool), OnlineError> {
     let key = st.online.keys.get(r.id())?.ok_or(OnlineError::NoKey)?;
     let pages = e.blocking_read().doc.pages.len();
     let _ = tx.send(json!({ "ev": "start", "job": job, "pages": pages }));
@@ -357,7 +371,8 @@ fn run_send(
     }
     online::merge::mark_read(&mut g.doc, r.reader_id());
     recheck(&mut g.doc);
-    Ok((g.doc.clone(), kept))
+    let was_held = std::mem::take(&mut g.held_for_online);
+    Ok((g.doc.clone(), kept, was_held))
 }
 
 #[derive(Deserialize)]
@@ -423,5 +438,8 @@ async fn handoff_answer(State(st): State<AppState>, Path((id, page)): Path<(Stri
     online::merge::apply_page(&mut e.doc, page, r.reader_id(), &reading);
     online::merge::mark_read(&mut e.doc, r.reader_id());
     recheck(&mut e.doc);
+    if std::mem::take(&mut e.held_for_online) {
+        crate::routes::history::record(&st, &id, &e.doc).await;
+    }
     Json(json!({ "doc": e.doc })).into_response()
 }

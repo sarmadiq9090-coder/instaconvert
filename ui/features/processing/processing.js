@@ -10,6 +10,7 @@ import { registerStrings, t, n } from "../../core/i18n.js";
 import { h, toast } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
 import { modePill } from "../home/modes.js";
+import { onlineArmed } from "../online/online.js";
 import strings from "./strings.js";
 
 registerStrings("processing", strings);
@@ -27,6 +28,8 @@ export const busy = () => job !== null;
 /** POST one file; consumes NDJSON progress when the server streams, else plain JSON. */
 async function convertOne(file, onEvent, signal) {
   const q = new URLSearchParams({ name: file.name || "screenshot.png", mode: state.mode });
+  // Online chosen: a file nothing here can read still gives its page images (no models needed).
+  if (onlineArmed()) q.set("online", "1");
   const r = await fetch(`/api/app/convert?${q}`, { method: "POST", body: file, signal, headers: { "X-IC-Token": TOKEN, Accept: "application/x-ndjson, application/json" } });
   const type = r.headers.get("content-type") || "";
   if (type.includes("application/x-ndjson") && r.body) {

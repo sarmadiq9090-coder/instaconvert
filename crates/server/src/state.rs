@@ -93,11 +93,14 @@ pub struct Entry {
     pub pages: Vec<Vec<u8>>,
     /// The last few decoded pages, most recent last.
     decoded: std::sync::Mutex<Vec<(u32, Arc<GrayImage>)>>,
+    /// Nothing on this PC could read it, and it was kept only because the user chose online.
+    /// No export until a provider has read it: never an empty successful document.
+    pub held_for_online: bool,
 }
 
 impl Entry {
     pub fn new(doc: Document, pages: Vec<Vec<u8>>) -> Self {
-        Self { doc, pages, decoded: Default::default() }
+        Self { doc, pages, decoded: Default::default(), held_for_online: false }
     }
     /// How many decoded pages are held (at most [`DECODED_PAGES`]).
     pub fn cached_pages(&self) -> usize {

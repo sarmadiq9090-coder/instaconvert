@@ -59,7 +59,7 @@ async fn convert(State(st): State<AppState>, Path(id): Path<String>, Query(q): Q
         Ok(Ok(b)) if !b.is_empty() => b,
         _ => return err(StatusCode::NOT_FOUND, "cannot read the file"),
     };
-    match convert_and_store(&st, bytes, Some(&item.name), q.mode.as_deref(), None, None).await {
+    match convert_and_store(&st, bytes, Some(&item.name), q.mode.as_deref(), None, None, false).await {
         Ok((doc_id, doc)) => Json(json!({ "id": doc_id, "doc": doc, "inbox": item.id, "batch": item.batch })).into_response(),
         Err((status, code)) => err(status, &code),
     }

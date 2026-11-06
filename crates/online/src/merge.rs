@@ -4,7 +4,7 @@
 //!   to `reads`. `checks/online` compares them and raises the flags.
 //! - A page no local reader found a table on can gain tables from the answer. Those cells have
 //!   only an online read, an image beside them (the cell's box, or the whole page when the
-//!   provider gives no positions), and `checks/online` keeps the table open until the user decides.
+//!   provider gives no positions), and `checks/online` keeps each number open until the user decides.
 //! - `Cell::fix` is never written here: only `model::apply_decision` does that.
 //!
 //! The caller re-runs the checks afterwards.

@@ -5,7 +5,7 @@
 //!   a provider's answer is hostile input and goes through [`answer`] before anything sees it.
 //! - No network here or in `engines/{azure,gemini,chat-handoff}`: the caller passes [`Http`].
 //! - A reading never changes a value: [`merge`] adds one more `Read`, and only in a table no
-//!   local reader found does it add cells, which a check then keeps open (`checks/online`).
+//!   local reader found does it add cells, whose numbers a check then keeps open (`checks/online`).
 //! - Errors are codes with an Arabic and an English text ([`OnlineError`]), never provider text.
 
 pub mod answer;

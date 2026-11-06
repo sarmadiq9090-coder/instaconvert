@@ -660,9 +660,15 @@ async fn a_page_with_no_local_table_gains_one_that_stays_open() {
         raw(&st, "GET", &format!("/api/app/docs/d/crop/{}/{}/{}/{}/{}", crop.page, crop.bbox[0], crop.bbox[1], crop.bbox[2], crop.bbox[3]), vec![]).await;
     assert_eq!(code, StatusCode::OK);
     assert!(b.starts_with(b"\x89PNG"));
-    let f = d.flags.iter().find(|f| f.reason == "onl_only").expect("kept open");
-    assert!(f.is_open());
-    assert!(d.summary.open >= 1);
+    // Each number stays open, with its own image, and the date too.
+    let open: Vec<&str> = d.flags.iter().filter(|f| f.reason == "onl_single" && f.is_open()).filter_map(|f| f.cell.as_deref()).collect();
+    assert_eq!(open.len(), 2, "{:?}", d.flags);
+    assert!(open.contains(&format!("{}/r0/c1", t.id).as_str()));
+    assert_eq!(
+        d.flags.iter().find(|f| f.reason == "onl_single" && f.cell.as_deref().is_some_and(|c| c.ends_with("/c1"))).unwrap().crop_ref.as_ref().unwrap().bbox,
+        [110, 30, 80, 20]
+    );
+    assert!(d.summary.open >= 2);
     assert_ne!(d.summary.state, model::State::Consistent);
 }
 
@@ -1031,6 +1037,98 @@ async fn chat_hand_off_sends_nothing_and_treats_the_paste_as_hostile() {
     assert_eq!(doc_of(&st, "other").await.privacy, Privacy::Local);
 }
 
+// ------------------------------------------------------------------ no reading models on this PC
+
+/// No OCR engine is linked into this test binary, as on a PC without the reading models.
+async fn convert_scan(st: &server::AppState, query: &str) -> (StatusCode, Value) {
+    let (c, b) = raw(st, "POST", &format!("/api/app/convert?name=scan.png&mode=fast{query}"), worker::synthetic_scan_png()).await;
+    (c, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn online_works_with_no_reading_models_and_nothing_empty_gets_out() {
+    let mock = gemini_mock(r#"{"tables":[{"header_rows":1,"rows":[["Date","Amount"],["2026-01-02","10.00"]]}]}"#);
+    let st = state("nomodels", &[("gemini", &mock.base())]);
+
+    // Setting off: the request to keep it means nothing, and offline stays as it was.
+    let (c, v) = convert_scan(&st, "&online=1").await;
+    assert_eq!((c, v["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("no_engine")), "{v}");
+    turn_on(&st).await;
+    save_key(&st, "gemini").await;
+    // Setting on, online not chosen for this document: the same.
+    let (c, v) = convert_scan(&st, "").await;
+    assert_eq!((c, v["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("no_engine")), "{v}");
+    assert_eq!(st.docs.lock().await.len(), 0);
+
+    // Chosen: the images are kept for the provider, and nothing has left yet.
+    let (c, v) = convert_scan(&st, "&online=1").await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    assert_eq!(v["doc"]["privacy"], "local");
+    assert_eq!(mock.hits(), 0);
+    let (_, s) = call(&st, "GET", &format!("/api/app/docs/{id}/online/state"), Value::Null).await;
+    assert_eq!(s["held"], true);
+    let (_, hist) = call(&st, "GET", "/api/app/history", Value::Null).await;
+    assert_eq!(hist.as_array().map(Vec::len), Some(0), "not in the history while nothing has read it");
+
+    // Never an empty successful document: no export, however it is asked for.
+    for u in [format!("/api/app/docs/{id}/export/txt?lang=en")] {
+        let (c, b) = raw(&st, "GET", &u, vec![]).await;
+        assert_eq!(c, StatusCode::UNPROCESSABLE_ENTITY, "{}", String::from_utf8_lossy(&b));
+    }
+    let (c, _) = raw(&st, "POST", &format!("/api/app/docs/{id}/save/txt?lang=en"), vec![]).await;
+    assert_eq!(c, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A failed reading leaves it held.
+    let dead = Mock::new(|_, _| Reply::Drop);
+    let st_fail = {
+        let mut s = st.clone();
+        s.online = Arc::new(OnlineEnv {
+            http: Arc::new(platform::http::Client::loopback_for_tests()),
+            keys: key_store(data_root("nomodels").join("keys")),
+            base_override: [("gemini".to_string(), dead.base())].into_iter().collect(),
+            no_wait: true,
+            plans: Default::default(),
+        });
+        s
+    };
+    assert_eq!(read_online(&st_fail, &id, "gemini").await["error"], "online_network");
+    let (_, s) = call(&st, "GET", &format!("/api/app/docs/{id}/online/state"), Value::Null).await;
+    assert_eq!(s["held"], true);
+
+    // Read: it has values, from the provider only, kept open, and it can be exported.
+    assert_eq!(read_online(&st, &id, "gemini").await["ev"], "done");
+    let d = doc_of(&st, &id).await;
+    assert_eq!((d.mode, d.provider.as_deref(), d.privacy), (model::Mode::Online, Some("gemini"), Privacy::Public));
+    let t = d.tables.iter().find(|t| t.id.starts_with("online")).expect("the provider's table");
+    assert_eq!(t.rows[0].cells[1].raw, "10.00");
+    assert!(t.rows[0].cells[1].crop_ref.is_some(), "the page image beside the value");
+    assert!(d.flags.iter().any(|f| f.reason == "onl_single" && f.is_open()));
+    assert!(d.flags.iter().any(|f| f.reason == "pipe_engine_missing" && f.is_open()), "still honest about this PC");
+    assert_ne!(d.summary.state, model::State::Consistent);
+    let (_, s) = call(&st, "GET", &format!("/api/app/docs/{id}/online/state"), Value::Null).await;
+    assert_eq!(s["held"], false);
+    let (c, _) = raw(&st, "GET", &format!("/api/app/docs/{id}/export/txt?lang=en"), vec![]).await;
+    assert_eq!(c, StatusCode::OK);
+    let (_, hist) = call(&st, "GET", "/api/app/history", Value::Null).await;
+    assert_eq!(hist.as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn hand_off_also_works_with_no_reading_models() {
+    let st = state("nomodels-chat", &[]);
+    turn_on(&st).await;
+    let (c, v) = convert_scan(&st, "&online=1").await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let (c, _) = call(&st, "POST", &format!("/api/app/docs/{id}/online/handoff/start"), json!({ "confirm": true })).await;
+    assert_eq!(c, StatusCode::OK);
+    let (c, v) = call(&st, "POST", &format!("/api/app/docs/{id}/online/handoff/0"), json!({ "answer": r#"{"tables":[{"rows":[["a","10.00"]]}]}"# })).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let (_, s) = call(&st, "GET", &format!("/api/app/docs/{id}/online/state"), Value::Null).await;
+    assert_eq!(s["held"], false);
+}
+
 // ------------------------------------------------------------------ the sandboxed worker
 
 #[test]
@@ -1059,7 +1157,17 @@ fn the_worker_does_not_link_the_online_readers() {
 
 #[test]
 fn every_online_string_has_both_languages() {
-    for key in ["onl_disagree", "onl_missing", "onl_text_digits", "onl_only", "onl_not_compared", "online_network", "online_bad_answer", "online_too_big"] {
+    for key in [
+        "onl_disagree",
+        "onl_missing",
+        "onl_single",
+        "onl_text_digits",
+        "onl_only",
+        "onl_not_compared",
+        "online_network",
+        "online_bad_answer",
+        "online_too_big",
+    ] {
         let r = model::all_reasons().find(|r| r.key == key).unwrap_or_else(|| panic!("{key}"));
         assert!(!r.ar.is_empty() && !r.en.is_empty(), "{key}");
         assert!(r.ar.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)), "{key}");
