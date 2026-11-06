@@ -233,30 +233,30 @@ pub fn glyph_count(g: &GrayImage, dpi: u32) -> usize {
 
 /// Does the writing run down the page? Letters have their nearest neighbour along the line, so on
 /// a page turned sideways most nearest neighbours sit above or below. From pixels alone, and
-/// indifferent to skew and to paper noise (only dark blobs of a letter's size count).
+/// indifferent to skew and to paper noise (only dark blobs of a letter's size count, and only
+/// those with a neighbour about a letter away: lone marks in table cells say nothing).
 pub fn runs_sideways(g: &GrayImage, dpi: u32) -> bool {
     let (w, h) = (g.width() as usize, g.height() as usize);
     if w == 0 || h == 0 {
         return false;
     }
     let max = (dpi as usize / 3).max(10);
-    let centres: Vec<(i64, i64)> = components_ink(&binarize(g), g, w, h)
+    let blobs: Vec<(i64, i64, i64)> = components_ink(&binarize(g), g, w, h)
         .iter()
         .filter(|(c, n, mean)| *mean < 150.0 && *n >= 25 && c[2] <= max && c[3] <= max)
-        .map(|(c, _, _)| ((c[0] + c[2] / 2) as i64, (c[1] + c[3] / 2) as i64))
+        .map(|(c, _, _)| ((c[0] + c[2] / 2) as i64, (c[1] + c[3] / 2) as i64, c[2].min(c[3]) as i64))
         .collect();
-    if centres.len() < 30 {
-        return false;
+    let (mut close, mut along_y) = (0usize, 0usize);
+    for (i, a) in blobs.iter().enumerate() {
+        let nearest = blobs.iter().enumerate().filter(|(j, _)| *j != i).min_by_key(|(_, b)| (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2));
+        let Some((_, b)) = nearest else { continue };
+        let (dx, dy) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+        if dx.max(dy) <= a.2 * 2 {
+            close += 1;
+            along_y += usize::from(dy > dx);
+        }
     }
-    let along_y = centres
-        .iter()
-        .enumerate()
-        .filter(|(i, a)| {
-            let nearest = centres.iter().enumerate().filter(|(j, _)| j != i).min_by_key(|(_, b)| (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2));
-            nearest.is_some_and(|(_, b)| (a.1 - b.1).abs() > (a.0 - b.0).abs())
-        })
-        .count();
-    along_y * 10 > centres.len() * 6
+    close >= 30 && along_y * 10 > close * 6
 }
 
 /// Detect ruled tables. Right-most table first (RTL reading order).
