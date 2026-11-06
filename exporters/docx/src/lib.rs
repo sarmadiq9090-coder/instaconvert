@@ -6,8 +6,10 @@
 //!
 //! Letters, memos and invoices: when the document has `blocks`, the body follows them in
 //! reading order (letterhead, «العدد/التاريخ» lines, headings, justified paragraphs,
-//! tables in place, signature, stamps as images). Text is written exactly as read; it is
-//! never "corrected". Tables no block points at follow at the end, so nothing is dropped.
+//! tables in place, signature, stamps as images). Text is written as read; it is never
+//! "corrected", except for the fixes the user made to its words, which are shaded like a fixed
+//! cell, with the original in the Review section. Tables no block points at follow at the end,
+//! so nothing is dropped.
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -15,7 +17,7 @@ use std::io::Write;
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
 use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text};
-use ooxml::{Package, esc, first_strong_rtl, review_flags, review_texts, runs};
+use ooxml::{Line, Mark, Package, esc, first_strong_rtl, line_text, review_flags, review_texts, review_where, runs};
 
 pub struct Docx;
 
@@ -24,6 +26,9 @@ static DOCX: &dyn Exporter = &Docx;
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+const OPEN_FILL: &str = "FFE8B3";
+const FIXED_FILL: &str = "D9F2EF";
 
 /// Paragraph look beyond direction.
 #[derive(Clone, Copy, Default)]
@@ -41,7 +46,29 @@ fn p(text: &str, bold: bool, rtl_default: bool) -> String {
 }
 
 fn p_styled(text: &str, st: Style, rtl_default: bool) -> String {
-    let rtl = first_strong_rtl(text).unwrap_or(rtl_default);
+    p_runs(text, &[(text.to_string(), None)], st, rtl_default)
+}
+
+/// A printed line of a block: a word the user fixed, or one with an open flag, is shaded like
+/// such a cell.
+fn p_line(line: &Line, st: Style, rtl_default: bool) -> String {
+    let parts: Vec<(String, Option<&str>)> = line
+        .iter()
+        .map(|x| {
+            let fill = match x.mark {
+                Mark::Plain => None,
+                Mark::Fixed => Some(FIXED_FILL),
+                Mark::Open => Some(OPEN_FILL),
+            };
+            (x.text.clone(), fill)
+        })
+        .collect();
+    p_runs(&line_text(line), &parts, st, rtl_default)
+}
+
+/// One paragraph of `parts`; `whole` is their text, which sets the direction.
+fn p_runs(whole: &str, parts: &[(String, Option<&str>)], st: Style, rtl_default: bool) -> String {
+    let rtl = first_strong_rtl(whole).unwrap_or(rtl_default);
     let jc = match st.jc {
         Some(j) => format!(r#"<w:jc w:val="{j}"/>"#),
         // An LTR paragraph (numbers, Latin) inside an RTL document lines up with the RTL text.
@@ -50,15 +77,18 @@ fn p_styled(text: &str, st: Style, rtl_default: bool) -> String {
     };
     let ppr = if rtl { format!("<w:bidi/>{jc}") } else { format!(r#"<w:bidi w:val="0"/>{jc}"#) };
     let mut s = format!("<w:p><w:pPr>{ppr}</w:pPr>");
-    for (ar, txt) in runs(text) {
-        let b = if st.bold { "<w:b/><w:bCs/>" } else { "" };
-        let r = if ar { "<w:rtl/>" } else { "" };
-        let sz = st.size.map(|n| format!(r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#)).unwrap_or_default();
-        let _ = write!(
-            s,
-            r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/>{b}{sz}{r}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
-            esc(&txt)
-        );
+    for (text, fill) in parts {
+        let shd = fill.map(|f| format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{f}"/>"#)).unwrap_or_default();
+        for (ar, txt) in runs(text) {
+            let b = if st.bold { "<w:b/><w:bCs/>" } else { "" };
+            let r = if ar { "<w:rtl/>" } else { "" };
+            let sz = st.size.map(|n| format!(r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#)).unwrap_or_default();
+            let _ = write!(
+                s,
+                r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/>{b}{sz}{shd}{r}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                esc(&txt)
+            );
+        }
     }
     s.push_str("</w:p>");
     s
@@ -148,9 +178,9 @@ fn table_xml(doc: &Document, tb: &Table, l: model::Lang, ti: usize, body: &mut S
             let cref = format!("{}/{}/{}", tb.id, r.id, c.key);
             let open = doc.flags.iter().any(|f| f.is_open() && f.cell.as_deref() == Some(&cref));
             let fill = if open {
-                Some("FFE8B3")
+                Some(OPEN_FILL)
             } else if cell.is_some_and(|c| c.fix.is_some()) {
-                Some("D9F2EF")
+                Some(FIXED_FILL)
             } else {
                 None
             };
@@ -179,7 +209,7 @@ fn jc_of(a: BlockAlign) -> Option<&'static str> {
 /// Text width of the page body (A4 minus 2 cm margins) in EMU.
 const BODY_W_EMU: u64 = 6_120_000;
 
-fn block_xml(doc: &Document, b: &Block, opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
+fn block_xml(doc: &Document, b: &Block, lines: &[Line], opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
     let jc = jc_of(b.align);
     let st = |bold: bool, size: Option<u32>, jc: Option<&'static str>| Style { bold, jc, size };
     let style = match b.kind {
@@ -211,8 +241,8 @@ fn block_xml(doc: &Document, b: &Block, opts: &ExportOpts<'_>, rtl_doc: bool, me
         return;
     }
     // Each printed line is its own paragraph with the same look.
-    for line in b.text.split('\n') {
-        body.push_str(&p_styled(line.trim_end_matches('\r'), style, rtl_doc));
+    for line in lines {
+        body.push_str(&p_line(line, style, rtl_doc));
     }
 }
 
@@ -231,9 +261,9 @@ fn same_line(blocks: &[Block]) -> usize {
 
 /// A borderless one-row table, cells in visual order (with `bidiVisual` in Arabic the
 /// first cell is the rightmost, so cells go right-to-left there).
-fn side_by_side(doc: &Document, blocks: &[Block], opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
-    let mut order: Vec<&Block> = blocks.iter().collect();
-    order.sort_by_key(|b| b.bbox.map_or(0, |x| x[0]));
+fn side_by_side(doc: &Document, blocks: &[Block], lines: &[Vec<Line>], opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
+    let mut order: Vec<(&Block, &Vec<Line>)> = blocks.iter().zip(lines).collect();
+    order.sort_by_key(|(b, _)| b.bbox.map_or(0, |x| x[0]));
     if rtl_doc {
         order.reverse();
     }
@@ -241,9 +271,9 @@ fn side_by_side(doc: &Document, blocks: &[Block], opts: &ExportOpts<'_>, rtl_doc
     body.push_str(&format!(
         r#"<w:tbl><w:tblPr>{bv}<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="nil"/><w:start w:val="nil"/><w:bottom w:val="nil"/><w:end w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tr>"#
     ));
-    for b in order {
+    for (b, lines) in order {
         let mut cell = String::new();
-        block_xml(doc, b, opts, rtl_doc, media, &mut cell);
+        block_xml(doc, b, lines, opts, rtl_doc, media, &mut cell);
         if !cell.contains("<w:p>") && !cell.contains("<w:p ") {
             cell.push_str("<w:p/>");
         }
@@ -268,6 +298,7 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
         }
     } else {
         let mut used = std::collections::HashSet::new();
+        let lines = ooxml::block_lines(doc);
         let mut i = 0;
         while i < doc.blocks.len() {
             let b = &doc.blocks[i];
@@ -284,11 +315,11 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             // become one borderless row, so the header keeps its shape.
             let n = same_line(&doc.blocks[i..]);
             if n >= 2 {
-                side_by_side(doc, &doc.blocks[i..i + n], opts, rtl_doc, &mut media, &mut body);
+                side_by_side(doc, &doc.blocks[i..i + n], &lines[i..i + n], opts, rtl_doc, &mut media, &mut body);
                 i += n;
                 continue;
             }
-            block_xml(doc, b, opts, rtl_doc, &mut media, &mut body);
+            block_xml(doc, b, &lines[i], opts, rtl_doc, &mut media, &mut body);
             i += 1;
         }
         for (ti, tb) in doc.tables.iter().enumerate().filter(|(_, t)| !used.contains(&t.id)) {
@@ -296,14 +327,19 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
         }
     }
     let flags = review_flags(doc, opts.review);
+    let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
+    let match_line = reason_text(&doc.summary.match_bar, &args, l);
+    if !opts.review && flags.is_empty() && !doc.blocks.is_empty() && doc.summary.open > 0 {
+        // No Review section to carry it: the open count is still in the file.
+        body.push_str(&p(&match_line, false, rtl_doc));
+    }
     if opts.review || !flags.is_empty() {
         body.push_str(&p(&t("exp_review", l), true, rtl_doc));
         if flags.is_empty() {
             body.push_str(&p(&t("exp_no_flags", l), false, rtl_doc));
         } else {
-            let args = [("n".to_string(), doc.summary.open.to_string()), ("diff".to_string(), doc.summary.diff.clone().unwrap_or_default())].into();
             if !doc.blocks.is_empty() {
-                body.push_str(&p(&reason_text(&doc.summary.match_bar, &args, l), false, rtl_doc));
+                body.push_str(&p(&match_line, false, rtl_doc));
             }
             body.push_str(&tbl_start(rtl_doc));
             body.push_str("<w:tr><w:trPr><w:tblHeader/></w:trPr>");
@@ -313,9 +349,9 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             }
             body.push_str("</w:tr>");
             for fl in flags {
-                let (at, orig, used) = review_texts(doc, fl);
+                let (_, orig, used) = review_texts(doc, fl);
                 body.push_str("<w:tr>");
-                for txt in [at, orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)] {
+                for txt in [review_where(fl, l), orig, used, reason_text(&fl.reason, &fl.args, l), ooxml::status_label(fl, l)] {
                     body.push_str(&tc(&p(&txt, false, rtl_doc), None));
                 }
                 if opts.review {

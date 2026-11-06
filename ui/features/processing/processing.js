@@ -118,16 +118,25 @@ function onStream(ev) {
 // ---- render
 const lines = () => [h("i", { class: "w60" }), h("i"), h("i"), h("i"), h("i"), h("i"), h("i", { class: "w70" })];
 
+/** The tiles shown, around the current one: a long document or a folder must not push it off
+ *  the strip. The count beside them and the Match bar below stay on the whole file. */
+const TILES = 9;
+function tileRange(cur, total) {
+  const from = Math.max(0, Math.min(cur - (TILES >> 1), total - TILES));
+  return Array.from({ length: Math.min(TILES, total) }, (_, k) => from + k);
+}
+
 function tiles() {
   if (job.live && job.pages) {
-    return Array.from({ length: job.pages }, (_, p) => {
+    return tileRange(job.page + 1, job.pages).map((p) => {
       const info = job.pageInfo?.[p];
       if (info) return h("div", { class: "pg" }, h("span", { class: "no" }, n(p + 1)), ...lines(), h("b", { class: info.flags ? "w" : "", html: icon(info.flags ? "warning_f" : "checkmark", 12) }, " ", n(info.flags || info.rows)));
       if (p === job.page + 1) return h("div", { class: "pg cur" }, h("span", { class: "done" }), h("span", { class: "no" }, n(p + 1)), ...lines(), h("span", { class: "beam" }));
       return h("div", { class: "pg todo" }, h("span", { class: "no" }, n(p + 1)), ...lines());
     });
   }
-  return job.files.map((f, i) => {
+  return tileRange(job.i, job.files.length).map((i) => {
+    const f = job.files[i];
     const r = job.results[i];
     const title = f.name || "";
     if (r) return h("div", { class: "pg", title }, h("span", { class: "no" }, n(i + 1)), ...lines(),
@@ -196,7 +205,7 @@ function render() {
     h("div", { class: "pr-body" }, body),
     h("div", { class: "match" }, h("div", { class: "st busy" }, h("span", { class: "spin" }), h("span", {}, t("pr_match_busy"), h("small", {}, t("pr_match_busy_d")))),
       h("div", { class: "track" }, h("span", { class: "tl" }, h("b", {}, t("rv_match"))),
-        h("div", { class: "zip" }, ...Array.from({ length: Math.max(job.pages || job.files.length, 1) }, (_, p) => h("span", { class: `sg ${p <= (job.live ? job.page : job.i - 1) ? "" : p === (job.live ? job.page + 1 : job.i) ? "part" : "todo"}` }))))));
+        h("div", { class: `zip${(job.pages || job.files.length) > 40 ? " dense" : ""}` }, ...Array.from({ length: Math.max(job.pages || job.files.length, 1) }, (_, p) => h("span", { class: `sg ${p <= (job.live ? job.page : job.i - 1) ? "" : p === (job.live ? job.page + 1 : job.i) ? "part" : "todo"}` }))))));
   paintStrip();
 }
 

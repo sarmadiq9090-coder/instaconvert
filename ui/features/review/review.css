@@ -36,8 +36,10 @@ table.grid { width: 100%; border-collapse: separate; border-spacing: 0; table-la
 .grid tr.sel td { background: var(--accent-soft); }
 .grid tr.sel td:first-child { color: var(--accent); font-weight: 700; box-shadow: inset -3px 0 0 var(--accent); }
 html[dir="ltr"] .grid tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-.grid td.flag { background: var(--warn-soft) !important; box-shadow: inset 0 0 0 1.5px var(--warn-line); color: var(--warn); font-weight: 600; overflow: visible; }
-.grid td.flag .fl { display: inline-flex; align-items: center; gap: 5px; }
+/* A flagged value wraps inside its box: it never spills over its neighbours, and is never cut (a cut number misleads). */
+.grid td.flag { background: var(--warn-soft) !important; box-shadow: inset 0 0 0 1.5px var(--warn-line); color: var(--warn); font-weight: 600; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; padding-block: 3px; }
+.grid td.flag .fl { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.grid td.flag .fl .tx { min-width: 0; }
 .grid td.flag svg { width: 13px; height: 13px; color: var(--warn-icon); }
 .grid td.flag.focus { box-shadow: inset 0 0 0 2px var(--text), inset 0 0 0 3.5px var(--layer-solid), inset 0 0 0 5px var(--warn-line); }
 .grid td .pin { margin-inline-end: 7px; vertical-align: 1px; }
@@ -185,6 +187,12 @@ html[dir="rtl"] .strip::after { background: linear-gradient(270deg, var(--accent
 html[dir="rtl"] .zip .sg.part { background-position: right; }
 .zip .sg.todo { background: var(--subtle-2); }
 .zip .sg .pins { position: absolute; bottom: 11px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; }
+/* Many pages: no gaps, so every page stays on the bar and within reach, however thin. */
+.zip { min-width: 0; }
+.zip button.sg { min-width: 0; }
+.zip.dense { gap: 0; }
+.zip.dense .sg { border-radius: 0; }
+.zip.dense .sg.cur { position: relative; z-index: 1; }
 .zip .tooth { flex: 1; height: 10px; border-radius: 2px; background: var(--ok); }
 .zip .tooth.w { background: var(--warn-icon); height: 10px; position: relative; }
 .zip .tooth.w .pin { position: absolute; bottom: 13px; min-width: 16px; height: 16px; font-size: 10px; left: 50%; transform: translateX(-50%); }
@@ -328,6 +336,7 @@ button.thumb { border: 0; cursor: pointer; font: inherit; }
 .docview mark.flagw .pin { margin-inline-end: 4px; vertical-align: 1px; }
 .docview mark.flagw.cur { box-shadow: inset 0 0 0 2px var(--text), 0 0 0 2px var(--warn-line); }
 .docview .flagw-pin { border: 0; cursor: pointer; vertical-align: 1px; }
+.boxes rect.pagef { fill: none; stroke: #c98a1a; stroke-width: 4; pointer-events: none; }
 .boxes rect.blk { fill: transparent; stroke: rgb(61 79 176 / .25); stroke-width: 2; stroke-dasharray: 6 4; }
 .boxes rect.blk.focus { fill: rgb(61 79 176 / .07); stroke: rgb(61 79 176 / .6); }
 /* Review and Processing are full-width work screens (designs 2, 3, 6): feature.json hideNav. */

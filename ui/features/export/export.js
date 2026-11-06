@@ -1,6 +1,6 @@
 // Export dialog: exactly six formats (no CSV, owner decision), the Review-sheet option,
-// a preview of the Review sheet built from the real flags, and a clear warning when cells
-// are still open (they are exported as read, highlighted, and counted in the first row).
+// a preview of the Review sheet built from the real flags, and a clear warning when flags
+// are still open (says what each format does with them: openNote).
 // Cross-feature: listens to "export" (id) from review; emits "review-next" (review jumps
 // to the next open flag); reuses home's fmt_* strings; reads state.doc / state.settings.
 import { api } from "../../core/api.js";
@@ -8,7 +8,7 @@ import { state, on, emit } from "../../core/state.js";
 import { registerStrings, t, reason, n } from "../../core/i18n.js";
 import { h, toast, modal } from "../../core/dom.js";
 import { icon } from "../../core/icons.js";
-import { orderFlags, why, ltr, fieldLabel, isInfo } from "../review/review.js";
+import { orderFlags, why, ltr, fieldLabel, isInfo, wholePage } from "../review/review.js";
 import strings from "./strings.js";
 
 registerStrings("export", strings);
@@ -39,6 +39,17 @@ export const tileIds = (f) => f.ids ?? [f.id];
 export function tileExporter(f, have, current) {
   const ids = tileIds(f).filter((id) => have.has(id));
   return ids.includes(current) ? current : ids[0];
+}
+
+/** What the format does with what is still open: exporters differ, so one sentence would be untrue. */
+export function openNote(fmt) {
+  return { pptx: "ex_open_d_pptx", txt: "ex_open_d_txt" }[fmt] ?? "ex_open_d";
+}
+/** The note under the choices: pages saved as they are say so, the rest what becomes of the open flags. */
+export function formatNote(fmt, hasReview, anyOpen) {
+  if (fmt === "pdf") return "ex_pdf_fixes_d";
+  if (!hasReview) return "ex_pages_d";
+  return anyOpen ? openNote(fmt) : "ex_clean_d";
 }
 
 /** An export error as words: exporters answer `reason_key` or `reason_key:page`. */
@@ -88,9 +99,10 @@ function preview(doc) {
     const own = ci?.cell || field || (word && { raw: word.text, fix: word.fix });
     const orig = own?.raw ?? "";
     const fin = own?.fix ? own.fix.raw : orig;
-    const where = ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : field ? fieldLabel(field.key) : word ? t("ex_pv_word", { p: n(wp + 1) }) : f.cell ? t("ex_pv_table") : t("ex_pv_doc");
+    const onPage = wholePage(f);
+    const where = ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : field ? fieldLabel(field.key) : word ? t("ex_pv_word", { p: n(wp + 1) }) : f.cell ? t("ex_pv_table") : onPage !== null ? t("ex_pv_page", { p: n(onPage + 1) }) : t("ex_pv_doc");
     const note = isInfo(f);
-    const dec = note ? t("ex_dec_note") : t(`ex_dec_${f.status}`);
+    const dec = note ? t("ex_dec_note") : onPage !== null && f.status === "kept" ? t("ex_dec_checked") : t(`ex_dec_${f.status}`);
     body.append(h("tr", { class: note ? "note" : "" },
       h("td", { class: "c" }, note ? h("span", { class: "pin info", "aria-label": dec, html: icon("info", 12) }) : pinNo ? h("span", { class: "pin" }, n(pinNo)) : h("span", { class: "pin ok", html: icon("checkmark", 12) })),
       h("td", {}, where),
@@ -161,15 +173,17 @@ export async function openExport(id) {
         reviewSw.setAttribute("aria-checked", String(on));
         reviewSw.classList.toggle("on", on);
         reviewSw.disabled = !hasReview;
-        reviewRow.classList.toggle("off", !hasReview);
-        reviewT.textContent = t(CROP_FMTS.has(fmt) || !hasReview ? "ex_opt_review" : "ex_opt_review_plain");
-        reviewD.textContent = t(!hasReview ? "ex_opt_review_na" : !review ? "ex_opt_review_off" : CROP_FMTS.has(fmt) ? "ex_opt_review_d" : "ex_opt_review_plain_d");
+        // The PDF's list of fixes is always there when something was fixed: nothing to switch.
+        reviewSw.style.display = fmt === "pdf" ? "none" : "";
+        reviewRow.classList.toggle("off", !hasReview && fmt !== "pdf");
+        reviewT.textContent = t(fmt !== "pdf" && (CROP_FMTS.has(fmt) || !hasReview) ? "ex_opt_review" : "ex_opt_review_plain");
+        reviewD.textContent = t(fmt === "pdf" ? "ex_opt_review_pdf" : !hasReview ? "ex_opt_review_na" : !review ? "ex_opt_review_off" : CROP_FMTS.has(fmt) ? "ex_opt_review_d" : "ex_opt_review_plain_d");
         previewCol.hidden = !hasReview;
         cols.classList.toggle("single", !hasReview);
         const warn = openCount > 0;
         info.className = `infobar${warn ? "" : " ok"}`;
         info.innerHTML = icon(warn ? "warning_f" : "checkmark_circle_f", 20);
-        info.append(h("div", {}, h("b", {}, warn ? t("ex_open_t", { n: n(openCount) }) : t("ex_clean_t")), " ", t(!hasReview ? "ex_pages_d" : warn ? "ex_open_d" : "ex_clean_d")));
+        info.append(h("div", {}, h("b", {}, warn ? t("ex_open_t", { n: n(openCount) }) : t("ex_clean_t")), " ", t(formatNote(fmt, hasReview, warn))));
         const name = tile?.ids ? t("ex_images_kind", { kind: fmt.toUpperCase() }) : t(tile?.label ?? "fmt_xlsx");
         go.textContent = "";
         go.disabled = !fmt;

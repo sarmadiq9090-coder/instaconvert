@@ -177,3 +177,60 @@ fn review_off_keeps_the_original_of_a_fixed_word() {
     let strings = part(&out, "xl/sharedStrings.xml");
     assert!(strings.contains("125,00<") && strings.contains("125,000<"), "{strings}");
 }
+
+/// A letter line with a number the user corrected through its word, and the page's words.
+fn letter_with_word_fix() -> model::Document {
+    let mut d = doc(vec![]);
+    d.blocks = vec![model::Block {
+        page: 0,
+        kind: model::BlockKind::Paragraph,
+        text: "المبلغ 150 ثم 150".into(),
+        bbox: Some([0, 0, 500, 40]),
+        align: model::BlockAlign::Start,
+        table: None,
+        crop_ref: None,
+    }];
+    let word = |t: &str, x: u32| model::Word { text: t.into(), bbox: [x, 5, 40, 20], fix: None };
+    d.pages = vec![model::Page {
+        i: 0,
+        dpi: 150,
+        width: 500,
+        height: 200,
+        words: vec![word("المبلغ", 400), word("150", 300), word("ثم", 200), word("150", 100)],
+        ..Default::default()
+    }];
+    model::user_edit(&mut d, "word/0/3", "160".into(), model::Value::Text { s: "160".into() }).unwrap();
+    d
+}
+
+/// The text sheet shows the fix, on the word it was made on, with the original in a note on that
+/// line; a line with an unfixed flagged word is amber with its reason.
+#[test]
+fn a_fixed_word_is_in_the_text_sheet_with_its_original() {
+    let mut d = letter_with_word_fix();
+    let mut f = model::Flag::new("pipeline", "pipe_text_unclear").arg("raw", "x");
+    f.id = "f9".into();
+    f.cell = Some("word/0/0".into());
+    d.flags.push(f);
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::En, review: false, images: None }, &mut out).unwrap();
+    let strings = part(&out, "xl/sharedStrings.xml");
+    assert!(strings.contains("المبلغ 150 ثم 160"), "{strings}");
+    let note = part(&out, "xl/comments1.xml");
+    assert!(note.contains("Original: 150") && note.contains("160"), "{note}");
+}
+
+/// A page that was not read says which page, in the Review sheet, with the sheet on or off.
+#[test]
+fn a_page_flag_is_listed_with_its_page() {
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["25,000"]])]);
+    let mut f = model::Flag::new("pipeline", "pipe_page_unread").arg("page", 3);
+    f.id = "f0".into();
+    d.flags.push(f);
+    for review in [true, false] {
+        let mut out = Vec::new();
+        exporter_xlsx::Xlsx.export(&d, &ExportOpts { lang: Lang::En, review, images: None }, &mut out).unwrap();
+        let strings = part(&out, "xl/sharedStrings.xml");
+        assert!(strings.contains(">Page 3<"), "{strings}");
+    }
+}

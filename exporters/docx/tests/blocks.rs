@@ -169,3 +169,59 @@ fn letter_opens_in_python_docx_and_libreoffice() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A letter line with a number the user corrected through its word, and the page's words.
+fn letter_with_word_fix() -> model::Document {
+    let mut d = model::build::doc(vec![]);
+    d.blocks = vec![model::Block {
+        page: 0,
+        kind: model::BlockKind::Paragraph,
+        text: "المبلغ 150 ثم 150".into(),
+        bbox: Some([0, 0, 500, 40]),
+        align: model::BlockAlign::Start,
+        table: None,
+        crop_ref: None,
+    }];
+    let word = |t: &str, x: u32| model::Word { text: t.into(), bbox: [x, 5, 40, 20], fix: None };
+    d.pages = vec![model::Page {
+        i: 0,
+        dpi: 150,
+        width: 500,
+        height: 200,
+        words: vec![word("المبلغ", 400), word("150", 300), word("ثم", 200), word("150", 100)],
+        ..Default::default()
+    }];
+    model::user_edit(&mut d, "word/0/3", "160".into(), model::Value::Text { s: "160".into() }).unwrap();
+    d
+}
+
+/// The fix is in the letter's text, shaded like a fixed cell, on the word it was made on; the
+/// original stays in the Review section.
+#[test]
+fn a_fixed_word_is_shaded_in_the_text() {
+    let d = letter_with_word_fix();
+    for review in [true, false] {
+        let mut out = Vec::new();
+        exporter_docx::Docx.export(&d, &ExportOpts { lang: Lang::Ar, review, images: None }, &mut out).unwrap();
+        let s = part(&out, "word/document.xml");
+        let (body, rev) = s.split_once(&model::walk::t("exp_review", Lang::Ar)).unwrap();
+        assert!(body.contains(">150 <"), "the other 150 stays: {body}");
+        assert!(body.contains(r#"w:fill="D9F2EF"/></w:rPr><w:t xml:space="preserve">160<"#), "{body}");
+        assert!(rev.contains(">150<") && rev.contains(">160<"), "{rev}");
+        assert!(rev.contains("كلمة في الصفحة "), "the digit is a run of its own: {rev}");
+    }
+}
+
+/// With Review off, and nothing fixed, the open count of a letter is still in the file.
+#[test]
+fn the_open_count_of_a_letter_stays_with_review_off() {
+    let mut d = letter();
+    let mut f = model::Flag::new("pipeline", "pipe_text_unclear").arg("raw", "x").warn();
+    f.id = "f0".into();
+    f.crop_ref = Some(CropRef { page: 0, bbox: [0, 0, 9, 9], sha256: None });
+    d.flags.push(f);
+    model::recompute_summary(&mut d);
+    let mut out = Vec::new();
+    exporter_docx::Docx.export(&d, &ExportOpts { lang: Lang::En, review: false, images: None }, &mut out).unwrap();
+    assert!(part(&out, "word/document.xml").contains("1 flags need review"));
+}

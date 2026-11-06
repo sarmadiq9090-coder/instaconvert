@@ -28,7 +28,7 @@ Each file in `crates/server/src/routes/` registers its router in `server::ROUTES
 | GET | `/docs/{id}/crop/{page}/{x}/{y}/{w}/{h}` | | PNG crop with 6 px context |
 | POST | `/docs/{id}/decide` | `{flag, action: accept\|keep\|edit\|reopen, raw?}` | the updated document (all checks re-run); `unparsed` when an edit cannot be read |
 | POST | `/docs/{id}/accept-all` | `{check, reason}` | `{accepted: [flag ids], skipped, doc}` (the UI confirms the count first) |
-| POST | `/docs/{id}/user-edit` | `{target, raw}` (`t0/r3/amount`, `field/<key>`, `word/<page>/<i>`) | the updated document; the edit is recorded as a `user` flag (undo = reopen, which removes it) |
+| POST | `/docs/{id}/user-edit` | `{target, raw}` (`t0/r3/amount`, `field/<key>`, `word/<page>/<i>`) | `{flag, doc}`: the `user` flag's id and the updated document. The edit is recorded as that flag (undo = reopen, which removes it) |
 | GET | `/docs/{id}/export/{fmt}?review=&lang=` | | the file, `Content-Disposition: attachment` |
 | POST | `/docs/{id}/save/{fmt}?review=&lang=` | | `{path, folder}`: saved under Documents\InstaConvert, never overwriting |
 | POST | `/docs/{id}/learn-layout` | | learn this document's layout, only on the user's request: `{learned: [Template], refused: n}`. 409 `learn_off` while the setting is off; 409 `{error: "open_flags", open: n}` until every flag is decided. An empty `learned` means nothing to learn (fewer than two printed headers, or a header with a digit) |

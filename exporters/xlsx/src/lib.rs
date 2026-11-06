@@ -181,9 +181,12 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
         fields_sheet(&mut wb, doc, l, &f)?;
     }
     // With the Review sheet off, cells keep their original as a note and fields in the fields
-    // sheet; a fixed word has neither, so its original stays through a short Review sheet.
-    let flags: Vec<&model::Flag> =
-        ooxml::review_flags(doc, opts.review).into_iter().filter(|fl| opts.review || matches!(fl.target(), Some(model::Target::Word(..)))).collect();
+    // sheet. A fixed word outside the text sheet has no such place and a page that was not read
+    // has no cell at all, so they stay through a short Review sheet.
+    let flags: Vec<&model::Flag> = ooxml::review_flags(doc, opts.review)
+        .into_iter()
+        .filter(|fl| opts.review || matches!(fl.target(), Some(model::Target::Word(..))) || ooxml::whole_page(fl).is_some())
+        .collect();
     if opts.review || !flags.is_empty() {
         review_sheet(&mut wb, doc, &flags, opts, &f, &refs)?;
     }
@@ -202,24 +205,54 @@ fn summary_line(doc: &Document, l: Lang) -> String {
     format!("{}: {}", model::APP_NAME, reason_text(&doc.summary.match_bar, &args, l))
 }
 
-/// Letters and memos: every printed line of the non-table blocks, in reading order, as
-/// text (never a formula, never "corrected").
+/// Letters and memos: every printed line of the non-table blocks, in reading order, as text
+/// (never a formula, never "corrected"). A line with a word the user fixed shows the fix, is
+/// coloured like a fixed cell and has the original in a note; one with a flagged word is amber.
 fn text_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<(), XlsxError> {
     let ws = wb.add_worksheet();
     ws.set_name(sheet_name(&t("exp_text", l), 1, 1))?;
     ws.set_right_to_left(l == Lang::Ar);
     ws.set_column_width(0, 100)?;
     let mut r = 0u32;
-    for b in doc.blocks.iter().filter(|b| b.kind != model::BlockKind::Table) {
+    let lines = ooxml::block_lines(doc);
+    for (b, printed) in doc.blocks.iter().zip(&lines).filter(|(b, _)| b.kind != model::BlockKind::Table) {
         let bold = matches!(b.kind, model::BlockKind::Letterhead | model::BlockKind::Heading);
-        for line in b.text.split('\n').map(|x| x.trim_end_matches('\r')).filter(|x| !x.trim().is_empty()) {
-            if bold {
-                ws.write_string_with_format(r, 0, line, &f.head)?;
+        for line in printed {
+            let text = ooxml::line_text(line);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let state = if line.iter().any(|p| p.mark == ooxml::Mark::Open) {
+                Some(&f.open)
+            } else if line.iter().any(|p| p.mark == ooxml::Mark::Fixed) {
+                Some(&f.fixed)
             } else {
-                ws.write_string(r, 0, line)?;
+                None
+            };
+            match (bold, state) {
+                (false, None) => ws.write_string(r, 0, &text)?,
+                (true, None) => ws.write_string_with_format(r, 0, &text, &f.head)?,
+                (false, Some(s)) => ws.write_string_with_format(r, 0, &text, s)?,
+                (true, Some(s)) => ws.write_string_with_format(r, 0, &text, &f.head.clone().merge(s))?,
+            };
+            let notes: Vec<String> = line
+                .iter()
+                .flat_map(|p| {
+                    let why = p.flag.map(|i| reason_text(&doc.flags[i].reason, &doc.flags[i].args, l));
+                    let orig = p.original.as_ref().map(|o| format!("{}: {o} \u{2192} {}", t("exp_original", l), p.text));
+                    [why, orig]
+                })
+                .flatten()
+                .collect();
+            if !notes.is_empty() {
+                ws.insert_note(r, 0, &Note::new(notes.join("\n")).set_author(model::APP_NAME))?;
             }
             r += 1;
         }
+    }
+    // A document with no table has no other place for the open count.
+    if doc.tables.is_empty() && doc.summary.open > 0 {
+        ws.write_string(r + 1, 0, summary_line(doc, l))?;
     }
     Ok(())
 }
@@ -287,8 +320,8 @@ fn review_sheet(
     }
     for (i, fl) in flags.iter().enumerate() {
         let r = 3 + i as u32;
-        let (where_, orig, used) = ooxml::review_texts(doc, fl);
-        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).unwrap_or(where_);
+        let (_, orig, used) = ooxml::review_texts(doc, fl);
+        let at = fl.cell.as_deref().and_then(|c| refs.get(c).cloned()).unwrap_or_else(|| ooxml::review_where(fl, l));
         ws.write_string(r, 0, at)?;
         ws.write_string(r, 1, orig)?;
         ws.write_string(r, 2, used)?;

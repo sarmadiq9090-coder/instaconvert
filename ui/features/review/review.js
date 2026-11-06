@@ -55,6 +55,14 @@ function targetOf(f) {
   return c.split("/").length === 3 ? { kind: "cell", ref: c } : { kind: "table", id: c };
 }
 const isCellFlag = (f) => targetOf(f)?.kind === "cell";
+/** The page (0-based) of a flag about a whole page: no target and no crop, its page in the
+ *  arguments (pipe_page_unread, pipe_page_turned, pipe_read_poor…). Otherwise null.
+ *  The same rule as `ooxml::whole_page`. */
+export function wholePage(f) {
+  if (!f || f.cell || f.crop_ref) return null;
+  const p = Number(f.args?.page);
+  return Number.isInteger(p) && p >= 1 ? p - 1 : null;
+}
 /** Info notes (severity "info", doc@1): shown in Review, never open, never a pin, never in F8,
  *  never in the counts or the worst state (the same rule as model `Flag::is_open`). */
 export const isInfo = (f) => f?.severity === "info";
@@ -85,11 +93,13 @@ function notesAt(ref) { return index().noteBy.get(ref) || NONE; }
 const colName = (c) => c.header || reason(`col_${c.role}`);
 
 function absBig(s) { try { const b = BigInt(s || "0"); return b < 0n ? -b : b; } catch { return 0n; } }
-/** Open flags in review order: errors first, then by impact on the total, then document order.
+/** Open flags in review order: an unread page (an error about a whole page) first, it can hide
+ *  any number; then errors, by impact on the total, then document order.
  *  Exported: the export preview numbers its pins the same way. */
 export function orderFlags(d) {
   const o = d.flags.map((f, i) => [f, i]).filter(([f]) => isOpen(f));
-  o.sort(([a, i], [b, j]) => ((a.severity === "error") === (b.severity === "error") ? 0 : a.severity === "error" ? -1 : 1)
+  const rank = (f) => (f.severity !== "error" ? 2 : wholePage(f) !== null ? 0 : 1);
+  o.sort(([a, i], [b, j]) => rank(a) - rank(b)
     || (absBig(b.impact_minor) > absBig(a.impact_minor) ? 1 : absBig(b.impact_minor) < absBig(a.impact_minor) ? -1 : 0) || i - j);
   return o.map(([f]) => f);
 }
@@ -187,7 +197,7 @@ function pageOfFlag(f) {
     if (l) { const tb = doc.tables[l.ti], row = dataRows(tb)[l.ri]; return row.cells.find((c) => c.col === tb.columns[l.ci]?.key)?.crop_ref?.page ?? row.page; }
     return f.crop_ref?.page ?? null;
   }
-  return cropOf(f)?.page ?? null;
+  return cropOf(f)?.page ?? wholePage(f);
 }
 const pinIds = () => new Map(openFlags().map((f, i) => [f.id, i + 1]));
 const hasDocView = () => (doc.blocks?.length || 0) > 0 || (doc.fields?.length || 0) > 0;
@@ -218,7 +228,12 @@ function minorToDec(minor, scale) {
 /** Isolate an LTR run (numbers, dates, codes) inside RTL prose so "-1,000" never reads "1,000-". */
 export const ltr = (v) => `\u2066${v}\u2069`;
 /** Flag reason text with its numeric/date arguments isolated. */
-export const why = (f) => reason(f.reason, Object.fromEntries(Object.entries(f.args || {}).map(([k, v]) => [k, /[\d٠-٩]/.test(v) ? ltr(v) : v])));
+export const why = (f) => reason(f.reason, Object.fromEntries(Object.entries(f.args || {}).map(([k, v]) => [k, k === "slot" ? readerName(v) : /[\d٠-٩]/.test(v) ? ltr(v) : v])));
+/** A reader in words, not by its slot (`slot_*` reasons; `model::reason_text` does the same). */
+function readerName(slot) {
+  const key = `slot_${slot}`, name = reason(key);
+  return name === key ? slot : name;
+}
 /** "1 page" / "{n} pages" (singular when n is 1). */
 const count = (key, k) => (k === 1 ? t(`${key}_1`) : t(key, { n: n(k) }));
 const isZero = (s) => /^-?0+(\.0+)?$/.test(String(s ?? ""));
@@ -378,14 +393,22 @@ function rtlText(text) {
   return true;
 }
 /** Block words in reading order on the scan: line by line (top to bottom), then right to left in
- *  an RTL block, left to right in an LTR one. Independent of the order the page lists them in. */
+ *  an RTL block, left to right in an LTR one. Independent of the order the page lists them in. A
+ *  word joins a line while its centre is within half a height of the line's first word. The
+ *  exports match words the same way (`ooxml::block_lines`): keep the two the same. */
 function readingOrder(wi, words, rtl) {
-  const cy = (w) => w.bbox[1] + w.bbox[3] / 2;
-  return [...wi].sort((a, b) => {
-    const A = words[a], B = words[b];
-    if (Math.abs(cy(A) - cy(B)) >= Math.min(A.bbox[3], B.bbox[3]) / 2) return cy(A) - cy(B);
-    return rtl ? B.bbox[0] - A.bbox[0] : A.bbox[0] - B.bbox[0];
-  });
+  const cy = (i) => words[i].bbox[1] + words[i].bbox[3] / 2;
+  const hh = (i) => words[i].bbox[3];
+  const byY = [...wi].sort((a, b) => cy(a) - cy(b));
+  const out = [];
+  let line = [];
+  const flush = () => { out.push(...line.sort((a, b) => (rtl ? words[b].bbox[0] - words[a].bbox[0] : words[a].bbox[0] - words[b].bbox[0]))); line = []; };
+  for (const i of byY) {
+    if (line.length && cy(i) - cy(line[0]) >= Math.min(hh(line[0]), hh(i)) / 2) flush();
+    line.push(i);
+  }
+  flush();
+  return out;
 }
 
 /** Block text with its flagged words (pin + amber, anchoring the card) and fixed words (final
@@ -534,7 +557,7 @@ function renderGrid() {
         if (notes.length) td.append(h("span", { class: "ni", "aria-label": t("rv_note"), html: icon("info", 12) }));
         if (pinMap.has(ref)) td.append(h("span", { class: "pin" }, n(pinMap.get(ref))));
         const txt = cell?.fix && MONEY.has(col.role) && /^-?\d{4,}(\.\d+)?$/.test(cell.fix.raw) ? money(cell.fix.raw) : shown(cell);
-        if (open.length) td.append(h("span", { class: "fl", html: icon("warning_f", 12) }, " ", txt));
+        if (open.length) td.append(h("span", { class: "fl", html: icon("warning_f", 12) }, h("span", { class: "tx" }, txt)));
         else td.append(txt);
         if (cell?.fix) td.append(origBeside(cell.fix.original, NUMERIC.has(col.role)));
         td.addEventListener("mousedown", (e) => { cardHidden = false; els.tbl.focus({ preventScroll: true }); setFocus({ ti, ri, ci }, e.shiftKey); });
@@ -657,6 +680,15 @@ function drawBoxes() {
   }
   for (const [f, num] of openFlags().map((x, i) => [x, i + 1])) {
     if (isCellFlag(f)) continue;
+    if (wholePage(f) === page) {
+      // The whole page is the flag: its edge, under the cells so they stay clickable, and a pin.
+      const r = document.createElementNS(SVG, "rect");
+      r.setAttribute("x", 0); r.setAttribute("y", 0); r.setAttribute("width", pg?.width || 1000); r.setAttribute("height", pg?.height || 1414);
+      r.setAttribute("class", "pagef");
+      els.svg.prepend(r);
+      pinLayer.push([(pg?.width || 1000) - 14 * unit, 14 * unit, num, sel?.id === f.id]);
+      continue;
+    }
     const cr = cropOf(f);
     if (!cr || cr.page !== page) continue;
     const [x, y, w, hh] = cr.bbox;
@@ -697,6 +729,8 @@ function checksSummary() {
   const tb = doc.tables[0];
   const list = docOnly() ? ["numbers", "dates", "agreement"]
     : ["numbers", "dates", "serials", tb?.shape === "balance" ? "balance" : tb?.shape === "no_total" ? null : "totals", "agreement", "completeness"].filter(Boolean);
+  // Reading problems (an unread page) count as soon as there is one: never "fine" beside them.
+  if (doc.flags.some((f) => f.check === "pipeline" && isOpen(f))) list.push("pipeline");
   const rows = list.map((c) => [c, doc.flags.filter((f) => f.check === c && isOpen(f)).length]);
   rows.sort((a, b) => b[1] - a[1]);
   return rows.slice(0, 3).map(([c, open]) => h("div", { class: open ? "w" : "ok", html: icon(open ? "warning_f" : "checkmark_circle_f") },
@@ -729,15 +763,23 @@ function totalsItems(tb, s, w) {
   return out;
 }
 
+/** Pages the Match bar shows with gaps and all their pins; flagged pages it can pin side by side. */
+const ZIP_ROOM = 40, ZIP_PINS = 8;
+
 function renderMatch() {
   const s = doc.summary, w = worst();
   const pinMap = pins();
   const flagged = new Set();
   for (const ref of pinMap.keys()) { const l = locate(ref); if (l) flagged.add(`${l.ti}/${l.ri}`); }
+  // Pins sit above the page's segment. Too many pages for them to stay apart: only the current
+  // flag's page keeps its pins, and the amber segments still show where the others are.
+  const flaggedPages = doc.pages.filter((pg) => pageFlags(pg.i).length).length;
+  const crowded = doc.pages.length > ZIP_ROOM && flaggedPages > ZIP_PINS;
+  const pinPage = flagPage(currentFlag() || {});
   const segs = doc.pages.map((pg) => {
     const pp = pageFlags(pg.i);
     const sg = h("button", { class: `sg ${pp.length ? "w" : w === "ok" ? "ok" : ""}${pg.i === page ? " cur" : ""}`, title: t("rv_page", { i: n(pg.i + 1), n: n(doc.pages.length) }), "aria-label": t("rv_page", { i: n(pg.i + 1), n: n(doc.pages.length) }), onclick: () => showPage(pg.i) });
-    if (pp.length) sg.append(h("span", { class: "pins" }, ...pp.slice(0, 4).map(([, k]) => h("span", { class: "pin" }, n(k)))));
+    if (pp.length && (!crowded || pg.i === pinPage)) sg.append(h("span", { class: "pins" }, ...pp.slice(0, 4).map(([, k]) => h("span", { class: "pin" }, n(k)))));
     return sg;
   });
   const tb = doc.tables[0];
@@ -748,20 +790,20 @@ function renderMatch() {
   const open = openFlags();
   const cur = currentFlag();
   const ci = cur ? open.findIndex((f) => f.id === cur.id) : -1;
-  const curPage = cur ? (locate(cur.cell)?.ri !== undefined ? dataRows(doc.tables[locate(cur.cell).ti])[locate(cur.cell).ri]?.page : null) : null;
+  const curPage = cur ? flagPage(cur) : null;
   els.match.textContent = "";
   els.match.className = `match ${w}`;
   els.match.append(...[
     h("div", { class: `st ${w}`, html: icon(STATE_ICON[w], 24) }, h("span", {}, stTitle, h("small", {}, stSub))),
     h("div", { class: "track" },
       h("span", { class: "tl" }, h("b", {}, t("rv_match")), " — ", docOnly() ? count("rv_pages", doc.pages.length) : t("rv_match_sub", { ok: n(s.rows - flagged.size), n: n(s.rows), p: count("rv_pages", doc.pages.length) })),
-      h("div", { class: "zip" }, ...segs)),
+      h("div", { class: `zip${doc.pages.length > ZIP_ROOM ? " dense" : ""}` }, ...segs)),
     ...totalsItems(tb, s, w),
     h("div", { class: "checks" }, ...checksSummary()),
     h("div", { class: "next" },
       s.open ? h("button", { class: "btn primary", onclick: () => { cardHidden = false; nextFlag(1); } }, t("rv_next"), " ", h("kbd", {}, "F8"))
         : h("button", { class: "btn primary", onclick: () => emit("export", id) }, t("rv_export"), " ", h("kbd", {}, "Ctrl+E")),
-      h("small", {}, s.open ? (ci >= 0 ? t("rv_next_pos", { i: n(ci + 1), n: n(open.length), p: n((curPage ?? 0) + 1) }) : t("rv_st_left", { n: n(s.open) })) : t("rv_done_cta")))].filter(Boolean));
+      h("small", {}, s.open ? (ci >= 0 ? (curPage === null || curPage === undefined ? t("rv_next_pos_doc", { i: n(ci + 1), n: n(open.length) }) : t("rv_next_pos", { i: n(ci + 1), n: n(open.length), p: n(curPage + 1) })) : t("rv_st_left", { n: n(s.open) })) : t("rv_done_cta")))].filter(Boolean));
 }
 
 // ---------------------------------------------------------------- learned layouts
@@ -844,7 +886,8 @@ function placeFly() {
   const field = fieldOf(fl), word = wordOf(fl);
   const bi = blockOf(fl);
   const tableId = targetOf(fl)?.kind === "table" ? fl.cell : null;
-  const where = cellInfo ? (cellInfo.ri >= 0 ? t("rv_where", { row: n(cellInfo.ri + 1), col: colName(cellInfo.col) }) : t("rv_where_sub", { col: colName(cellInfo.col) }))
+  const onPage = wholePage(fl);
+  const where = onPage !== null ? t("rv_page_flag", { p: n(onPage + 1) }) : cellInfo ? (cellInfo.ri >= 0 ? t("rv_where", { row: n(cellInfo.ri + 1), col: colName(cellInfo.col) }) : t("rv_where_sub", { col: colName(cellInfo.col) }))
     : tableId && doc.tables.find((x) => x.id === tableId)?.printed_total && fl.check === "totals" ? t("rv_printed")
     : field ? fieldLabel(field.key) : word ? (bi >= 0 ? t(`blk_${doc.blocks[bi].kind}`) : t("rv_word")) : bi >= 0 ? t(`blk_${doc.blocks[bi].kind}`) : tableId ? t("rv_table_flag") : t("rv_doc_flag");
   const ptab = tableId ? doc.tables.find((x) => x.id === tableId) : null;
@@ -862,7 +905,7 @@ function placeFly() {
   const scale = val?.t === "money" ? val.scale : 0;
   const acts = h("div", { class: "acts" },
     sugg ? h("button", { class: "btn ok", onclick: () => decide(fl.id, "accept") }, h("span", { html: icon("checkmark") }), " ", t("rv_accept"), " ", h("span", { class: "num" }, sugg), " ", h("kbd", {}, "Enter")) : null,
-    h("button", { class: "btn", onclick: () => decide(fl.id, "keep") }, t("rv_keep"), " ", h("kbd", {}, "Esc")),
+    h("button", { class: "btn", onclick: () => decide(fl.id, "keep") }, t(onPage !== null ? "rv_page_seen" : "rv_keep"), " ", h("kbd", {}, "Esc")),
     editable ? h("button", { class: "btn subtle", onclick: () => startEdit() }, h("span", { html: icon("edit") }), " ", t("rv_edit"), " ", h("kbd", {}, "F2")) : null);
   const evidence = cellInfo || field || word || (bi >= 0 && orig) || cr;
   const fly = h("div", { class: "fly", role: "dialog", "aria-label": t("rv_needs"), "data-flag": fl.id },
@@ -875,7 +918,7 @@ function placeFly() {
         sugg ? h("span", { class: "arrow" }, "↓") : null,
         sugg ? h("span", { class: "k" }, t("rv_suggestion")) : null,
         sugg ? h("span", { class: "v sugg" }, suggEl) : null)) : null,
-    h("div", { class: "why", dir: "auto" }, h("b", {}, t("rv_why")), " ", why(fl), sugg ? null : h("div", { class: "faint" }, t("rv_no_suggestion"))),
+    h("div", { class: "why", dir: "auto" }, h("b", {}, t("rv_why")), " ", why(fl), sugg || onPage !== null ? null : h("div", { class: "faint" }, t("rv_no_suggestion"))),
     fl.impact_minor || fl.confusable?.length ? h("div", { class: "chips" },
       fl.impact_minor ? h("span", { class: "chip warn" }, t("rv_impact", { v: "" }), h("span", { class: "num" }, money(minorToDec(fl.impact_minor, scale)))) : null,
       fl.confusable?.length ? h("span", { class: "chip" }, t("rv_confusable"), " ", ...fl.confusable.map((c) => h("span", { class: "mono cf" }, c))) : null) : null,
@@ -978,6 +1021,7 @@ function noteWhere(f) {
   if (tg?.kind === "cell") { const c = cellOf(f.cell); return c ? t("rv_note_cell", { col: colName(c.col), r: n(c.ri + 1) }) : t("rv_note_table"); }
   if (tg?.kind === "field") return fieldLabel(tg.key);
   if (tg?.kind === "word") return t("rv_word");
+  if (wholePage(f) !== null) return t("rv_page_flag", { p: n(wholePage(f) + 1) });
   return tg ? t("rv_note_table") : t("rv_note_doc");
 }
 const NOTES_SHOWN = 4;
@@ -990,7 +1034,7 @@ function renderNotes() {
   if (!notes.length) return;
   els.notes.append(h("span", { class: "k", html: icon("info", 14) }, " ", count("rv_notes", notes.length)),
     ...notes.slice(0, NOTES_SHOWN).map((f) => h("button", { class: "note", "data-note": f.id, title: why(f),
-      onclick: () => { cardHidden = true; showTarget(f.cell, f.crop_ref); placeFly(); } }, h("b", {}, noteWhere(f)), " — ", h("span", { dir: "auto" }, why(f)))),
+      onclick: () => { cardHidden = true; showTarget(f.cell, f.crop_ref ?? (wholePage(f) !== null ? { page: wholePage(f) } : null)); placeFly(); } }, h("b", {}, noteWhere(f)), " — ", h("span", { dir: "auto" }, why(f)))),
     notes.length > NOTES_SHOWN ? h("span", { class: "more", title: notes.slice(NOTES_SHOWN).map((f) => `${noteWhere(f)} — ${why(f)}`).join("\n") }, t("rv_notes_more", { n: n(notes.length - NOTES_SHOWN) })) : "");
 }
 

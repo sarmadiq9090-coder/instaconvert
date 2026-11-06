@@ -23,8 +23,8 @@ through Claude sessions, with no fixed computer.
 ## What this is
 
 InstaConvert: an offline Windows app that converts PDFs and images (bank statements, ledgers,
-scanned tables, phone photos; Arabic, English, mixed) into Excel/Word/text with **zero silent
-errors on numbers**: every uncertain value is flagged, totals and running balances are reconciled,
+scanned tables, phone photos; Arabic, English, mixed) into Excel, Word, PowerPoint, JPG/PNG page
+images, text and searchable PDF (never CSV) with **zero silent errors on numbers**: every uncertain value is flagged, totals and running balances are reconciled,
 and the original is always shown next to any fix.
 
 ## Frozen names (never rename; they are compatibility contracts)
@@ -44,7 +44,7 @@ from `/api/app/info`).
 crates/   model (contract + traits + registries)  numparse  ooxml  layout  pdf  pipeline
           worker (sandboxed process)  platform  server (axum)  app (instaconvert.exe)
 checks/   one crate per check (numbers dates serials totals balance agreement completeness …)
-exporters/ one crate per format (xlsx docx txt …)
+exporters/ one crate per format (xlsx docx pptx images txt pdf-ocr)
 engines/  one crate per reader (text layer is in pipeline; OCR readers here)
 ui/       index.html main.js core/ (shared)  features/<name>/{feature.json,<name>.js,.css,strings.js}
 bench/    synthetic corpus generator, calibration and held-out gate, accuracy.json
