@@ -697,7 +697,9 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
     let angles: &[u32] = if read_too_little(read_chars(&first), glyphs) {
         &[270, 90, 180]
     } else if mostly_doubtful(&first) {
-        &[180]
+        // A sideways page can read as plenty of doubtful fragments, not too little. With no
+        // table found, nothing says the lines run across the page.
+        if first.tables.is_empty() { &[270, 90, 180] } else { &[180] }
     } else {
         return first;
     };

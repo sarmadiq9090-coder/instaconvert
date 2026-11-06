@@ -12,6 +12,7 @@ const ONLY_WIDE: u8 = 0;
 const NEVER: u8 = 1;
 const ALWAYS: u8 = 2;
 const UPSIDE_DOWN_IS_UPRIGHT: u8 = 3;
+const FRAGMENTS_UNLESS_WIDE: u8 = 4;
 static READS: AtomicU8 = AtomicU8::new(ONLY_WIDE);
 
 struct FakeText;
@@ -31,11 +32,15 @@ impl Engine for FakeText {
         let mode = READS.load(Ordering::SeqCst);
         let reads = match mode {
             NEVER => false,
-            ALWAYS | UPSIDE_DOWN_IS_UPRIGHT => true,
+            ALWAYS | UPSIDE_DOWN_IS_UPRIGHT | FRAGMENTS_UNLESS_WIDE => true,
             _ => g.w > g.h,
         };
         // Upright for this mode: the page's corner mark sits at the bottom right.
-        let sure = mode != UPSIDE_DOWN_IS_UPRIGHT || g.get(g.w - 30, g.h - 30) < 128;
+        let sure = match mode {
+            UPSIDE_DOWN_IS_UPRIGHT => g.get(g.w - 30, g.h - 30) < 128,
+            FRAGMENTS_UNLESS_WIDE => g.w > g.h,
+            _ => true,
+        };
         for j in page.cells {
             let raw = if reads { "synthetic words read from this line of text".to_string() } else { String::new() };
             out.push(j.idx, Read { reader: "fake-text".into(), raw, p_min: if sure { 0.99 } else { 0.3 }, alts: vec![] });
@@ -99,6 +104,14 @@ fn sideways_pages_are_turned_and_unreadable_ones_flagged() {
     let r = reasons(&d);
     assert!(d.flags.iter().any(|f| f.reason == "pipe_page_turned" && f.args.get("turn").is_some_and(|t| t == "180")), "{r:?}");
     assert!(images[0].get_pixel(images[0].width() - 30, images[0].height() - 30).0[0] < 128, "the page used is the turned one");
+
+    // Sideways, but read as plenty of doubtful fragments, so not "too little": still turned the
+    // right way, not only tried upside down.
+    READS.store(FRAGMENTS_UNLESS_WIDE, Ordering::SeqCst);
+    let (d, images) = convert_one(sideways_page());
+    let r = reasons(&d);
+    assert!(images[0].width() > images[0].height(), "the page used is the turned one: {r:?}");
+    assert!(d.flags.iter().any(|f| f.reason == "pipe_page_turned" && f.args.get("turn").is_some_and(|t| t == "270" || t == "90")), "{r:?}");
 
     READS.store(ALWAYS, Ordering::SeqCst);
     let (d, images) = convert_one(sideways_page());
