@@ -100,3 +100,18 @@ fn a_page_flag_stays_listed_and_says_its_page() {
     assert!(!s.contains("NumB"), "{s}");
     assert!(!s.lines().any(|l| l.starts_with("Page 1\t")), "a note needs nothing from the user: {s}");
 }
+
+/// A page the user looked at says so: nothing was read there, so no original was kept.
+#[test]
+fn a_checked_page_is_not_an_original_kept() {
+    let mut d = doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["25,000"]])]);
+    let mut f = Flag::new("pipeline", "pipe_page_unread").arg("page", 3);
+    f.id = "f0".into();
+    d.flags = vec![f];
+    model::apply_decision(&mut d, "f0", model::Decision::Keep).unwrap();
+    let mut out = Vec::new();
+    exporter_txt::Txt.export(&d, &ExportOpts { lang: Lang::En, review: true, images: None }, &mut out).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    let row = s.lines().find(|l| l.starts_with("Page 3\t")).unwrap_or_default();
+    assert!(row.ends_with("Checked by the user"), "{s}");
+}

@@ -18,6 +18,7 @@ static FIELD_REASONS: &[Reason] = &[
     Reason { key: "exp_text", ar: "النص", en: "Text" },
     Reason { key: "exp_field", ar: "الحقل", en: "Field" },
     Reason { key: "exp_where", ar: "الموضع", en: "Where" },
+    Reason { key: "exp_checked", ar: "راجعها المستخدم", en: "Checked by the user" },
     Reason { key: "exp_at_page", ar: "الصفحة {p}", en: "Page {p}" },
     Reason { key: "exp_at_row", ar: "الصفحة {p}، الصف {r}", en: "Page {p}, row {r}" },
     Reason { key: "exp_at_word", ar: "كلمة في الصفحة {p}", en: "Word on page {p}" },
@@ -98,7 +99,14 @@ pub fn runs(s: &str) -> Vec<(bool, String)> {
 /// The Status column of a Review row: "Note / ملاحظة" for an info note (never a
 /// decision to make), else the decision ("no decision", accepted, kept, edited).
 pub fn status_label(f: &model::Flag, l: model::Lang) -> String {
-    let key = if f.severity == model::Severity::Info { "exp_note" } else { model::status_key(&f.status) };
+    let key = if f.severity == model::Severity::Info {
+        "exp_note"
+    } else if f.status == model::FlagStatus::Kept && whole_page(f).is_some() {
+        // Nothing was read there, so no original was kept: the user looked at the page.
+        "exp_checked"
+    } else {
+        model::status_key(&f.status)
+    };
     model::walk::t(key, l)
 }
 

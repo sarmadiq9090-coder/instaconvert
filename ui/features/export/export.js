@@ -102,7 +102,7 @@ function preview(doc) {
     const onPage = wholePage(f);
     const where = ci ? t("ex_pv_loc", { p: n(ci.row.page + 1), r: n(ci.ri + 1) }) : field ? fieldLabel(field.key) : word ? t("ex_pv_word", { p: n(wp + 1) }) : f.cell ? t("ex_pv_table") : onPage !== null ? t("ex_pv_page", { p: n(onPage + 1) }) : t("ex_pv_doc");
     const note = isInfo(f);
-    const dec = note ? t("ex_dec_note") : t(`ex_dec_${f.status}`);
+    const dec = note ? t("ex_dec_note") : onPage !== null && f.status === "kept" ? t("ex_dec_checked") : t(`ex_dec_${f.status}`);
     body.append(h("tr", { class: note ? "note" : "" },
       h("td", { class: "c" }, note ? h("span", { class: "pin info", "aria-label": dec, html: icon("info", 12) }) : pinNo ? h("span", { class: "pin" }, n(pinNo)) : h("span", { class: "pin ok", html: icon("checkmark", 12) })),
       h("td", {}, where),
@@ -173,8 +173,10 @@ export async function openExport(id) {
         reviewSw.setAttribute("aria-checked", String(on));
         reviewSw.classList.toggle("on", on);
         reviewSw.disabled = !hasReview;
-        reviewRow.classList.toggle("off", !hasReview);
-        reviewT.textContent = t(CROP_FMTS.has(fmt) || !hasReview ? "ex_opt_review" : "ex_opt_review_plain");
+        // The PDF's list of fixes is always there when something was fixed: nothing to switch.
+        reviewSw.style.display = fmt === "pdf" ? "none" : "";
+        reviewRow.classList.toggle("off", !hasReview && fmt !== "pdf");
+        reviewT.textContent = t(fmt !== "pdf" && (CROP_FMTS.has(fmt) || !hasReview) ? "ex_opt_review" : "ex_opt_review_plain");
         reviewD.textContent = t(fmt === "pdf" ? "ex_opt_review_pdf" : !hasReview ? "ex_opt_review_na" : !review ? "ex_opt_review_off" : CROP_FMTS.has(fmt) ? "ex_opt_review_d" : "ex_opt_review_plain_d");
         previewCol.hidden = !hasReview;
         cols.classList.toggle("single", !hasReview);
