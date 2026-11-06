@@ -2507,6 +2507,7 @@ dependencies = [
  "model",
  "models",
  "ort",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

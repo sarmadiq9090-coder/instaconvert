@@ -156,6 +156,51 @@ pub struct ProbeReport {
     /// Engine id and whether it is available here.
     #[serde(default)]
     pub readers: Vec<(String, bool)>,
+    /// Each C++ runtime DLL with the full path it was really loaded from, after ONNX Runtime.
+    #[serde(default)]
+    pub vc_runtime: Vec<(String, Option<String>)>,
+    /// What became of the folder the parent named (`ocr_common::vc_preload_state`).
+    #[serde(default)]
+    pub vc_preload: Option<String>,
+    /// This process's own package identity, if it has one.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+pub use ocr_common::VC_RUNTIME_DLLS;
+
+/// Where a C++ runtime DLL came from. In a package, only the framework says a clean PC works:
+/// this PC's System32 is what a clean PC does not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VcSource {
+    Framework,
+    System32,
+    Elsewhere,
+    NotLoaded,
+}
+
+impl VcSource {
+    pub fn of(path: Option<&str>) -> Self {
+        let Some(p) = path.map(str::to_ascii_lowercase) else { return Self::NotLoaded };
+        let parent = p.rsplit_once('\\').map_or("", |(d, _)| d);
+        if p.contains("\\windowsapps\\microsoft.vclibs.140.00.uwpdesktop_") {
+            Self::Framework
+        } else if parent.ends_with("\\system32") {
+            Self::System32
+        } else {
+            Self::Elsewhere
+        }
+    }
+
+    /// As `--selftest` says it; `packaging/msix/test-install.ps1` looks for the first.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Framework => "from the VCLibs framework",
+            Self::System32 => "from System32",
+            Self::Elsewhere => "from an unexpected folder",
+            Self::NotLoaded => "not loaded",
+        }
+    }
 }
 
 impl ProbeReport {
@@ -201,6 +246,9 @@ fn run_probe(p: &Probe) -> ProbeReport {
             Err(e) => e,
         });
         report.readers = model::ENGINES.iter().map(|e| (e.id().to_string(), e.available())).collect();
+        report.vc_runtime = ocr_common::vc_runtime_paths();
+        report.vc_preload = Some(ocr_common::vc_preload_state().to_string());
+        report.package = platform::store::package_full_name().map(str::to_string);
     }
     report
 }
@@ -217,7 +265,7 @@ pub enum Response {
         detail: String,
     },
     Probe {
-        report: ProbeReport,
+        report: Box<ProbeReport>,
     },
     /// A streaming event before the final answer.
     Progress {
@@ -470,12 +518,18 @@ fn account_for_pages(doc: &Document, pages: u32, images: u32) -> Result<(), (Str
 fn refuse_unread(doc: &Document, ink: &[bool]) -> Result<(), (String, String)> {
     if let Some(f) = doc.flags.iter().find(|f| f.reason == "pipe_engine_missing") {
         let arg = |k: &str| f.args.get(k).map_or("?", String::as_str);
-        return Err(("no_engine".into(), format!("reader {} is not available (page {})", arg("slot"), arg("page"))));
+        let detail = format!("reader {} is not available (page {})", arg("slot"), arg("page"));
+        return Err((engine_missing_code(ocr_common::vc_runtime_missing()).into(), detail));
     }
     if !(0..ink.len()).any(|i| page_has_content(doc, i as u32)) {
         return Err(("no_text_read".into(), "nothing was read from the document".into()));
     }
     Ok(())
+}
+
+/// A missing reader's error code: reinstalling the app does not bring back Microsoft's runtime.
+fn engine_missing_code(vc_runtime_missing: bool) -> &'static str {
+    if vc_runtime_missing { "no_vc_runtime" } else { "no_engine" }
 }
 
 /// The same judgement for the parent, on a document it was given with `keep_unread`.
@@ -609,7 +663,7 @@ fn serve(input: &mut impl Read, out: &mut impl Write, lib_dir: &Path, limit: pdf
     let Ok(req) = serde_json::from_slice::<Request>(&buf[..nl]) else { return 2 };
     let bytes = &buf[nl + 1..];
     if let Some(p) = &req.probe {
-        let r = Response::Probe { report: run_probe(p) };
+        let r = Response::Probe { report: Box::new(run_probe(p)) };
         let _ = frame(out, &serde_json::to_vec(&r).unwrap_or_default());
         let _ = out.flush();
         return 0;
@@ -643,6 +697,19 @@ fn serve(input: &mut impl Read, out: &mut impl Write, lib_dir: &Path, limit: pdf
 }
 
 static READ_DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+static VC_RUNTIME_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// The folder the worker loads the C++ runtime from. Normally left unset: a package's worker then
+/// gets its framework package's folder and any other worker none (the Redistributable, in
+/// System32). Nothing is granted for it: Windows lets every AppContainer read a package's folder
+/// (`ALL APPLICATION PACKAGES`), so no capability is needed either.
+pub fn set_vc_runtime_dir(dir: Option<PathBuf>) {
+    let _ = VC_RUNTIME_DIR.set(dir);
+}
+
+fn vc_runtime_dir() -> Option<&'static PathBuf> {
+    VC_RUNTIME_DIR.get_or_init(|| platform::store::is_packaged().then(platform::store::vc_framework_dir).flatten()).as_ref()
+}
 
 /// Folders the sandboxed worker may read (e.g. the models folder). Set once at start-up.
 pub fn set_read_dirs(dirs: Vec<PathBuf>) {
@@ -787,7 +854,10 @@ fn run_child(
             dirs.push(d);
         }
     }
-    let env = [("INSTACONVERT_MODELS_DIR", models::download_dir().into_os_string())];
+    let mut env = vec![("INSTACONVERT_MODELS_DIR", models::download_dir().into_os_string())];
+    if let Some(d) = vc_runtime_dir() {
+        env.push((ocr_common::VC_RUNTIME_DIR_ENV, d.clone().into_os_string()));
+    }
     let spec =
         platform::sandbox::Spec { exe, args: &[ARG], env: &env, memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
     let max_pages = pages_bound(bytes);
@@ -951,7 +1021,7 @@ pub fn probe_in_child(exe: &Path, probe: Probe) -> Result<(platform::sandbox::Le
     let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: Some(probe), keep_unread: false };
     let (frames, level) = run_child(exe, &req, &[], &mut |_| {}, &Cancel::default())?;
     match serde_json::from_slice::<Response>(&frames[0]) {
-        Ok(Response::Probe { report }) => Ok((level, report)),
+        Ok(Response::Probe { report }) => Ok((level, *report)),
         _ => Err(("internal".into(), "not a probe answer".into())),
     }
 }
@@ -964,6 +1034,27 @@ pub fn probe_here(probe: &Probe) -> ProbeReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_cpp_runtime_has_its_own_error_code() {
+        assert_eq!(engine_missing_code(true), "no_vc_runtime");
+        assert_eq!(engine_missing_code(false), "no_engine");
+    }
+
+    #[test]
+    fn where_a_runtime_dll_came_from() {
+        let of = |p: &str| VcSource::of(Some(p));
+        assert_eq!(
+            of(r"C:\Program Files\WindowsApps\Microsoft.VCLibs.140.00.UWPDesktop_14.0.33728.0_x64__8wekyb3d8bbwe\vcruntime140.dll"),
+            VcSource::Framework
+        );
+        assert_eq!(of(r"D:\WindowsApps\microsoft.vclibs.140.00.uwpdesktop_14.0.33728.0_x64__8wekyb3d8bbwe\MSVCP140.dll"), VcSource::Framework);
+        assert_eq!(of(r"C:\Windows\System32\VCRUNTIME140.dll"), VcSource::System32);
+        // Not the framework for desktop apps, and not System32: neither is the clean-PC case.
+        assert_eq!(of(r"C:\Program Files\WindowsApps\Microsoft.VCLibs.140.00_14.0.33519.0_x64__8wekyb3d8bbwe\vcruntime140.dll"), VcSource::Elsewhere);
+        assert_eq!(of(r"C:\app\vcruntime140.dll"), VcSource::Elsewhere);
+        assert_eq!(VcSource::of(None), VcSource::NotLoaded);
+    }
 
     fn frame_bytes(b: &[u8]) -> Vec<u8> {
         let mut v = (b.len() as u32).to_le_bytes().to_vec();

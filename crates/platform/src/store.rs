@@ -40,6 +40,67 @@ pub fn family_from_full_name(full: &str) -> Option<String> {
     }
 }
 
+/// The package family of Microsoft's C++ runtime for packaged desktop apps
+/// (`PackageDependency` in `packaging/msix/AppxManifest.xml`).
+pub const VC_FRAMEWORK_FAMILY: &str = "Microsoft.VCLibs.140.00.UWPDesktop_8wekyb3d8bbwe";
+
+/// The newest of `full_names` (`Name_Version_Arch_ResourceId_PublisherId`) for CPU `arch`.
+pub fn newest_package<'a>(full_names: &[&'a str], arch: &str) -> Option<&'a str> {
+    let version = |full: &str| -> Option<Vec<u32>> {
+        let parts: Vec<&str> = full.split('_').collect();
+        let [_, v, a, _, _] = parts.as_slice() else { return None };
+        if !a.eq_ignore_ascii_case(arch) {
+            return None;
+        }
+        v.split('.').map(|n| n.parse().ok()).collect()
+    };
+    full_names.iter().filter_map(|f| Some((version(f)?, *f))).max_by(|a, b| a.0.cmp(&b.0)).map(|(_, f)| f)
+}
+
+/// The folder of the newest C++ runtime framework package installed for this user, for this CPU.
+pub fn vc_framework_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else if cfg!(target_arch = "x86") {
+            "x86"
+        } else {
+            "x64"
+        };
+        let family: Vec<u16> = VC_FRAMEWORK_FAMILY.encode_utf16().chain(std::iter::once(0)).collect();
+        let (mut count, mut len) = (0u32, 0u32);
+        // SAFETY: the lengths are asked for first, and the buffers then have what was asked for.
+        unsafe {
+            let first = GetPackagesByPackageFamily(family.as_ptr(), &mut count, std::ptr::null_mut(), &mut len, std::ptr::null_mut()) as i32;
+            if !packaged_from_status(first) || count == 0 {
+                return None;
+            }
+            let mut names = vec![std::ptr::null_mut::<u16>(); count as usize];
+            let mut buf = vec![0u16; len as usize];
+            if GetPackagesByPackageFamily(family.as_ptr(), &mut count, names.as_mut_ptr(), &mut len, buf.as_mut_ptr()) as i32 != ERROR_SUCCESS {
+                return None;
+            }
+            let owned: Vec<String> = buf.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect();
+            let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let full: Vec<u16> = newest_package(&refs, arch)?.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut n = 0u32;
+            if !packaged_from_status(GetPackagePathByFullName(full.as_ptr(), &mut n, std::ptr::null_mut()) as i32) {
+                return None;
+            }
+            let mut path = vec![0u16; n as usize];
+            if GetPackagePathByFullName(full.as_ptr(), &mut n, path.as_mut_ptr()) as i32 != ERROR_SUCCESS {
+                return None;
+            }
+            path.truncate(path.iter().position(|c| *c == 0).unwrap_or(path.len()));
+            Some(String::from_utf16_lossy(&path).into())
+        }
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// The package's private data folder for `family`.
 pub fn virtualized_data_dir(local_app_data: &str, family: &str) -> String {
     format!("{}\\Packages\\{family}\\LocalCache\\Local\\{}", local_app_data.trim_end_matches(['\\', '/']), model::ids::DATA_DIR)
@@ -206,6 +267,20 @@ pub fn launched_by_startup_task() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_framework_for_this_cpu() {
+        let names = [
+            "Microsoft.VCLibs.140.00.UWPDesktop_14.0.33728.0_x86__8wekyb3d8bbwe",
+            "Microsoft.VCLibs.140.00.UWPDesktop_14.0.9000.0_x64__8wekyb3d8bbwe",
+            "Microsoft.VCLibs.140.00.UWPDesktop_14.0.33728.0_x64__8wekyb3d8bbwe",
+            "not a package name",
+        ];
+        // By number: 33728 is newer than 9000, as text it would not be.
+        assert_eq!(newest_package(&names, "x64"), Some(names[2]));
+        assert_eq!(newest_package(&names, "x86"), Some(names[0]));
+        assert_eq!(newest_package(&names, "arm64"), None);
+    }
 
     #[test]
     fn package_names_and_data_folder() {

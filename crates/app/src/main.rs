@@ -449,6 +449,7 @@ fn readers_test(exe: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
     for e in model::ENGINES.iter() {
         say(r.readers.iter().any(|(id, ok)| id == e.id() && *ok), &format!("engine {}", e.id()));
     }
+    vc_runtime_test(&r, say);
     // In a package the first folder searched must be the one that holds them.
     let folder = exe_dir().join("models").display().to_string().to_lowercase();
     for (name, path) in &r.models {
@@ -457,6 +458,29 @@ fn readers_test(exe: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
             say(found.to_lowercase().starts_with(&folder), &format!("worker finds {name} in the package: {found}"));
         } else {
             println!("info worker finds {name}: {found}");
+        }
+    }
+}
+
+/// Where the worker's C++ runtime really came from, asked after ONNX Runtime loaded. In a package
+/// this tells the truth on any PC: a framework path means a clean PC works too, and a System32
+/// path means the worker found only what a clean PC does not have.
+fn vc_runtime_test(r: &worker::ProbeReport, say: &mut impl FnMut(bool, &str)) {
+    use worker::VcSource;
+    if !cfg!(windows) {
+        return;
+    }
+    let packaged = platform::store::is_packaged();
+    println!("info worker package identity: {}", r.package.as_deref().unwrap_or("none"));
+    println!("info worker VC runtime preload: {}", r.vc_preload.as_deref().unwrap_or("no answer"));
+    for name in worker::VC_RUNTIME_DLLS {
+        let path = r.vc_runtime.iter().find(|(n, _)| n == name).and_then(|(_, p)| p.as_deref());
+        let source = VcSource::of(path);
+        let line = format!("worker VC runtime {name} {}: {}", source.label(), path.unwrap_or("-"));
+        if packaged {
+            say(source == VcSource::Framework, &line);
+        } else {
+            println!("info {line}");
         }
     }
 }

@@ -100,7 +100,7 @@ impl Drop for JobGuard {
 /// Plain: `{id, doc}`. Streaming (`application/x-ndjson`, one JSON per line):
 /// `{ev:"start",pages,job}`, `{ev:"page",i,columns,rows,flags}`…, then
 /// `{ev:"done",id,doc}` or `{ev:"error",error}` (`error`: password, unsupported,
-/// corrupt, too_big, no_pdfium, sandbox, cancelled, internal).
+/// corrupt, too_big, no_pdfium, no_engine, no_vc_runtime, no_text_read, sandbox, cancelled, internal).
 async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers: HeaderMap, body: Bytes) -> Response {
     if body.is_empty() {
         return err(StatusCode::BAD_REQUEST, "empty");

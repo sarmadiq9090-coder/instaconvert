@@ -42,6 +42,156 @@ pub fn runtime_candidates() -> Vec<PathBuf> {
     v
 }
 
+/// The C++ runtime DLLs `onnxruntime.dll` imports (`packaging/msix/imports-allowed.json`), each
+/// after the ones it needs. Not ours to ship: the package gets them from Microsoft's framework
+/// package, a portable install from the Microsoft Visual C++ Redistributable.
+pub const VC_RUNTIME_DLLS: [&str; 4] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"];
+
+/// Set by the parent for the sandboxed worker in a package: the framework package's folder, to
+/// load [`VC_RUNTIME_DLLS`] from by full path. A process in its own AppContainer may not have
+/// the package's dependency graph on its DLL search path.
+pub const VC_RUNTIME_DIR_ENV: &str = "INSTACONVERT_VC_RUNTIME_DIR";
+
+const ERROR_MOD_NOT_FOUND: u32 = 126;
+const ERROR_PROC_NOT_FOUND: u32 = 127;
+
+/// Why Windows would not load `onnxruntime.dll`, although the file is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadFailure {
+    /// The Microsoft Visual C++ Redistributable is missing or too old.
+    VcRuntime {
+        code: u32,
+        missing: Vec<String>,
+    },
+    Other {
+        code: u32,
+    },
+}
+
+impl std::fmt::Display for LoadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::VcRuntime { code, missing } if missing.is_empty() => write!(f, "the Microsoft Visual C++ Redistributable is too old (Windows error {code})"),
+            Self::VcRuntime { code, missing } => {
+                write!(f, "the Microsoft Visual C++ Redistributable is missing: {} (Windows error {code})", missing.join(", "))
+            }
+            Self::Other { code } => write!(f, "Windows error {code}"),
+        }
+    }
+}
+
+/// `LoadLibrary`'s error on a file that exists, and which of [`VC_RUNTIME_DLLS`] do not load by
+/// themselves. 126 is a dependency not found: the runtime only if one of its DLLs is what is
+/// gone (the other imports are Windows' own). 127 is an entry point not found in a DLL that did
+/// load: an old runtime, since Windows' own DLLs carry what a supported Windows needs.
+pub fn classify_load_failure(code: u32, missing: Vec<String>) -> LoadFailure {
+    match code {
+        ERROR_MOD_NOT_FOUND if !missing.is_empty() => LoadFailure::VcRuntime { code, missing },
+        ERROR_PROC_NOT_FOUND => LoadFailure::VcRuntime { code, missing },
+        _ => LoadFailure::Other { code },
+    }
+}
+
+/// Whether this process found the C++ runtime missing when it tried to load ONNX Runtime: what
+/// tells the user to install it, instead of to reinstall the app.
+static VC_RUNTIME_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn vc_runtime_missing() -> bool {
+    VC_RUNTIME_MISSING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What became of [`VC_RUNTIME_DIR_ENV`]: "not asked", "ok" or what failed.
+static VC_PRELOAD: OnceLock<String> = OnceLock::new();
+
+pub fn vc_preload_state() -> &'static str {
+    VC_PRELOAD.get().map_or("not tried", String::as_str)
+}
+
+/// Windows' own loader, for what ONNX Runtime needs. Everything else about the runtime goes
+/// through `ort`.
+#[cfg(windows)]
+mod native {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{GetLastError, HMODULE};
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// The module stays loaded on success. `flags` 0 searches as `ort`'s own load will.
+    fn load(name: &std::ffi::OsStr, flags: u32) -> Result<HMODULE, u32> {
+        let w = wide(name);
+        // SAFETY: a NUL-terminated string, no file handle (the second argument must be null).
+        let h = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), flags) };
+        if h.is_null() { Err(unsafe { GetLastError() }) } else { Ok(h) }
+    }
+
+    /// Would Windows load the library at `path`? `Err` says why not, naming what of `needed` is gone.
+    pub fn load_check(path: &Path, needed: &[&str]) -> Result<(), super::LoadFailure> {
+        let code = match load(path.as_os_str(), 0) {
+            Ok(_) => return Ok(()),
+            Err(c) => c,
+        };
+        let missing = if code == super::ERROR_MOD_NOT_FOUND {
+            needed.iter().filter(|n| load(n.as_ref(), 0).is_err()).map(|n| n.to_string()).collect()
+        } else {
+            Vec::new()
+        };
+        Err(super::classify_load_failure(code, missing))
+    }
+
+    /// Load `names` from `dir` by full path. Windows looks in the list of loaded modules before
+    /// any folder, so the libraries that import them bind to these.
+    pub fn preload(dir: &Path, names: &[&str]) -> Result<(), String> {
+        for n in names {
+            let p = dir.join(n);
+            load(p.as_os_str(), LOAD_WITH_ALTERED_SEARCH_PATH).map_err(|c| format!("{}: Windows error {c}", p.display()))?;
+        }
+        Ok(())
+    }
+
+    /// The full path a loaded module really came from.
+    pub fn module_path(name: &str) -> Option<String> {
+        let w = wide(name.as_ref());
+        // SAFETY: a NUL-terminated string; the buffer's length is passed with it.
+        unsafe {
+            let h = GetModuleHandleW(w.as_ptr());
+            if h.is_null() {
+                return None;
+            }
+            let mut buf = vec![0u16; 32 * 1024];
+            let n = GetModuleFileNameW(h, buf.as_mut_ptr(), buf.len() as u32) as usize;
+            (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
+        }
+    }
+}
+
+/// Each of [`VC_RUNTIME_DLLS`] with the full path it was really loaded from in this process, if
+/// it is loaded. Ask after [`runtime`].
+pub fn vc_runtime_paths() -> Vec<(String, Option<String>)> {
+    #[cfg(windows)]
+    return VC_RUNTIME_DLLS.iter().map(|n| (n.to_string(), native::module_path(n))).collect();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Before ONNX Runtime: the runtime DLLs from the folder the parent named, if it named one.
+fn preload_vc_runtime() {
+    let state = match std::env::var_os(VC_RUNTIME_DIR_ENV) {
+        None => "not asked".to_string(),
+        #[cfg(windows)]
+        Some(d) => match native::preload(std::path::Path::new(&d), &VC_RUNTIME_DLLS) {
+            Ok(()) => "ok".to_string(),
+            Err(e) => e,
+        },
+        #[cfg(not(windows))]
+        Some(_) => "not on this OS".to_string(),
+    };
+    let _ = VC_PRELOAD.set(state);
+}
+
 /// Load the runtime once. `Err` (cached) when no library is found or it fails to load;
 /// engines then report `available() == false` and the pipeline flags instead of guessing.
 pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
@@ -49,6 +199,13 @@ pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
         let Some(p) = runtime_candidates().into_iter().find(|p| p.is_file()) else {
             return Err("ONNX Runtime library not found".into());
         };
+        preload_vc_runtime();
+        // `ort` keeps only a sentence of LoadLibrary's error: ask Windows first, the same way.
+        #[cfg(windows)]
+        if let Err(e) = native::load_check(&p, &VC_RUNTIME_DLLS) {
+            VC_RUNTIME_MISSING.store(matches!(e, LoadFailure::VcRuntime { .. }), std::sync::atomic::Ordering::Relaxed);
+            return Err(format!("{}: {e}", p.display()));
+        }
         let b = ort::init_from(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         b.with_name("instaconvert").build().map_err(|e| e.to_string())
     })
@@ -689,6 +846,43 @@ pub fn numeric_char(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_dependency_is_the_runtime_only_if_a_runtime_dll_is_gone() {
+        let missing = || vec!["vcruntime140_1.dll".to_string()];
+        let f = classify_load_failure(126, missing());
+        assert_eq!(f, LoadFailure::VcRuntime { code: 126, missing: missing() });
+        assert!(f.to_string().contains("Microsoft Visual C++ Redistributable") && f.to_string().contains("vcruntime140_1.dll"), "{f}");
+        // Dependency not found, but the runtime loads: something else is gone.
+        assert_eq!(classify_load_failure(126, vec![]), LoadFailure::Other { code: 126 });
+        // An entry point not found: a runtime too old for this ONNX Runtime.
+        assert!(classify_load_failure(127, vec![]).to_string().contains("too old"));
+        // Denied, or not a Windows library for this CPU: a reinstall, not the Redistributable.
+        assert_eq!(classify_load_failure(5, missing()), LoadFailure::Other { code: 5 });
+        assert_eq!(classify_load_failure(193, vec![]), LoadFailure::Other { code: 193 });
+    }
+
+    /// The real shape on a real Windows: a copy of `onnxruntime.dll` whose import of the C++
+    /// runtime names a DLL no PC has. LoadLibrary says 126, as on a PC without the runtime.
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_a_missing_runtime_dll_as_error_126() {
+        let Some(ort) = runtime_candidates().into_iter().find(|p| p.is_file()) else {
+            eprintln!("skipped: no onnxruntime.dll on this PC");
+            return;
+        };
+        let mut pe = std::fs::read(&ort).unwrap();
+        let (from, to): (&[u8], &[u8]) = (b"MSVCP140_1.dll\0", b"NOSUCHP140.dll\0");
+        let at = pe.windows(from.len()).position(|w| w.eq_ignore_ascii_case(from)).expect("onnxruntime.dll imports MSVCP140_1");
+        pe[at..at + to.len()].copy_from_slice(to);
+        let dir = std::env::temp_dir().join(format!("ic-vc-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("onnxruntime-no-vc.dll");
+        std::fs::write(&copy, pe).unwrap();
+        let r = native::load_check(&copy, &["NOSUCHP140.dll"]);
+        assert_eq!(r, Err(LoadFailure::VcRuntime { code: 126, missing: vec!["NOSUCHP140.dll".into()] }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn frames(rows: &[&[f32]]) -> (Vec<f32>, usize, usize) {
         let c = rows[0].len();

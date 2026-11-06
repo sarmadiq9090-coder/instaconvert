@@ -98,6 +98,13 @@ fn the_worker_reports_its_readers_from_inside_the_sandbox() {
         assert_eq!(r.runtime.as_deref(), Some("ok"), "{r:?}");
         assert!(r.readers.iter().filter(|(id, _)| id != "indic-knn").all(|(_, ok)| *ok), "{r:?}");
         assert!(r.models.iter().all(|(_, p)| p.is_some()), "{r:?}");
+        // Not packaged: nothing was asked of the framework, and the report says where each came from.
+        #[cfg(windows)]
+        {
+            assert_eq!(r.vc_preload.as_deref(), Some("not asked"), "{r:?}");
+            assert_eq!(r.vc_runtime.len(), worker::VC_RUNTIME_DLLS.len(), "{r:?}");
+            assert!(r.vc_runtime.iter().all(|(_, p)| worker::VcSource::of(p.as_deref()) != worker::VcSource::NotLoaded), "{r:?}");
+        }
     }
 }
 

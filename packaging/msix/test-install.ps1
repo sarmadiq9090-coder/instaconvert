@@ -1,10 +1,14 @@
 # Installs the MSIX on a real Windows machine (msix.yml) and checks Store mode:
 #   - signs COPIES with a throwaway self-signed certificate (the Store signs the real one);
+#   - needs Microsoft's VCLibs framework (AppxManifest.xml, PackageDependency): already on the PC,
+#     or given with -Dependency, or found where Visual Studio keeps it; the Store installs it for
+#     real users, but Add-AppxPackage does not, and this script downloads nothing;
 #   - installs -Package, runs `instaconvert.exe --selftest` through the package's alias
 #     (inside the package): Store build (updater compiled out), data in the package
 #     LocalCache, AppContainer sandbox (no socket / file / process), shell DLL present,
 #     StartupTask present and OFF, every reader usable from inside the sandbox out of the
-#     package's models folder, which the worker cannot write to, and a synthetic scan read;
+#     package's models folder, which the worker cannot write to, a synthetic scan read, and the
+#     worker's four VC runtime DLLs really loaded from the framework package, not System32;
 #   - starts the app like the Start menu does and checks it stays up, that WebView2 started
 #     with InPrivate on (the window itself: see the note at that step), writes only to its
 #     private folder and leaves no crash report;
@@ -16,7 +20,9 @@ param(
     [Parameter(Mandatory)][string]$Package,
     [string]$Upgrade = '',
     [Parameter(Mandatory)][string]$Name,
-    [Parameter(Mandatory)][string]$Publisher
+    [Parameter(Mandatory)][string]$Publisher,
+    # Microsoft.VCLibs.x64.14.00.Desktop.appx, when the framework is not on this PC.
+    [string]$Dependency = ''
 )
 $ErrorActionPreference = 'Stop'
 $failed = $false
@@ -47,6 +53,40 @@ function Sign-Copy([string]$Source, [string]$Tag) {
     return [string]$signed
 }
 
+# The framework the manifest depends on, and the file to install it from if this PC has none.
+$vclibs = 'Microsoft.VCLibs.140.00.UWPDesktop'
+$vclibsFile = 'Microsoft.VCLibs.x64.14.00.Desktop.appx'
+function Find-Dependency {
+    if ($Dependency) {
+        if (-not (Test-Path -LiteralPath $Dependency)) { throw "-Dependency $Dependency does not exist" }
+        return [string]$Dependency
+    }
+    # Where Visual Studio's UWP tools keep it (Microsoft's C++ Runtime packages page).
+    $sdk = Join-Path ${env:ProgramFiles(x86)} "Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\Appx\Retail\x64\$vclibsFile"
+    if (Test-Path -LiteralPath $sdk) { return [string]$sdk }
+    return ''
+}
+function Add-First([string]$Path) {
+    $dep = Find-Dependency
+    try {
+        if ($dep) {
+            Write-Host "framework file for -DependencyPath: $dep"
+            Add-AppxPackage -Path $Path -DependencyPath $dep
+        } else {
+            Add-AppxPackage -Path $Path
+        }
+    } catch {
+        $m = $_.Exception.Message
+        if ($m -match 'VCLibs|0x80073CF3') {
+            $have = @(Get-AppxPackage -Name $vclibs | ForEach-Object { "$($_.Version) $($_.Architecture)" }) -join ', '
+            Write-Host "::error::The package needs Microsoft's framework $vclibs (see MinVersion in AppxManifest.xml). On this PC: $(if ($have) { $have } else { 'none' })."
+            Write-Host "Install it, then run this again: Add-AppxPackage -Path $vclibsFile"
+            Write-Host "or pass the file: -Dependency <path to $vclibsFile>. Microsoft's links: https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx (file) and https://learn.microsoft.com/en-us/troubleshoot/developer/visualstudio/cpp/libraries/c-runtime-packages-desktop-bridge (the package)."
+        }
+        throw
+    }
+}
+
 $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\instaconvert.exe'
 function Run-Alias([string[]]$ArgList, [string]$Tag) {
     # Returns one hashtable; nothing else is written to the pipeline.
@@ -61,7 +101,7 @@ function Run-Alias([string[]]$ArgList, [string]$Tag) {
 function Check-Selftest([string]$Tag) {
     $r = Run-Alias @('--selftest') $Tag
     if ($r.Code -ne 0) { Fail "--selftest inside the package failed ($Tag)" }
-    foreach ($want in @('ok   updater compiled out', 'ok   data in the package LocalCache', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn', 'ok   instaconvert-shell.dll', 'ok   instaconvert-worker.exe next to the app', 'ok   startup task present and off', 'ok   worker read a synthetic scan', 'ok   worker loaded ONNX Runtime', 'ok   worker can read the models folder', 'ok   worker cannot write into the models folder')) {
+    foreach ($want in @('ok   updater compiled out', 'ok   data in the package LocalCache', 'ok   worker sandbox level AppContainer', 'ok   worker cannot connect/read/write/spawn', 'ok   instaconvert-shell.dll', 'ok   instaconvert-worker.exe next to the app', 'ok   startup task present and off', 'ok   worker read a synthetic scan', 'ok   worker loaded ONNX Runtime', 'ok   worker can read the models folder', 'ok   worker cannot write into the models folder', 'ok   worker VC runtime vcruntime140.dll from the VCLibs framework', 'ok   worker VC runtime vcruntime140_1.dll from the VCLibs framework', 'ok   worker VC runtime msvcp140.dll from the VCLibs framework', 'ok   worker VC runtime msvcp140_1.dll from the VCLibs framework')) {
         if ($r.Text -notlike "*$want*") { Fail "selftest ($Tag) is missing '$want'" }
     }
     # Whole lines: 'engine ppocr-v5ar' must not be satisfied by 'engine ppocr-v5ar-num'.
@@ -75,10 +115,13 @@ $realData = Join-Path $env:LOCALAPPDATA 'InstaConvert'
 $hadRealData = Test-Path $realData
 try {
     $firstSigned = [string](Sign-Copy -Source $Package -Tag 'first')
-    Add-AppxPackage -Path $firstSigned
+    Add-First $firstSigned
     $pkg = Get-AppxPackage -Name $Name
     if (-not $pkg) { throw "$Name is not installed after Add-AppxPackage" }
     Write-Host "installed $($pkg.PackageFullName)"
+    $fw = @($pkg.Dependencies | Where-Object { $_.Name -eq $vclibs })
+    if ($fw.Count -eq 0) { Fail "the installed package does not depend on $vclibs" }
+    else { Write-Host "framework: $($fw[0].PackageFullName) in $($fw[0].InstallLocation)" }
     $pfn = $pkg.PackageFamilyName
     $private = Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalCache\Local\InstaConvert"
     foreach ($f in @('instaconvert.exe', 'instaconvert-worker.exe', 'instaconvert-shell.dll', 'pdfium.dll', 'models\PP-OCRv6_rec_small.onnx', 'models\arabic_PP-OCRv5_rec_mobile.onnx', 'models\indic_crnn_v1.onnx', 'models\onnxruntime.dll', 'licenses\onnxruntime-LICENSE.txt', 'licenses\OFL-fonts.txt', 'licenses\OFL-pdf-fonts.txt')) {

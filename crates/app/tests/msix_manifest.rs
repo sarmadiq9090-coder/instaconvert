@@ -43,6 +43,23 @@ fn manifest_agrees_with_the_program() {
     assert!(clsids.iter().all(|c| c == &clsids[0]) && clsids.len() == 6, "{clsids:?}");
 }
 
+/// `onnxruntime.dll` imports Microsoft's C++ runtime. The package depends on the framework that
+/// holds it, the import list names the same DLLs, and the install test requires each of them
+/// from that framework inside the sandboxed worker.
+#[test]
+fn the_package_depends_on_the_vc_runtime_framework() {
+    assert_eq!(attr("PackageDependency", "Name"), ["Microsoft.VCLibs.140.00.UWPDesktop"]);
+    assert_eq!(attr("PackageDependency", "Publisher"), ["CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"]);
+    assert_eq!(attr("PackageDependency", "MinVersion"), ["14.0.33728.0"], "raise it with max_linker in imports-allowed.json");
+    assert!(platform::store::VC_FRAMEWORK_FAMILY.starts_with("Microsoft.VCLibs.140.00.UWPDesktop_"));
+    let allowed = include_str!("../../../packaging/msix/imports-allowed.json");
+    let install = include_str!("../../../packaging/msix/test-install.ps1");
+    for dll in worker::VC_RUNTIME_DLLS {
+        assert!(allowed.contains(&format!("\"{dll}\":")), "imports-allowed.json does not name {dll}");
+        assert!(install.contains(&format!("ok   worker VC runtime {dll} {}", worker::VcSource::Framework.label())), "test-install.ps1 does not require {dll}");
+    }
+}
+
 /// The files `make_layout.py` puts in `<layout>\\models` are the Windows core pack the program
 /// looks for, no more and no less, and test-install.ps1 looks for them in the package.
 #[test]
