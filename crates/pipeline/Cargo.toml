@@ -26,6 +26,8 @@ check-agreement = { path = "../../checks/agreement" }
 check-completeness = { path = "../../checks/completeness" }
 check-dates = { path = "../../checks/dates" }
 check-balance = { path = "../../checks/balance" }
+check-subtotals = { path = "../../checks/subtotals" }
+check-columns = { path = "../../checks/columns" }
 engine-ppocr = { path = "../../engines/ppocr" }
 serde_json.workspace = true
 

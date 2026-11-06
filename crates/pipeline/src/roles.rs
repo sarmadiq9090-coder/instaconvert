@@ -54,6 +54,26 @@ fn edit1(a: &[char], b: &[char]) -> bool {
     if s.len() == l.len() { s[p.min(s.len())..].iter().skip(1).eq(l[p.min(l.len())..].iter().skip(1)) } else { s[p..] == l[p + 1..] }
 }
 
+/// Whether two printed headers are the same text. A text layer repeats it exactly (`exact`); OCR
+/// may misread one letter in four between two pages.
+pub fn same_header(a: &str, b: &str, exact: bool) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (norm(a).chars().filter(|c| !c.is_whitespace()).collect(), norm(b).chars().filter(|c| !c.is_whitespace()).collect());
+    if exact {
+        return a == b;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let cost = diagonal + usize::from(x != y);
+            diagonal = row[j + 1];
+            row[j + 1] = cost.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()] * 4 <= a.len().max(b.len())
+}
+
 /// Role for a printed header, or `None` when unknown.
 pub fn role_from_header(h: &str) -> Option<Role> {
     let t = norm(h);
@@ -115,5 +135,14 @@ mod tests {
         assert!(near_keyword("Tota1", Keywords::TOTAL));
         assert!(!near_keyword("المجم", Keywords::TOTAL));
         assert!(!near_keyword("سلفة نثرية", Keywords::TOTAL));
+    }
+
+    #[test]
+    fn printed_headers_compared() {
+        assert!(same_header("المبلغ (د.ع)", "المبلغ  (د.ع)", true), "spacing is not a difference");
+        assert!(!same_header("Amount", "Amounts", true));
+        assert!(same_header("Amount", "Amounl", false), "OCR may slip on a letter");
+        assert!(!same_header("Rent", "Wages", false));
+        assert!(!same_header("Amount", "Value", false));
     }
 }

@@ -12,7 +12,7 @@ use numparse::{CurrencyRules, parse_amount};
 use rayon::prelude::*;
 
 use crate::read;
-use crate::roles::{Keywords, has_keyword, near_keyword, role_from_header};
+use crate::roles::{Keywords, has_keyword, near_keyword, role_from_header, same_header};
 use crate::text::cell_text;
 use crate::validate::{column_dmy, parse_value, revalidate};
 
@@ -80,6 +80,11 @@ pub(crate) static REASONS: &[model::Reason] = &[
         en: "Page {page} did not fit in memory, so its numbers were not checked against the page's own digits; compare them with the original",
     },
     model::Reason {
+        key: "pipe_column_mixed",
+        ar: "قُرئ العمود «{column}» بنوع مختلف في الصفحة {pages} من صفحات الجدول، فخرجت خلاياها من فحوص ذلك النوع؛ قارنها بالأصل",
+        en: "Column “{column}” reads as another type on page {pages} of this table, so those cells left that type's checks; compare them with the original",
+    },
+    model::Reason {
         key: "pipe_third_read",
         ar: "قرأ القارئان «{a}»، لكن أرقام الصفحة نفسها تقرؤه «{b}»؛ قارنه بالأصل",
         en: "The readers read “{a}”, but the page's own digits read it as “{b}”; compare it with the original",
@@ -115,6 +120,8 @@ struct PCell {
     bbox: [u32; 4],
     /// High accuracy: the text layer has a number here, but the page shows no ink.
     unseen: bool,
+    /// The page shows ink in this cell.
+    ink: bool,
 }
 
 struct PTable {
@@ -128,9 +135,15 @@ struct PTable {
     /// PDF needs their words, or a re-read finds a blank header row).
     header_words: Vec<(String, [u32; 4])>,
     rows: Vec<(RowKind, Vec<PCell>)>,
-    /// (raw, bbox) of a printed total row's amount, if this segment ends with one.
-    total: Option<(String, [u32; 4])>,
+    /// The printed total row in `rows`, if this segment ends with one. Which of its cells is the
+    /// total depends on the column roles, which a merge can still change.
+    total_row: Option<usize>,
     opening: Option<(String, [u32; 4])>,
+    /// Column rulings on the page, left to right, in pixels at `dpi`.
+    xs: Vec<u32>,
+    dpi: u32,
+    /// Read from the text layer: every cell is the same read whatever its column's role.
+    text_layer: bool,
 }
 
 struct PageOut {
@@ -322,6 +335,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         reads,
                         bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)),
                         unseen: unseen.contains(&(ri, li)),
+                        ink: boxes[gr][c].is_some(),
                     }
                 })
                 .collect();
@@ -335,7 +349,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             let i = roles.iter().position(|r| *r == want).or_else(|| roles.iter().position(|r| r.is_money()))?;
             Some((cells[i].raw.clone(), cells[i].bbox))
         };
-        let mut total = None;
+        let mut total_row = None;
         let mut opening = None;
         if let Some((_, cells)) = rows.first()
             && has_keyword(&label(cells), Keywords::OPENING)
@@ -372,9 +386,8 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                 ids_empty && last > 1 && sum.same_value(want)
             };
             if near_keyword(&l, Keywords::TOTAL) || sums_up() {
-                let (kind, cells) = &mut rows[last];
-                *kind = RowKind::Subtotal;
-                total = amount_col.map(|i| (cells[i].raw.clone(), cells[i].bbox));
+                rows[last].0 = RowKind::Subtotal;
+                total_row = Some(last);
             }
         }
         // Drop trailing fully empty rows (ruled but unused lines on the form).
@@ -392,7 +405,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         } else {
             vec![]
         };
-        out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, header_words, rows, total, opening });
+        out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, header_words, rows, total_row, opening, xs: g.xs.clone(), dpi: p.dpi, text_layer });
     }
     (out, flags, img)
 }
@@ -782,6 +795,10 @@ fn process_upright(p: &PageData, mode: Mode) -> PageOut {
     PageOut { text, page, tables, flags, image }
 }
 
+fn columns_of(roles: &[Role], keys: &[String], headers: &[Option<String>]) -> Vec<Column> {
+    roles.iter().zip(keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h.clone() }).collect()
+}
+
 fn col_keys(roles: &[Role]) -> Vec<String> {
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     roles
@@ -856,7 +873,11 @@ fn crops_to_keep(o: &PageOut, mode: Mode) -> Option<HashMap<[u32; 4], ocr_common
     if mode != Mode::Accurate && !numbers().any(|(c, _)| c.reads.len() >= 2 && c.reads[1..].iter().any(|r| r.raw != c.reads[0].raw)) {
         return None;
     }
-    Some(numbers().filter_map(|(c, _)| Some((c.bbox, crate::harvest::crop(&o.image, c.bbox)?))).collect())
+    // A column of a table with no header can still become a number column when the table's pages
+    // are put together, and this page's image is gone by then.
+    let may_change_role =
+        o.tables.iter().filter(|t| decided_at_the_end(t)).flat_map(|t| t.rows.iter().flat_map(|(_, cells)| cells)).filter(|c| !c.raw.trim().is_empty());
+    Some(numbers().map(|(c, _)| c).chain(may_change_role).filter_map(|c| Some((c.bbox, crate::harvest::crop(&o.image, c.bbox)?))).collect())
 }
 
 /// One page's result before it joins the document.
@@ -923,7 +944,8 @@ pub struct FinishedPage<T> {
     pub i: u32,
     /// What the caller's `finish` made of the page image.
     pub output: T,
-    /// The columns of the first table with rows on this page.
+    /// The columns of the first table with rows on this page, as far as they are known: when a
+    /// table with no header runs on, its roles and keys are decided from all of its pages at the end.
     pub columns: Vec<Column>,
     /// The page's rows, with the ids they have in the final document.
     pub rows: Vec<PageRow>,
@@ -932,11 +954,212 @@ pub struct FinishedPage<T> {
     pub doubts: u32,
 }
 
-/// The table a following page's segment may continue (same rule as the merge in
-/// [`Collected::finish`]).
-struct OpenTable {
+/// Rulings of the same table on two pages, on the route for tables with equal roles: how far apart
+/// each may be, as a share of the table's width, measured from the table's own left edge. Loose,
+/// since this route also takes scans and photos, and it asks for equal roles besides.
+const SAME_WIDTHS: f32 = 0.03;
+/// On the route for tables with no header whose roles differ: how far apart each ruling may be on
+/// the page, as a share of the table's width. Text-layer pages come from one program, so their
+/// rulings differ by rounding only.
+const SAME_PLACE: f32 = 0.01;
+/// With fewer columns on that route, too few rulings are left to compare.
+const MIN_COLUMNS_ACROSS_PAGES: usize = 4;
+/// A heading the app does not know takes at most this many rows.
+const MAX_HEADING_ROWS: usize = 2;
+
+/// Each ruling's distance from the table's left edge, as a share of the width.
+fn column_shares(xs: &[u32]) -> Option<Vec<f32>> {
+    let (first, last) = (*xs.first()?, *xs.last()?);
+    let width = last.checked_sub(first).filter(|w| *w > 0)? as f32;
+    Some(xs.iter().map(|x| x.saturating_sub(first) as f32 / width).collect())
+}
+
+fn same_widths(a: &PTable, b: &PTable) -> bool {
+    match (column_shares(&a.xs), column_shares(&b.xs)) {
+        (Some(x), Some(y)) => x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| (p - q).abs() <= SAME_WIDTHS),
+        _ => false,
+    }
+}
+
+/// The same rulings at the same place on the page, whatever the resolution of each page.
+fn same_place(a: &PTable, b: &PTable) -> bool {
+    let inches = |t: &PTable| -> Vec<f32> { t.xs.iter().map(|x| *x as f32 / t.dpi.max(1) as f32).collect() };
+    let (x, y) = (inches(a), inches(b));
+    let width = x.last().zip(x.first()).map_or(0.0, |(l, f)| l - f);
+    x.len() == y.len() && x.iter().zip(&y).all(|(p, q)| (p - q).abs() <= SAME_PLACE * width)
+}
+
+/// Printed headers that differ: another table. OCR may misread a header on one page, a text layer
+/// does not.
+fn different_headers(a: &PTable, b: &PTable) -> bool {
+    let exact = a.text_layer && b.text_layer;
+    a.headers.iter().zip(&b.headers).any(|(x, y)| matches!((x, y), (Some(x), Some(y)) if !same_header(x, y, exact)))
+}
+
+/// A number, an integer or a date: what a row of words does not hold.
+fn reads_as_number(s: &str) -> bool {
+    parse_amount(s, CurrencyRules { decimals: 6 }).is_ok()
+        || numparse::parse_int(s).is_some()
+        || (s.contains(['/', '-']) && numparse::parse_date(s, true).is_ok())
+}
+
+/// Rows at the top of a text-layer segment with no recognised header that hold words and no number
+/// in at least half of their cells: a printed heading the app does not know, if the table turns out
+/// to hold money under it.
+fn heading_rows(t: &PTable) -> usize {
+    if !decided_at_the_end(t) {
+        return 0;
+    }
+    let is_heading = |cells: &[PCell]| {
+        let filled: Vec<&str> = cells.iter().map(|c| c.raw.trim()).filter(|s| !s.is_empty()).collect();
+        !filled.is_empty() && filled.len() * 2 >= cells.len() && !filled.iter().any(|s| reads_as_number(s))
+    };
+    let n = t.rows.iter().take(MAX_HEADING_ROWS).take_while(|(k, c)| *k == RowKind::Data && is_heading(c)).count();
+    if n == t.rows.len() { 0 } else { n }
+}
+
+fn heading_text(t: &PTable) -> Vec<Vec<&str>> {
+    t.rows[..heading_rows(t)].iter().map(|(_, cells)| cells.iter().map(|c| c.raw.trim()).collect()).collect()
+}
+
+/// A text-layer segment with no recognised header: the page's profile of its columns is only a first
+/// guess, since cells read the same whatever the role is.
+fn decided_at_the_end(t: &PTable) -> bool {
+    t.text_layer && t.headers.iter().all(Option::is_none)
+}
+
+/// The first and last number of a column that counts up by one in every row of its segment. Small
+/// whole numbers in any other order profile as a serial too, and those say nothing here.
+fn serial_run(t: &PTable, col: usize) -> Option<(u64, u64)> {
+    let cells = t.rows[heading_rows(t)..].iter().filter(|(k, _)| *k == RowKind::Data).map(|(_, c)| c[col].raw.trim()).filter(|s| !s.is_empty());
+    let values: Vec<u64> = cells.map(|s| numparse::parse_int(s).map(|(v, _)| v)).collect::<Option<_>>()?;
+    let counts_up = values.len() >= 2 && values.windows(2).all(|w| w[0].checked_add(1) == Some(w[1]));
+    if counts_up { Some((values[0], values[values.len() - 1])) } else { None }
+}
+
+/// The evidence for one table when the roles differ: nothing short of all of it is enough.
+fn continues_across_pages(prev: &PTable, s: &PTable) -> bool {
+    let n = s.roles.len();
+    // Roles of a column with nothing in it on one of the pages are no evidence either way.
+    let compared = prev.roles.iter().zip(&s.roles).filter(|(a, b)| **a != Role::Other && **b != Role::Other);
+    let (mut seen, mut agree) = (0, 0);
+    for (a, b) in compared {
+        seen += 1;
+        agree += usize::from(a == b);
+    }
+    let starts_again = (0..n)
+        .filter(|&c| prev.roles[c] == Role::Serial && s.roles[c] == Role::Serial)
+        .any(|c| matches!((serial_run(prev, c), serial_run(s, c)), (Some((_, last)), Some((first, _))) if first <= last));
+    decided_at_the_end(prev)
+        && decided_at_the_end(s)
+        && s.page == prev.page + 1
+        && prev.total_row.is_none()
+        && n >= MIN_COLUMNS_ACROSS_PAGES
+        && same_place(prev, s)
+        && agree * 2 > seen
+        && !starts_again
+}
+
+/// Whether segment `s` continues the table whose first segment is `first` and last is `prev`.
+/// Decided from these segments alone, so that a table comes out the same however pages are batched.
+fn continues(prev: &PTable, first: &PTable, s: &PTable) -> bool {
+    if prev.page >= s.page || prev.roles.len() != s.roles.len() || prev.rtl != s.rtl || !same_widths(prev, s) || different_headers(prev, s) {
+        return false;
+    }
+    // A heading of its own starts another table; the same heading again is the same table.
+    let own = heading_text(s);
+    if !own.is_empty() && own != heading_text(first) {
+        return false;
+    }
+    prev.roles == s.roles || continues_across_pages(prev, s)
+}
+
+/// What a whole table's columns turned out to be.
+struct Decided {
     roles: Vec<Role>,
-    page: u32,
+    headers: Vec<Option<String>>,
+    /// Per segment: rows at its top that were its heading, not data.
+    heading: Vec<usize>,
+}
+
+/// One role per column from the cells of all pages, by the same profile that looks at one page.
+/// `heading[i]` rows of segment `i` are not the column's cells.
+fn roles_of_all_pages(group: &[PTable], heading: &[usize]) -> Vec<Role> {
+    (0..group[0].roles.len())
+        .map(|c| {
+            let raws: Vec<String> = group.iter().zip(heading).flat_map(|(s, h)| s.rows[*h..].iter().map(move |(_, cells)| cells[c].raw.clone())).collect();
+            profile_role(&raws)
+        })
+        .collect()
+}
+
+fn decide_columns(group: &[PTable]) -> Decided {
+    let same = |g: &PTable| Decided { roles: g.roles.clone(), headers: g.headers.clone(), heading: vec![0; group.len()] };
+    if group.len() < 2 || !group.iter().all(decided_at_the_end) {
+        return same(&group[0]);
+    }
+    let unanimous = group.windows(2).all(|w| w[0].roles == w[1].roles);
+    let heading: Vec<usize> = group.iter().map(heading_rows).collect();
+    if unanimous && heading.iter().all(|h| *h == 0) {
+        return same(&group[0]);
+    }
+    let roles = roles_of_all_pages(group, &heading);
+    if !roles.iter().any(|r| r.is_money()) {
+        // No money under it: rows of words are the table's own rows.
+        let none = vec![0; group.len()];
+        if unanimous {
+            return same(&group[0]);
+        }
+        return Decided { roles: roles_of_all_pages(group, &none), headers: group[0].headers.clone(), heading: none };
+    }
+    let headers = (0..roles.len())
+        .map(|c| {
+            let words: Vec<&str> = group[0].rows[..heading[0]].iter().map(|(_, cells)| cells[c].raw.trim()).filter(|s| !s.is_empty()).collect();
+            (!words.is_empty()).then(|| words.join(" "))
+        })
+        .collect();
+    Decided { roles, headers, heading }
+}
+
+/// A column some page read as one type and the whole table as another, when that takes its cells
+/// out of checks they had: one open warning. Cells that become money need none, since the number
+/// check flags each one that is not a number.
+fn mixed_column_flags(group: &[PTable], heading: &[usize], table_id: &str, columns: &[Column]) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    if group.len() < 2 || !group.iter().all(decided_at_the_end) {
+        return flags;
+    }
+    for (c, col) in columns.iter().enumerate() {
+        let lost =
+            |p: Role| (p.is_money() && !col.role.is_money()) || (matches!(p, Role::Serial | Role::Date) && matches!(col.role, Role::Details | Role::Other));
+        let ink = |s: &PTable| s.rows.iter().filter(|(_, cells)| cells[c].reads.iter().any(|r| r.reader == "text-layer-ink")).count();
+        let inked = if col.role == Role::Other { 0 } else { group.iter().map(ink).sum::<usize>() };
+        // What its page says without the heading: one word can make a page's serials look like money.
+        let on_its_page = |s: &PTable, h: usize| profile_role(&s.rows[h..].iter().map(|(_, cells)| cells[c].raw.clone()).collect::<Vec<_>>());
+        let differs = |s: &PTable, h: usize| {
+            let role = on_its_page(s, h);
+            role != col.role && (lost(role) || (inked >= 2 && ink(s) > 0))
+        };
+        let pages: Vec<&PTable> = group.iter().zip(heading).filter(|(s, h)| differs(s, **h)).map(|(s, _)| s).collect();
+        let Some(first) = pages.first() else { continue };
+        let list = pages.iter().map(|s| (s.page + 1).to_string()).collect::<Vec<_>>().join(", ");
+        let crop = CropRef { page: first.page, bbox: first.bbox, sha256: None };
+        flags.push(
+            Flag::new("pipeline", "pipe_column_mixed")
+                .on_table(table_id)
+                .arg("col", &col.key)
+                .arg("column", model::walk::header(col, model::Lang::Ar))
+                .arg("pages", list)
+                .crop(Some(&crop))
+                .warn(),
+        );
+    }
+    flags
+}
+
+/// The table the next page's first segment may continue. What the progress stream needs of it: its
+/// columns and how many rows it has, so that a row shows under its final id.
+struct OpenTable {
     columns: Vec<Column>,
     rows: usize,
 }
@@ -946,6 +1169,10 @@ struct OpenTable {
 struct Collected {
     pages: Vec<Page>,
     segments: Vec<PTable>,
+    /// Per segment: it starts a table, rather than continuing the one before it.
+    starts: Vec<bool>,
+    /// The first segment of the table open now.
+    open_from: usize,
     flags: Vec<Flag>,
     blocks: Vec<model::Block>,
     fields: Vec<model::Field>,
@@ -958,10 +1185,15 @@ impl Collected {
         let i = d.page.i;
         let doubts = doubts_on(&d.tables);
         let (mut columns, mut rows): (Option<Vec<Column>>, Vec<PageRow>) = (None, Vec::new());
-        for s in &d.tables {
-            let open = match self.open.take() {
-                Some(o) if o.roles == s.roles && o.page < s.page => o,
+        let before = self.segments.len();
+        for (k, s) in d.tables.iter().enumerate() {
+            // A later table on this page follows one on the same page: never a continuation.
+            let more = k == 0 && self.segments.last().is_some_and(|prev| continues(prev, &self.segments[self.open_from], s));
+            self.starts.push(!more);
+            let mut open = match self.open.take() {
+                Some(o) if more => o,
                 _ => {
+                    self.open_from = before + k;
                     let keys = col_keys(&s.roles);
                     let columns = s
                         .roles
@@ -970,10 +1202,9 @@ impl Collected {
                         .zip(&s.headers)
                         .map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h.clone() })
                         .collect();
-                    OpenTable { roles: s.roles.clone(), page: s.page, columns, rows: 0 }
+                    OpenTable { columns, rows: 0 }
                 }
             };
-            let mut open = OpenTable { page: s.page, ..open };
             if !s.rows.is_empty() && columns.is_none() {
                 columns = Some(open.columns.clone());
             }
@@ -999,23 +1230,28 @@ impl Collected {
 
     /// The document from every page added. Page images are not needed here.
     fn finish(self, opts: &Options) -> Document {
-        let Collected { pages, segments, mut flags, mut blocks, fields, open: _ } = self;
+        let Collected { pages, segments, starts, open_from: _, mut flags, mut blocks, fields, open: _ } = self;
         let mut doc = Document::new(opts.source.clone(), opts.mode);
         doc.pages = pages;
-        // Merge consecutive segments with the same column roles (a statement over several pages).
+        // Segments that continue a table, as `add` decided (a statement over several pages).
         let mut merged: Vec<Vec<PTable>> = Vec::new();
-        for s in segments {
+        for (s, starts) in segments.into_iter().zip(starts) {
             match merged.last_mut() {
-                Some(g) if g.last().is_some_and(|l| l.roles == s.roles && l.page < s.page) => g.push(s),
+                Some(g) if !starts => g.push(s),
                 _ => merged.push(vec![s]),
             }
         }
         let mut readers: Vec<String> = Vec::new();
         for (ti, group) in merged.into_iter().enumerate() {
-            let roles = group[0].roles.clone();
+            let Decided { roles, headers, heading } = decide_columns(&group);
             let keys = col_keys(&roles);
-            let headers = group[0].headers.clone();
             let rtl = group[0].rtl;
+            let first_money = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money()));
+            let columns = columns_of(&roles, &keys, &headers);
+            flags.extend(mixed_column_flags(&group, &heading, &format!("t{ti}"), &columns));
+            // A row's id counts the rows above it, a heading's too: the progress stream gave it
+            // before the table's heading was known.
+            let mut next_row = 0;
             let last = group.len() - 1;
             let mut rows = Vec::new();
             let mut printed_total = None;
@@ -1026,7 +1262,8 @@ impl Collected {
                     opening = seg.opening.clone();
                 }
                 if si == last {
-                    printed_total = seg.total.clone().map(|t| (t, seg.page));
+                    let amount = |i: usize| first_money.map(|c| (seg.rows[i].1[c].raw.clone(), seg.rows[i].1[c].bbox));
+                    printed_total = seg.total_row.and_then(amount).map(|t| (t, seg.page));
                 }
                 blocks.push(model::Block {
                     page: seg.page,
@@ -1037,12 +1274,20 @@ impl Collected {
                     table: Some(format!("t{ti}")),
                     crop_ref: Some(CropRef { page: seg.page, bbox: seg.bbox, sha256: None }),
                 });
-                for (kind, cells) in seg.rows {
-                    let id = format!("r{}", rows.len());
+                for (ri, (kind, cells)) in seg.rows.into_iter().enumerate() {
+                    let id = format!("r{next_row}");
+                    next_row += 1;
+                    if ri < heading[si] {
+                        continue;
+                    }
                     let cells = cells
                         .into_iter()
-                        .zip(&keys)
-                        .map(|(c, k)| {
+                        .zip(keys.iter().zip(&roles))
+                        .map(|(mut c, (k, role))| {
+                            // On its page no reader was asked about this ink: that column was text.
+                            if seg.text_layer && c.ink && c.reads.is_empty() && (role.is_money() || *role == Role::Other) {
+                                c.reads.push(Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] });
+                            }
                             for r in &c.reads {
                                 if !readers.contains(&r.reader) {
                                     readers.push(r.reader.clone());
@@ -1064,9 +1309,7 @@ impl Collected {
                     rows.push(Row { id, page: seg.page, kind, cells });
                 }
             }
-            let columns: Vec<Column> =
-                roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
-            let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
+            let total_col = first_money.map(|i| keys[i].clone());
             let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
                 let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
                 PrintedTotal {
@@ -1240,6 +1483,44 @@ impl Stream {
             eprintln!("profile document: assemble+checks {assembled} ms, harvest {st:?}");
         }
         (doc, st)
+    }
+}
+
+#[cfg(test)]
+mod across_pages_tests {
+    use super::*;
+
+    fn cell(raw: &str, bbox: [u32; 4]) -> PCell {
+        PCell { raw: raw.into(), reads: vec![], bbox, unseen: false, ink: false }
+    }
+
+    fn page_out(text_layer: bool, header: Option<&str>) -> PageOut {
+        let text = crate::blocks::PageText { blocks: vec![], words: vec![], fields: vec![], flags: vec![], any_text: false };
+        let table = PTable {
+            page: 0,
+            bbox: [0, 0, 100, 100],
+            rtl: true,
+            roles: vec![Role::Details],
+            headers: vec![header.map(String::from)],
+            header_words: vec![],
+            rows: vec![(RowKind::Data, vec![cell("1,250.00", [10, 10, 40, 20])])],
+            total_row: None,
+            opening: None,
+            xs: vec![0, 100],
+            dpi: 150,
+            text_layer,
+        };
+        PageOut { text, page: Page::default(), tables: vec![table], flags: vec![], image: GrayImage::from_pixel(100, 100, image::Luma([255])) }
+    }
+
+    /// High accuracy reads every number again after the page image is gone, and on this page the
+    /// cell's column is text: its pixels are kept only because the table's pages may change that.
+    #[test]
+    fn high_accuracy_keeps_the_pixels_of_a_column_that_may_become_numbers() {
+        let keeps = |o: &PageOut| crops_to_keep(o, Mode::Accurate).is_some_and(|c| c.contains_key(&[10, 10, 40, 20]));
+        assert!(keeps(&page_out(true, None)));
+        assert!(!keeps(&page_out(true, Some("Details"))), "its role came from its header");
+        assert!(!keeps(&page_out(false, None)), "a scan's roles do not change");
     }
 }
 

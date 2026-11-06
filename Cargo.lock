@@ -2750,10 +2750,12 @@ version = "0.1.0"
 dependencies = [
  "check-agreement",
  "check-balance",
+ "check-columns",
  "check-completeness",
  "check-dates",
  "check-numbers",
  "check-serials",
+ "check-subtotals",
  "check-totals",
  "engine-indic-digits",
  "engine-ppocr",

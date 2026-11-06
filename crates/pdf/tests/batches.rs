@@ -338,6 +338,78 @@ fn high_accuracy_in_batches_is_the_same_document_too() {
     }
 }
 
+/// One table over four text-layer pages with no header and one total at the end: serial | details |
+/// a | b | c, and column b holds whole small numbers on the first page, so that page calls it a serial.
+fn headerless_pages() -> Vec<String> {
+    const EDGES: [f32; 6] = [30.0, 90.0, 140.0, 190.0, 230.0, 270.0];
+    let money = |cents: u32| format!("{}.{:02}", cents / 100, cents % 100);
+    let text = |c: usize, y: f32, t: &str| format!("BT /F1 8 Tf {} {y} Td ({t}) Tj ET\n", EDGES[4 - c] + 4.0);
+    let mut sums = [0u32; 3];
+    let mut serial = 0;
+    (0..4u32)
+        .map(|page| {
+            let rows = 5 + usize::from(page == 3);
+            let mut s = String::from("0.8 w\n");
+            for r in 0..=rows {
+                let y = TOP - RH * r as f32;
+                s += &format!("{} {y} m {} {y} l S\n", EDGES[0], EDGES[5]);
+            }
+            for x in EDGES {
+                s += &format!("{x} {TOP} m {x} {} l S\n", TOP - RH * rows as f32);
+            }
+            for r in 0..5 {
+                serial += 1;
+                let y = TOP - RH * (r + 1) as f32 + 6.0;
+                let cents = [1_000 + 150 * serial, if page == 0 { (15 + r) * 100 } else { 500 + 25 * serial }, 3_000 + 75 * serial];
+                for (sum, v) in sums.iter_mut().zip(cents) {
+                    *sum += v;
+                }
+                let b = if page == 0 { (cents[1] / 100).to_string() } else { money(cents[1]) };
+                for (c, t) in [serial.to_string(), "Rent".to_string(), money(cents[0]), b, money(cents[2])].iter().enumerate() {
+                    s += &text(c, y, t);
+                }
+            }
+            if page == 3 {
+                let y = TOP - RH * 6.0 + 6.0;
+                s += &text(1, y, "Total");
+                for (i, v) in sums.iter().enumerate() {
+                    s += &text(i + 2, y, &money(*v));
+                }
+            }
+            s
+        })
+        .collect()
+}
+
+/// Whether pages continue a table is decided the moment each arrives, and the final roles at the
+/// end: batches change neither, in either mode, and high accuracy still has its cells' pixels.
+#[test]
+fn a_headerless_table_over_several_pages_is_the_same_in_batches() {
+    let Some(dir) = lib_dir() else {
+        eprintln!("skip: pdfium not found (set PDFIUM_DIR)");
+        return;
+    };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = pdf_of(&headerless_pages(), &[]);
+    let whole = pdf::decode(&bytes, None, &dir).expect("decode");
+    assert_eq!(whole.pages.len(), 4);
+    for mode in [Mode::Fast, Mode::Accurate] {
+        let (doc, _, st) = pipeline::convert_with(&whole.pages, &opts(mode, whole.kind, 4), true);
+        let doc = without_times(doc);
+        assert_eq!(doc.tables.len(), 1, "{mode:?}: {:?}", doc.flags.iter().map(|f| &f.reason).collect::<Vec<_>>());
+        assert_eq!(doc.tables[0].columns.len(), 5);
+        assert_eq!(doc.tables[0].columns[3].role, Role::Amount, "{:?}", doc.tables[0].columns);
+        assert_eq!(doc.tables[0].rows.len(), 21);
+        assert!(doc.tables[0].rows.iter().all(|r| r.cells.iter().all(|c| c.crop_ref.as_ref().is_some_and(|k| k.page == r.page))));
+        assert!(!doc.flags.iter().any(|f| f.reason == "sub_mismatch"), "{mode:?}");
+        for limit in [BatchLimit { pages: 1, pixels: u64::MAX }, BatchLimit { pages: 3, pixels: u64::MAX }, BatchLimit::DEFAULT] {
+            let (d, _, s) = in_batches(mode, &bytes, &dir, limit);
+            assert_eq!((s.audited, s.audit_votes, s.audit_flags, s.pages_skipped), (st.audited, st.audit_votes, st.audit_flags, 0), "{mode:?} {limit:?}");
+            assert_eq!(d, doc, "{mode:?} {limit:?}");
+        }
+    }
+}
+
 #[test]
 fn a_batch_stops_at_its_pixel_limit_but_always_holds_a_page() {
     let Some(dir) = lib_dir() else { return };
