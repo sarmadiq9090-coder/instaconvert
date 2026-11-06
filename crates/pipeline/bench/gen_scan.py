@@ -1,4 +1,5 @@
-# Synthetic scanned statement pages + ground truth for the OCR accuracy gate. No real data.
+# Synthetic scanned statements, letters, memos and invoices + ground truth for the OCR accuracy
+# gate. No real data.
 # Port of the bake-off generator (scratchpad/bakeoff/gen2.py), split by SEED and by FONT:
 #   calib: seeds 100+, calib fonts      gate: seeds 900+, held-out fonts
 # The gate's Arabic-Indic digit fonts (DejaVu) are never used for kNN templates or CRNN
@@ -6,7 +7,7 @@
 #
 # usage: python3 -I gen_scan.py OUTDIR --split calib|gate [--quick]
 # Writes OUTDIR/<split>/<name>.png and <name>.json (truth, in printed form).
-import argparse, io, json, os, random
+import argparse, io, json, os, random, re
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -207,6 +208,265 @@ def table_truth(cols, hdr, rows, tot, opening=None):
     return {"cols_ltr": ltr, "header": hdr, "rows": rows, "total": tot, "opening": opening}
 
 
+# ------------------------------------------------------------------ letters, memos, invoices
+# Pages of running text with numbers inside the lines. Truth per line: logical text, every
+# number as printed, and its box on the 300 dpi page. Each page has one body font; digits and
+# Latin words take their own font ("runs", as a word processor does) or come from one font
+# that has every script ("single", shaped and ordered by raqm).
+NUM_RE = re.compile(r"[0-9٠-٩]+(?:[,./\-٬٫][0-9٠-٩]+)*")
+AR_MONTHS = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]
+AR_FIRMS = ["شركة النور للتجارة", "مؤسسة الرافدين", "شركة دجلة للمقاولات", "مكتب الفرات للخدمات", "شركة بابل للنقل"]
+AR_ITEMS = ["طابعة مكتبية", "حبر طابعة", "ورق تصوير", "صيانة أجهزة", "أجور نقل", "مولدة صغيرة", "قرطاسية متنوعة", "خدمات تنظيف"]
+EN_FIRMS = ["Northern Trading Co.", "Tigris Contracting Ltd.", "Babylon Transport", "Euphrates Services", "Al-Noor Supplies"]
+EN_ITEMS = ["Office printer", "Printer toner", "Copy paper", "Device maintenance", "Freight charges", "Small generator", "Stationery", "Cleaning services"]
+# Placeholders: {amt} money, {date} date, {n} a reference number, {small} a short count, {month}
+AR_PLAIN = ["ونرجو تسديد المبلغ قبل نهاية الشهر الحالي", "شاكرين لكم حسن تعاونكم معنا", "يرجى الاطلاع واتخاذ ما يلزم بهذا الشأن",
+            "نود إعلامكم بأن الحسابات قد روجعت أصوليا", "وتقبلوا فائق الاحترام والتقدير", "ونأمل منكم الرد في أقرب وقت ممكن"]
+AR_NUMERIC = ["نرفق لكم فاتورة بمبلغ {amt} دينار عن شهر {month}", "ونرجو تسديد المبلغ قبل تاريخ {date} حسب الاتفاق",
+              "بلغ رصيد حسابكم {amt} دينار بتاريخ {date}", "تم تحويل مبلغ {amt} إلى حسابكم المرقم {n}",
+              "استنادا إلى العقد المرقم {n} في {date} نبلغكم بما يأتي", "يبلغ عدد الموظفين {small} موظفا في الفرع الرئيسي",
+              "مدة العقد {small} شهرا تبدأ من {date}", "وفي حال التأخير تضاف غرامة قدرها {amt} دينار",
+              "الفترة من {date} إلى {date2} بكلفة {amt}", "الهاتف {phone} في أوقات الدوام الرسمي"]
+AR_LATIN = ["اشتراك Microsoft 365 بمبلغ {amt} دينار", "الفاتورة INV-{code} صدرت بتاريخ {date}", "شراء طابعة HP بسعر {amt} دينار",
+            "شحنة DHL رقم {n} وصلت في {date}", "صيانة جهاز UPS عدد {small} لشهر {month}", "نظام SAP يعمل منذ {date} دون انقطاع",
+            "تم شراء حبر Canon وجهاز Dell Latitude للمكتب", "أرسل التقرير إلى البريد finance@example.com قبل {date}"]
+EN_PLAIN = ["Please review the attached documents and reply soon.", "We thank you for your continued cooperation.",
+            "Our accounts have been reviewed in the usual way.", "Please let us know if anything needs to be changed."]
+EN_NUMERIC = ["We enclose invoice No. {n} for the amount of {amt} IQD.", "Payment is due by {date} as agreed in the contract.",
+              "The balance of your account on {date} was {amt} IQD.", "A transfer of {amt} was made to account {n} today.",
+              "Under contract {n} of {date} we inform you as follows.", "The branch employs {small} people on the main site.",
+              "The contract runs for {small} months starting {date}.", "A late fee of {amt} IQD applies after {date}.",
+              "The period from {date} to {date2} costs {amt} IQD.", "Call {phone} during working hours for help."]
+
+
+def has_ar(s):
+    return any("ء" <= c <= "ي" or "ٱ" <= c <= "ۓ" for c in s)
+
+
+def rtl_visual(words):
+    """Logical words of an Arabic line -> left-to-right visual order (the bidi rule for a
+    right-to-left paragraph: a Latin word gathers the numbers after it, a number after Arabic
+    stands alone, so numbers side by side print in reverse)."""
+    runs = []
+    for w in words:
+        latin = any("A" <= c <= "z" for c in w)
+        if not has_ar(w) and (latin or (runs and runs[-1][0])):
+            if runs and runs[-1][0]:
+                runs[-1][1].append(w)
+                continue
+            runs.append((True, [w]))
+        else:
+            runs.append((False, [w]))
+    return [w for _, ws in reversed(runs) for w in ws]
+
+
+class TextPage:
+    def __init__(s, cx, rtl, single=False):
+        s.cx, s.rtl, s.single = cx, rtl, single
+        s.img = Image.new("L", (W, H), 255)
+        s.dr = ImageDraw.Draw(s.img)
+        rng = cx.rng
+        pick = lambda role: rng.choice(FONTS[role][0 if cx.split == "calib" else 1])
+        s.paths = {r: pick(r) for r in ("ar", "ar_bold", "mixed", "latin", "latin_bold", "num", "num_bold", "indic", "indic_bold")}
+        s.lines = []
+
+    def font(s, role, size):
+        return ImageFont.truetype(s.paths[role], size)
+
+    def word_font(s, w, size, bold):
+        b = "_bold" if bold else ""
+        if any("٠" <= c <= "٩" for c in w) and not has_ar(w):
+            f = s.font("indic" + b, size - 4)
+        elif has_ar(w) and any("0" <= c <= "9" or "٠" <= c <= "٩" for c in w):
+            f = s.font("mixed", size)
+        elif has_ar(w):
+            f = s.font("ar" + b, size)
+        elif any("A" <= c <= "z" for c in w):
+            f = s.font("latin" + b, size - 4)
+        else:
+            f = s.font("num" + b, size - 4)
+        # Noto Arabic fonts lack some of ":/-.,": a word processor falls back, so do we.
+        missing = bytes(f.getmask("￿"))
+        return f if all(bytes(f.getmask(c)) != missing for c in w) else s.font("mixed", size)
+
+    def line_width(s, words, size, bold):
+        fw = [(s.word_font(w, size, bold), w) for w in words]
+        gap = int(s.font("ar", size).getlength(" ")) + 2
+        return sum(int(f.getlength(w, direction="rtl" if has_ar(w) else "ltr")) for f, w in fw) + gap * (len(words) - 1)
+
+    def text(s, text, y, size=48, bold=False, align="start", x=None):
+        """Draw one line; align start/end/center in the reading direction, or at `x`."""
+        ar = has_ar(text) or any("٠" <= c <= "٩" for c in text)
+        left, right = 170, W - 170
+        words = text.split()
+        if ar and s.single:
+            f = s.font("mixed", size)
+            width = int(f.getlength(text, direction="rtl"))
+        elif ar:
+            width = s.line_width(words, size, bold)
+        else:
+            f = s.font("latin_bold" if bold else "latin", size)
+            width = int(f.getlength(text))
+        if x is None:
+            start_right = ar
+            if align == "center":
+                x = (W - width) // 2
+            elif (align == "start") == start_right:
+                x = right - width
+            else:
+                x = left
+        if ar and not s.single:
+            cur, gap = x, int(s.font("ar", size).getlength(" ")) + 2
+            for w in rtl_visual(words):
+                f = s.word_font(w, size, bold)
+                d = "rtl" if has_ar(w) else "ltr"
+                s.dr.text((cur, y + size), w, font=f, fill=0, anchor="ls", direction=d)
+                cur += int(f.getlength(w, direction=d)) + gap
+        elif ar:
+            s.dr.text((x, y + size), text, font=f, fill=0, anchor="ls", direction="rtl")
+        else:
+            s.dr.text((x, y + size), text, font=f, fill=0, anchor="ls")
+        s.lines.append({"text": text, "numbers": NUM_RE.findall(text), "bbox": [x, y - size // 4, width, size * 3 // 2]})
+        return y + int(size * 1.9)
+
+
+def fill(tpl, rng, indic):
+    """A template's placeholders from `rng`; numbers print in the page's digits."""
+    dt = lambda: f"{rng.randint(1, 28):02d}/{rng.randint(1, 12):02d}/{rng.randint(2023, 2026)}"
+    m = rng.choice([rng.randint(5, 900) * 1000, rng.randint(1000, 999999), rng.randint(1000, 99999) + rng.choice([0.25, 0.5, 0.75])])
+    amt = f"{m:,.2f}" if isinstance(m, float) else f"{m:,}"
+    vals = {"amt": amt, "date": dt(), "date2": dt(), "n": str(rng.randint(100, 99999)), "small": str(rng.randint(2, 48)),
+            "phone": f"0770 {rng.randint(100, 999)} {rng.randint(1000, 9999)}" if rng.random() < 0.5 else f"0770-{rng.randint(100, 999)}-{rng.randint(1000, 9999)}"}
+    out = tpl
+    for k, v in vals.items():
+        out = out.replace("{" + k + "}", dig(v, indic))
+    # A Latin code keeps Western digits, whatever the page's digits are.
+    return out.replace("{month}", rng.choice(AR_MONTHS)).replace("{code}", str(rng.randint(100, 99999)))
+
+
+def body_lines(rng, n, plain, numeric, latin, indic):
+    """`n` lines, about two thirds with numbers; templates do not repeat on a page."""
+    nums = rng.sample(numeric, min(len(numeric), n * 2 // 3))
+    lat = rng.sample(latin, min(len(latin), max(1, n // 3))) if latin else []
+    rest = rng.sample(plain, min(len(plain), max(0, n - len(nums) - len(lat))))
+    tpls = nums + lat + rest
+    rng.shuffle(tpls)
+    return [fill(t, rng, indic) for t in tpls[:n]]
+
+
+def doc_date(rng, indic):
+    return dig(f"{rng.randint(1, 28):02d}/{rng.randint(1, 12):02d}/{rng.randint(2023, 2026)}", indic)
+
+
+def letter_ar(cx, indic, single=False):
+    rng = cx.rng
+    p = TextPage(cx, True, single)
+    y = p.text(rng.choice(AR_FIRMS), 150, 58, True, "center")
+    y = p.text("قسم الحسابات", y, 46, False, "center") + 40
+    p.text(f"العدد: {dig(str(rng.randint(100, 9999)), indic)}/{rng.choice('قكمن')}", y, 44, False, "start")
+    y = p.text(f"التاريخ: {doc_date(rng, indic)}", y, 44, False, "end") + 60
+    y = p.text(f"السادة {rng.choice(AR_FIRMS)} المحترمون", y, 50) + 20
+    y = p.text(f"الموضوع: تسديد الفاتورة رقم {dig(str(rng.randint(100, 9999)), indic)}", y, 50, True) + 30
+    for t in body_lines(rng, 9, AR_PLAIN, AR_NUMERIC, AR_LATIN if not indic else [], indic):
+        y = p.text(t, y, 50)
+    y = p.text("مع التقدير", y + 60, 48, False, "center")
+    p.text("مدير الحسابات", y + 120, 48, False, "end")
+    return p.img, [], p.lines
+
+
+def letter_en(cx, indic):
+    rng = cx.rng
+    p = TextPage(cx, False)
+    y = p.text(rng.choice(EN_FIRMS), 150, 58, True, "center")
+    y = p.text("Accounts Department", y, 46, False, "center") + 40
+    p.text(f"Ref: {rng.randint(100, 9999)}/{rng.choice('ABKM')}", y, 44, False, "start")
+    y = p.text(f"Date: {doc_date(rng, False)}", y, 44, False, "end") + 60
+    y = p.text(f"Dear {rng.choice(EN_FIRMS)},", y, 50) + 20
+    y = p.text(f"Subject: settlement of invoice No. {rng.randint(100, 9999)}", y, 50, True) + 30
+    for t in body_lines(rng, 9, EN_PLAIN, EN_NUMERIC, [], False):
+        y = p.text(t, y, 50)
+    y = p.text("Yours faithfully,", y + 60, 48)
+    p.text("Accounts Manager", y + 120, 48)
+    return p.img, [], p.lines
+
+
+def memo_ar(cx, indic):
+    """Heavy on Latin words; one font holds every script."""
+    rng = cx.rng
+    p = TextPage(cx, True, single=True)
+    y = p.text("مذكرة داخلية", 150, 60, True, "center") + 40
+    y = p.text("إلى: قسم الحسابات", y, 48)
+    y = p.text("من: الإدارة العامة", y, 48)
+    y = p.text(f"التاريخ: {doc_date(rng, indic)}", y, 48)
+    y = p.text(f"الموضوع: متابعة العقد رقم {dig(str(rng.randint(100, 9999)), indic)}", y, 48) + 50
+    for t in body_lines(rng, 10, AR_PLAIN, AR_NUMERIC, AR_LATIN, indic):
+        y = p.text(t, y, 50)
+    return p.img, [], p.lines
+
+
+def memo_en(cx, indic):
+    rng = cx.rng
+    p = TextPage(cx, False)
+    y = p.text("Internal memo", 150, 60, True, "center") + 40
+    y = p.text("To: Accounts Department", y, 48)
+    y = p.text("From: General Management", y, 48)
+    y = p.text(f"Date: {doc_date(rng, False)}", y, 48)
+    y = p.text(f"Subject: contract No. {rng.randint(100, 9999)}", y, 48) + 50
+    for t in body_lines(rng, 10, EN_PLAIN, EN_NUMERIC, [], False):
+        y = p.text(t, y, 50)
+    return p.img, [], p.lines
+
+
+def invoice_rows(rng, n, items, indic_unused=False):
+    return [{"serial": str(i + 1), "details": rng.choice(items), "amount": fmt(float(rng.randint(5, 900) * 1000))} for i in range(n)]
+
+
+def invoice_ar(cx, indic):
+    rng = cx.rng
+    p = TextPage(cx, True)
+    y = p.text("فاتورة", 150, 64, True, "center") + 30
+    y = p.text(f"رقم الفاتورة: {dig(str(rng.randint(100, 99999)), indic)}", y, 48)
+    y = p.text(f"تاريخ الفاتورة: {doc_date(rng, indic)}", y, 48)
+    y = p.text(f"اسم الزبون: {rng.choice(AR_FIRMS)}", y, 48) + 40
+    rows = invoice_rows(rng, 6, AR_ITEMS)
+    total = round(sum(num(r["amount"]) for r in rows), 2)
+    cols = {"serial": (2130, 2300), "details": (1000, 2130), "amount": (300, 1000)}
+    order = ["serial", "details", "amount"]
+    hdr = {"serial": "ت", "details": "البيان", "amount": "المبلغ"}
+    tot = {"details": "المجموع", "amount": fmt(total)}
+    draw_table(p.dr, cx, cols, order, y, 90, hdr, rows, tot, indic, "ar")
+    y += 90 * (len(rows) + 2) + 70
+    tax = rng.choice([5, 10, 15])
+    y = p.text(f"الضريبة بنسبة {dig(str(tax), indic)} بالمئة مقدارها {dig(fmt(round(total * tax / 100, 2)), indic)} دينار", y, 48)
+    y = p.text(f"المبلغ الكلي {dig(fmt(round(total * (100 + tax) / 100, 2)), indic)} دينار فقط", y, 48, True)
+    y = p.text(f"آخر موعد للدفع {doc_date(rng, indic)}", y, 48)
+    p.text("شكرا لتعاملكم معنا", y + 40, 46, False, "center")
+    return p.img, [table_truth(cols, hdr, rows, tot)], p.lines
+
+
+def invoice_en(cx, indic):
+    rng = cx.rng
+    p = TextPage(cx, False)
+    y = p.text("INVOICE", 150, 64, True, "center") + 30
+    y = p.text(f"Invoice No: INV-{rng.randint(100, 99999)}", y, 48)
+    y = p.text(f"Invoice date: {doc_date(rng, False)}", y, 48)
+    y = p.text(f"Customer: {rng.choice(EN_FIRMS)}", y, 48) + 40
+    rows = invoice_rows(rng, 6, EN_ITEMS)
+    total = round(sum(num(r["amount"]) for r in rows), 2)
+    cols = {"serial": (180, 340), "details": (340, 1500), "amount": (1500, 2200)}
+    order = ["serial", "details", "amount"]
+    hdr = {"serial": "No.", "details": "Description", "amount": "Amount"}
+    tot = {"details": "Total", "amount": fmt(total)}
+    draw_table(p.dr, cx, cols, order, y, 90, hdr, rows, tot, False, "en")
+    y += 90 * (len(rows) + 2) + 70
+    tax = rng.choice([5, 10, 15])
+    y = p.text(f"Tax at {tax} percent comes to {fmt(round(total * tax / 100, 2))} IQD", y, 48)
+    y = p.text(f"Total due {fmt(round(total * (100 + tax) / 100, 2))} IQD only", y, 48, True)
+    y = p.text(f"Payment is due by {doc_date(rng, False)}", y, 48)
+    p.text("Thank you for your business.", y + 40, 46, False, "center")
+    return p.img, [table_truth(cols, hdr, rows, tot)], p.lines
+
+
 def degrade(im, kind, seed):
     rng = np.random.default_rng(seed)
     if kind == "clean300":
@@ -239,6 +499,18 @@ KINDS = [  # name, builder, indic, doc_type, lang
     ("twocol_w", twocol, False, "twocol", "ar"),
     ("english", english, False, "statement_en", "en"),
 ]
+# Their seeds live apart from KINDS (base + 500 + ...), so adding here never moves an old page.
+TEXT_KINDS = [  # name, builder, indic, doc_type, lang
+    ("letter_ar_w", letter_ar, False, "letter_ar", "ar"),
+    ("letter_ar_i", letter_ar, True, "letter_ar", "ar"),
+    ("letter_en", letter_en, False, "letter_en", "en"),
+    ("memo_ar_w", memo_ar, False, "memo_ar", "ar"),
+    ("memo_ar_i", memo_ar, True, "memo_ar", "ar"),
+    ("memo_en", memo_en, False, "memo_en", "en"),
+    ("invoice_ar_w", invoice_ar, False, "invoice_ar", "ar"),
+    ("invoice_ar_i", invoice_ar, True, "invoice_ar", "ar"),
+    ("invoice_en", invoice_en, False, "invoice_en", "en"),
+]
 
 
 def main():
@@ -265,6 +537,17 @@ def main():
                 im.save(f"{out}/{pid}.png")
                 truth = {"id": pid, "split": a.split, "seed": seed, "doc_type": doc_type, "lang": lang,
                          "digits": "indic" if indic else "western", "degrade": d, "dpi": dpi, "tables": tables}
+                json.dump(truth, open(f"{out}/{pid}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                pages.append(pid)
+        for ki, (name, fn, indic, doc_type, lang) in enumerate(TEXT_KINDS):
+            seed = base + 500 + si * 20 + ki
+            img, tables, lines = fn(Ctx(a.split, random.Random(seed)), indic)
+            for d in degr:
+                im, dpi = degrade(img, d, seed)
+                pid = f"{name}_s{seed}_{d}"
+                im.save(f"{out}/{pid}.png")
+                truth = {"id": pid, "split": a.split, "seed": seed, "doc_type": doc_type, "lang": lang, "group": "text",
+                         "digits": "indic" if indic else "western", "degrade": d, "dpi": dpi, "tables": tables, "lines": lines}
                 json.dump(truth, open(f"{out}/{pid}.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
                 pages.append(pid)
     json.dump({"split": a.split, "pages": pages}, open(f"{out}/index.json", "w"), indent=1)
