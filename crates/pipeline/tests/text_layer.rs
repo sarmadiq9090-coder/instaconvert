@@ -87,3 +87,93 @@ fn wrong_amount_is_never_green() {
     let reasons: Vec<&str> = d.flags.iter().map(|f| f.reason.as_str()).collect();
     assert!(reasons.contains(&"tot_mismatch") && reasons.contains(&"ser_gap"), "{reasons:?}");
 }
+
+const REASON: &str = "pipe_text_not_in_layer";
+
+/// Six digit-shaped glyphs of ink: what a number drawn as a picture looks like.
+fn draw_number(p: &mut PageData, x0: u32, y0: u32) {
+    for i in 0..6 {
+        for y in y0..y0 + 30 {
+            for x in x0 + i * 26..x0 + i * 26 + 18 {
+                p.image.put_pixel(x, y, Luma([0]));
+            }
+        }
+    }
+}
+
+/// `text` in the layer at (x0, y0), with ink under every glyph.
+fn write_line(p: &mut PageData, x0: u32, y0: u32, text: &str) {
+    for (i, ch) in text.chars().enumerate() {
+        let x = x0 + i as u32 * 20;
+        p.chars.push(TextChar { ch, bbox: [x as f32, y0 as f32, 18.0, 30.0] });
+        if ch != ' ' {
+            for y in y0..y0 + 30 {
+                for xx in x + 2..x + 16 {
+                    p.image.put_pixel(xx, y, Luma([0]));
+                }
+            }
+        }
+    }
+}
+
+fn balanced_page() -> PageData {
+    page(&[("1", "ايداع", "1,000"), ("2", "سحب", "250.50"), ("3", "رسوم", "49.50")], "1,300.00")
+}
+
+fn hole_flags(d: &model::Document) -> Vec<&model::Flag> {
+    d.flags.iter().filter(|f| f.reason == REASON && f.is_open()).collect()
+}
+
+/// A digital table and, under it, a total that exists only as a picture: the table's text makes it
+/// a text-layer page, so no reader looks at that line. It must not vanish with no word, least of
+/// all from a page that reads as consistent.
+#[test]
+fn a_number_outside_the_layer_is_flagged_and_the_page_is_not_consistent() {
+    let mut p = balanced_page();
+    draw_number(&mut p, 300, 800);
+    let (d, _) = convert(&[p], &opts());
+    let f = hole_flags(&d);
+    assert_eq!(f.len(), 1, "flags: {:#?}", d.flags);
+    let c = f[0].crop_ref.as_ref().expect("the flag shows the line in the original");
+    assert!(c.bbox[1] <= 800 && c.bbox[1] + c.bbox[3] >= 830 && c.bbox[0] <= 300, "{:?}", c.bbox);
+    assert_ne!(d.summary.state, State::Consistent);
+}
+
+/// The same when only part of a line has text: the label is read, the number next to it is not.
+#[test]
+fn a_number_outside_the_layer_on_a_line_with_text_is_flagged() {
+    let mut p = balanced_page();
+    write_line(&mut p, 200, 800, "Total due");
+    draw_number(&mut p, 420, 800);
+    let (d, _) = convert(&[p], &opts());
+    let f = hole_flags(&d);
+    assert_eq!(f.len(), 1, "flags: {:#?}", d.flags);
+    assert_eq!(f[0].args.get("raw").map(String::as_str), Some("Total due"));
+    assert!(d.blocks.iter().any(|b| b.table.is_none() && b.text == "Total due"), "what was read stays");
+    assert_ne!(d.summary.state, State::Consistent);
+}
+
+/// Each line that the layer misses has its own flag, in the original's place.
+#[test]
+fn each_line_outside_the_layer_has_its_own_flag() {
+    let mut p = balanced_page();
+    draw_number(&mut p, 300, 800);
+    draw_number(&mut p, 300, 900);
+    let (d, _) = convert(&[p], &opts());
+    let tops: Vec<u32> = hole_flags(&d).iter().filter_map(|f| f.crop_ref.as_ref()).map(|c| c.bbox[1]).collect();
+    assert_eq!(tops.len(), 2, "flags: {:#?}", d.flags);
+    assert_ne!(tops[0], tops[1]);
+}
+
+/// Text the layer does cover is no reason to look: a healthy digital page stays consistent.
+#[test]
+fn lines_the_layer_covers_are_not_flagged() {
+    let mut p = balanced_page();
+    write_line(&mut p, 200, 800, "Total due 1,300.00 IQD");
+    write_line(&mut p, 200, 900, "1,300.00");
+    let (d, _) = convert(&[p], &opts());
+    assert!(hole_flags(&d).is_empty(), "flags: {:#?}", d.flags);
+    assert_eq!(d.summary.state, State::Consistent, "{:#?}", d.flags);
+    let lines: Vec<&str> = d.blocks.iter().filter(|b| b.table.is_none()).flat_map(|b| b.text.lines()).collect();
+    assert_eq!(lines, ["Total due 1,300.00 IQD", "1,300.00"]);
+}

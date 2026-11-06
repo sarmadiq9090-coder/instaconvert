@@ -150,3 +150,85 @@ fn searchable_pdf_reads_back_the_same_rows() {
     let heads = |d: &Document| -> Vec<Option<String>> { d.tables.iter().flat_map(|t| t.columns.iter().map(|c| c.header.clone())).collect() };
     assert_eq!(heads(&doc2), heads(&doc), "printed headers survive (they were missing from Page.words: 31 rows)");
 }
+
+/// A one-page digital PDF: each line printed in Helvetica at (72, y), going down the page.
+fn digital_pdf(lines: &[&str]) -> Vec<u8> {
+    let mut content = String::from("BT /F1 12 Tf 14 TL 72 720 Td ");
+    for l in lines {
+        content.push_str(&format!("({l}) Tj T* "));
+    }
+    content.push_str("ET");
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offs = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offs {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+/// Real glyphs under pdfium's real boxes, narrow ones included: nothing is outside the layer.
+#[test]
+fn a_digital_pdf_has_no_writing_outside_its_text() {
+    let Some(dir) = lib_dir() else {
+        eprintln!("skip: pdfium not found (set PDFIUM_DIR)");
+        return;
+    };
+    let lines = [
+        "Invoice No: INV-27609",
+        "Invoice date: 23/04/2023",
+        "Tax at 5 percent comes to 338,400.00 IQD",
+        "Rate 1 : 1 . 1 / 1",
+        "Total due 3,722,400.00 IQD only",
+        "1",
+        "i l . , : ; ! 1",
+    ];
+    let back = pdf::decode(&digital_pdf(&lines), None, &dir).expect("decode");
+    assert!(!back.pages[0].chars.is_empty());
+    let (d, _) = convert(&back.pages, &opts(back.kind));
+    let text: Vec<&str> = d.blocks.iter().flat_map(|b| b.text.lines()).collect();
+    assert!(text.contains(&"Total due 3,722,400.00 IQD only"), "{text:?}");
+    assert!(!open_flags(&d).iter().any(|f| f.contains("pipe_text_not_in_layer")), "{:?}", open_flags(&d));
+}
+
+/// A real PDF: its table has text, and a number under the table exists only in the page's picture.
+/// What pdfium gives makes it a text page, so nothing reads that line: it needs an open flag.
+#[test]
+fn a_number_only_in_the_picture_of_a_text_pdf_gets_a_flag() {
+    let Some(dir) = lib_dir() else {
+        eprintln!("skip: pdfium not found (set PDFIUM_DIR)");
+        return;
+    };
+    let (mut p, _) = page(5);
+    for i in 0..6 {
+        for y in 900..930 {
+            for x in 300 + i * 26..318 + i * 26 {
+                p.image.put_pixel(x, y, Luma([0]));
+            }
+        }
+    }
+    // Only the table's text goes into the PDF: the pictured number is on no word.
+    let (doc, images) = convert(&[p], &opts(SourceKind::Text));
+    let ex = model::exporter("pdf").expect("pdf-ocr exporter linked");
+    let mut pdf_bytes = Vec::new();
+    ex.export(&doc, &ExportOpts { lang: Lang::Ar, review: false, images: Some(&Pages(images)) }, &mut pdf_bytes).expect("export");
+    let back = pdf::decode(&pdf_bytes, None, &dir).expect("decode");
+    assert!(!back.pages[0].chars.is_empty(), "a text page, as far as the pipeline can tell");
+    let (doc2, _) = convert(&back.pages, &opts(back.kind));
+    let holes: Vec<_> = doc2.flags.iter().filter(|f| f.reason == "pipe_text_not_in_layer" && f.is_open()).collect();
+    assert_eq!(holes.len(), 1, "flags: {:?}", open_flags(&doc2));
+    assert_ne!(doc2.summary.state, model::State::Consistent);
+}

@@ -5,7 +5,8 @@
 //!
 //! No number may vanish silently from a line: `guard_numbers` cross-checks the digits of every
 //! OCR'd line and flags the line when it finds doubt. A false flag costs a glance at the
-//! original; a silent loss costs a wrong document.
+//! original; a silent loss costs a wrong document. On a text-layer page no reader looks at the
+//! ink, so `ink_outside_layer` flags the writing that the layer does not cover.
 
 use image::GrayImage;
 use layout::{MarkKind, page_text, under_stamp, word_boxes};
@@ -27,6 +28,11 @@ static TEXT_REASONS: &[model::Reason] = &[
         key: "pipe_text_number_order",
         ar: "الأرقام المتجاورة في السطر «{raw}» قد يكون ترتيبها مختلفًا؛ قارنها بالأصل",
         en: "The numbers next to each other in the line “{raw}” may be in another order; compare them with the original",
+    },
+    model::Reason {
+        key: "pipe_text_not_in_layer",
+        ar: "في الصفحة {page} كتابة ليست في نص ملف PDF، فلم تُقرأ وقد يكون فيها رقم؛ قارنها بالأصل",
+        en: "Page {page} shows writing that is not in the PDF's text, so it was not read and may hold a number; compare it with the original",
     },
 ];
 
@@ -252,6 +258,17 @@ pub(crate) fn words_in(img: &GrayImage, text: &str, bbox: [u32; 4]) -> Vec<Word>
     words.iter().zip(boxes).map(|(t, b)| Word { text: (*t).to_string(), bbox: b, ..Default::default() }).collect()
 }
 
+/// A word's worth of ink in `seg` that no character of the text layer lies on: writing drawn as a
+/// picture. A page with enough text anywhere is a text page, so nothing else would read it.
+fn ink_outside_layer(img: &GrayImage, chars: &[TextChar], seg: [u32; 4]) -> bool {
+    let on = |w: &[u32; 4], c: &TextChar| {
+        let [x, y, cw, ch] = c.bbox;
+        let [wx, wy, ww, wh] = w.map(|v| v as f32);
+        !c.ch.is_whitespace() && !c.ch.is_control() && x < wx + ww && wx < x + cw && y < wy + wh && wy < y + ch
+    };
+    word_boxes(img, seg).iter().any(|w| !chars.iter().any(|c| on(w, c)))
+}
+
 const REF_KEYS: &[&str] = &["رقم", "العدد", "المرجع", "الرقم", "ref", "ref.", "no.", "number", "invoice", "فاتورة", "التاريخ", "date"];
 
 fn starts_with_any(t: &str, keys: &[&str]) -> bool {
@@ -298,6 +315,9 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             }
             if doubt.order {
                 out.flags.push(Flag::new("pipeline", "pipe_text_number_order").arg("raw", &text).crop(Some(&crop)).warn());
+            }
+            if !chars.is_empty() && (text.trim().is_empty() || ink_outside_layer(img, chars, *seg)) {
+                out.flags.push(Flag::new("pipeline", "pipe_text_not_in_layer").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
             }
             if text.trim().is_empty() {
                 continue;
