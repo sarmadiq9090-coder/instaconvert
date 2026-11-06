@@ -42,13 +42,13 @@ function modeCard(id, mi, avail) {
     ? [h("span", { class: "pb private", html: icon("lock_closed", 12) }, " ", t("priv_azure")), h("span", { class: "pb public", html: icon("warning_f", 12) }, " ", t("priv_gemini_free")), h("span", { class: "pb depends" }, t("priv_chat"))]
     : [h("span", { class: "pb local", html: icon("lock_closed", 12) }, " ", t("priv_local"))];
   return h("button", { class: `mode${on ? " on" : ""}`, disabled: !avail, "data-mode": id, role: "radio", "aria-checked": String(on), onclick: () => setMode(id) },
-    id === "fast" ? h("span", { class: "def" }, t("mode_default")) : null,
+    id === "fast" ? h("span", { class: "def" }, t(ocrReady() ? "mode_default_ready" : "mode_default")) : null,
     h("div", { class: "hd" }, h("span", { class: `mi${id === "online" ? " cloud" : ""}`, html: icon(mi, 20) }), h("span", { class: "t" }, t(`mode_${id}`), h("small", {}, t(`mode_${id}_sub`))), h("span", { class: `radio${on ? " on" : ""}` })),
     h("div", { class: "d" }, t(`mode_${id}_d`)),
     h("dl", {},
       h("dt", {}, t("mode_speed")), h("dd", {}, t(`speed_target_${id}`)),
       h("dt", {}, t("mode_accuracy")), h("dd", {}, ...accuracyLines(id)),
-      id === "accurate" && !ocrReady() ? [h("dt", {}, t("mode_download")), h("dd", {}, h("span", { html: icon("arrow_download", 12) }), " ", t("mode_download_d"))] : null,
+      id !== "online" && !ocrReady() ? [h("dt", {}, t("mode_reader")), h("dd", {}, h("span", { html: icon("warning_f", 12) }), " ", t("mode_reader_missing"))] : null,
       h("dt", {}, t("mode_privacy")), h("dd", { class: "pbs" }, ...privacy)),
     avail ? null : h("div", { class: "chip" }, t("mode_unavailable")));
 }
