@@ -67,10 +67,12 @@ def main():
         m = out / f"blend_a{al}.onnx"
         subprocess.run([sys.executable, str(HERE / "blend_onnx.py"), a.base, a.ft, str(al), str(m)], check=True)
         dj = out / f"blend_a{al}.devf.deployed.jsonl"
-        if not dj.exists():
+        if not dj.exists():  # written to .part and renamed, so a killed run is redone, never half-used
+            part = dj.with_suffix(".part")
             subprocess.run([HARNESS, "--labels", f"{a.data}/devf/labels.jsonl", "--kinds", "amount,date,serial",
-                            "--numb", str(m), "--reuse", a.base_devf_deployed, "--out", str(dj), "--threads", str(a.threads)],
+                            "--numb", str(m), "--reuse", a.base_devf_deployed, "--out", str(part), "--threads", str(a.threads)],
                            check=True, stdout=subprocess.DEVNULL)
+            part.replace(dj)
         e = evaluate(str(m), a.data, str(dj), a.cache, a.threads)
         row = {"sha256": V.sha_file(m)}
         conds = True
