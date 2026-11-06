@@ -109,6 +109,11 @@ pub struct Request {
     /// Sandbox self-test instead of a conversion.
     #[serde(default)]
     pub probe: Option<Probe>,
+    /// The user chose online reading for this document: a document nothing here could read is
+    /// still answered with its page images, for the parent to offer to a provider (the reading
+    /// models may not be on this PC). The parent holds it back from export until it is read.
+    #[serde(default)]
+    pub keep_unread: bool,
 }
 
 /// Things a sandboxed worker must NOT be able to do.
@@ -409,7 +414,9 @@ pub fn convert_stream(
     let source = Source { sha256: sha256_hex(bytes), kind: reader.kind(), pages, locked: reader.locked(), name: req.name.clone() };
     let (mut doc, _) = stream.finish(&pipeline::Options { mode: req.mode, source });
     account_for_pages(&doc, pages, sent)?;
-    refuse_unread(&doc, &ink)?;
+    if !req.keep_unread {
+        refuse_unread(&doc, &ink)?;
+    }
     flag_unread_pages(&mut doc, &ink);
     Ok(doc)
 }
@@ -447,6 +454,12 @@ fn refuse_unread(doc: &Document, ink: &[bool]) -> Result<(), (String, String)> {
         return Err(("no_text_read".into(), "nothing was read from the document".into()));
     }
     Ok(())
+}
+
+/// The same judgement for the parent, on a document it was given with `keep_unread`.
+pub fn would_be_refused(doc: &Document) -> bool {
+    let ink = vec![true; doc.pages.len()];
+    refuse_unread(doc, &ink).is_err()
 }
 
 /// An open error on each page with ink that gave nothing, first in review order: the document
@@ -913,7 +926,7 @@ pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: 
 
 /// Run a [`Probe`] in the sandboxed worker; returns the level it ran at and what it could do.
 pub fn probe_in_child(exe: &Path, probe: Probe) -> Result<(platform::sandbox::Level, ProbeReport), (String, String)> {
-    let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: Some(probe) };
+    let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: Some(probe), keep_unread: false };
     let (frames, level) = run_child(exe, &req, &[], &mut |_| {}, &Cancel::default())?;
     match serde_json::from_slice::<Response>(&frames[0]) {
         Ok(Response::Probe { report }) => Ok((level, report)),
@@ -1031,7 +1044,7 @@ mod tests {
     }
 
     fn request() -> Request {
-        Request { name: Some("x.png".into()), mode: model::Mode::Fast, password: None, probe: None }
+        Request { name: Some("x.png".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false }
     }
 
     /// No engine is linked into this test: a scan cannot be read, and must not "succeed".
@@ -1039,6 +1052,19 @@ mod tests {
     fn a_scan_without_readers_is_a_typed_error_not_an_empty_document() {
         let r = convert_bytes(&synthetic_scan_png(), &request(), Path::new("."));
         assert!(matches!(&r, Err((code, _)) if code == "no_engine"), "{:?}", r.as_ref().map(|o| &o.doc.summary));
+    }
+
+    /// Asked for by the parent when the user chose online: the images come back, and the
+    /// document says it would have been refused.
+    #[test]
+    fn a_scan_without_readers_keeps_its_images_only_when_asked() {
+        let req = Request { keep_unread: true, ..request() };
+        let out = convert_bytes(&synthetic_scan_png(), &req, Path::new(".")).unwrap();
+        assert_eq!(out.pages.len(), 1);
+        assert_eq!(out.doc.pages.len(), 1);
+        assert!(would_be_refused(&out.doc));
+        assert!(out.doc.flags.iter().any(|f| f.reason == "pipe_engine_missing" && f.is_open()));
+        assert_ne!(out.doc.summary.state, model::State::Consistent);
     }
 
     #[test]
@@ -1319,7 +1345,8 @@ mod tests {
     }
 
     fn request_stream(bytes: &[u8]) -> Vec<u8> {
-        let mut v = serde_json::to_vec(&Request { name: Some("long.pdf".into()), mode: model::Mode::Fast, password: None, probe: None }).unwrap();
+        let mut v =
+            serde_json::to_vec(&Request { name: Some("long.pdf".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false }).unwrap();
         v.push(b'\n');
         v.extend_from_slice(bytes);
         v
@@ -1412,7 +1439,7 @@ mod tests {
         let bin = exe.with_file_name("out.bin");
         std::fs::write(&bin, &out).unwrap();
         std::fs::write(&exe, format!("#!/bin/sh\nexec /bin/cat {}\n", bin.display())).unwrap();
-        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
         let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
         assert!(matches!(&r, Err((code, d)) if code == "internal" && d.contains("page images")), "{:?}", r.err());
     }
@@ -1444,7 +1471,7 @@ mod tests {
     #[test]
     fn the_crash_code_is_kept() {
         let exe = fake_worker("crash", "#!/bin/sh\nexit 7\n");
-        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
         let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
         assert!(matches!(&r, Err((_, d)) if d.contains("0x00000007")), "{:?}", r.err());
     }
@@ -1456,7 +1483,7 @@ mod tests {
         let exe = fake_worker("hang", "#!/bin/sh\nexec /bin/sleep 60\n");
         TEST_BASE_RUN_MS.with(|c| c.set(700));
         let t0 = std::time::Instant::now();
-        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
         let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &Cancel::default());
         assert!(matches!(&r, Err((code, _)) if code == "timeout"), "{:?}", r.err());
         assert!(t0.elapsed() < std::time::Duration::from_secs(20));
@@ -1480,7 +1507,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(500));
             c2.cancel();
         });
-        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+        let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
         let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &c);
         assert!(matches!(&r, Err((code, _)) if code == "cancelled"), "{:?}", r.err());
         assert!(t0.elapsed() < std::time::Duration::from_secs(10), "cancel waited for the worker");

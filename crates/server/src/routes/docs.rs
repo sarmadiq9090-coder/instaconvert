@@ -45,6 +45,9 @@ struct ConvertQ {
     mode: Option<String>,
     /// Stream `application/x-ndjson` events (also with `Accept: application/x-ndjson`).
     stream: Option<String>,
+    /// `1`: the user chose online reading for this document. With the setting on, a document
+    /// nothing here can read is kept with its images instead of refused.
+    online: Option<String>,
 }
 
 fn file_name_only(n: &str) -> String {
@@ -104,10 +107,11 @@ async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers:
     }
     // The password travels in a header, goes to the worker's stdin, and is dropped.
     let password = headers.get("x-ic-password").and_then(|v| v.to_str().ok()).map(String::from).filter(|s| !s.is_empty());
+    let keep_unread = q.online.as_deref() == Some("1") && st.settings.read().await.online_enabled;
     let stream = matches!(q.stream.as_deref(), Some("1" | "true")) || headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("application/x-ndjson"));
     if !stream {
         // If the client goes away, this future is dropped and the JobGuard kills the worker.
-        return match convert_and_store(&st, body.to_vec(), q.name.as_deref(), q.mode.as_deref(), password, None).await {
+        return match convert_and_store(&st, body.to_vec(), q.name.as_deref(), q.mode.as_deref(), password, None, keep_unread).await {
             Ok((id, doc)) => Json(json!({ "id": id, "doc": doc })).into_response(),
             Err((status, code)) => err(status, &code),
         };
@@ -115,7 +119,7 @@ async fn convert(State(st): State<AppState>, Query(q): Query<ConvertQ>, headers:
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     let (name, mode) = (q.name.clone(), q.mode.clone());
     tokio::spawn(async move {
-        let fut = convert_and_store(&st, body.to_vec(), name.as_deref(), mode.as_deref(), password, Some(tx.clone()));
+        let fut = convert_and_store(&st, body.to_vec(), name.as_deref(), mode.as_deref(), password, Some(tx.clone()), keep_unread);
         tokio::pin!(fut);
         // The client disconnected: drop the conversion (its JobGuard kills the worker).
         let r = tokio::select! {
@@ -160,11 +164,25 @@ pub fn run_conversion(
 /// only a review may produce (decisions, fixes, user flags), give every flag a
 /// fresh id (a forged id could wrap the next id, or make a decision hit the wrong
 /// flag), then re-run every check and recompute the summary, so a forged answer
-/// cannot show green.
+/// cannot show green. The worker has no network: anything it says about an online
+/// provider is forged too, and where a value came from must stay true.
 pub fn distrust_worker_answer(doc: &mut Document, sha256: &str, name: Option<String>, images: usize) {
     doc.source.sha256 = sha256.to_string();
     doc.source.name = name;
     doc.source.pages = images as u32;
+    doc.provider = None;
+    doc.privacy = model::Privacy::Local;
+    if doc.mode == Mode::Online {
+        doc.mode = Mode::Fast;
+    }
+    doc.readers.retain(|r| !r.id.starts_with(online::READER_PREFIX));
+    for t in &mut doc.tables {
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                c.reads.retain(|x| !online::merge::is_online_read(x));
+            }
+        }
+    }
     doc.flags.retain(|f| f.check != "user");
     // Our own ids, small and dense (p0.. for the pipeline's, f0.. for checks'):
     // a forged id ("f4294967295", text, duplicates) never reaches the review.
@@ -208,6 +226,7 @@ pub async fn convert_and_store(
     mode: Option<&str>,
     password: Option<String>,
     events: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+    keep_unread: bool,
 ) -> Result<(String, Document), (StatusCode, String)> {
     let mode = match mode {
         Some("accurate") => Mode::Accurate,
@@ -216,7 +235,7 @@ pub async fn convert_and_store(
     let name = name.map(file_name_only);
     // Our own facts about the input, never the worker's.
     let sha256 = worker::sha256_hex(&bytes);
-    let req = worker::Request { name: name.clone(), mode, password, probe: None };
+    let req = worker::Request { name: name.clone(), mode, password, probe: None, keep_unread };
     let (exe, lib) = (st.worker_exe.clone(), st.lib_dir.clone());
     let guard = JobGuard::new(st);
     let (job, cancel) = (guard.id.clone(), guard.cancel.clone());
@@ -260,9 +279,16 @@ pub async fn convert_and_store(
     let mut rnd = [0u8; 4];
     getrandom::fill(&mut rnd).expect("OS random numbers");
     let id = format!("{}{}", &sha256[..16], rnd.iter().map(|x| format!("{x:02x}")).collect::<String>());
-    crate::routes::history::record(st, &id, &out.doc).await;
+    // Our own judgement on the checked document: only a request that asked can be held, and a
+    // held document enters the history when it has been read.
+    let held = keep_unread && worker::would_be_refused(&out.doc);
+    if !held {
+        crate::routes::history::record(st, &id, &out.doc).await;
+    }
     let doc = out.doc.clone();
-    st.docs.lock().await.insert(id.clone(), Arc::new(RwLock::new(Entry::new(out.doc, out.pages))));
+    let mut new = Entry::new(out.doc, out.pages);
+    new.held_for_online = held;
+    st.docs.lock().await.insert(id.clone(), Arc::new(RwLock::new(new)));
     Ok((id, doc))
 }
 
@@ -346,7 +372,7 @@ pub fn parse_for_target(doc: &Document, target: &model::Target, raw: &str) -> Re
 /// Re-run every check after a decision. A decision never changes a table's columns, so an
 /// open layout flag can stop being raised only because the learned layouts changed (switched
 /// off, forgotten, another one learned). That must not clear it: only the user's decision does.
-fn recheck(doc: &mut Document) {
+pub(crate) fn recheck(doc: &mut Document) {
     let open: Vec<model::Flag> = doc.flags.iter().filter(|f| f.check == "templates" && f.status == model::FlagStatus::Open).cloned().collect();
     pipeline::revalidate(doc);
     let same = |a: &model::Flag, b: &model::Flag| a.check == b.check && a.cell == b.cell && a.reason == b.reason;
@@ -457,6 +483,9 @@ struct ExportQ {
 async fn render(st: &AppState, id: &str, fmt: &str, q: &ExportQ) -> Result<(Vec<u8>, String, &'static str), Response> {
     let ex = model::exporter(fmt).ok_or_else(|| err(StatusCode::NOT_FOUND, "no such format"))?;
     let e = entry(st, id).await.ok_or_else(|| err(StatusCode::NOT_FOUND, "no such document"))?;
+    if e.read().await.held_for_online {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "no_text_read"));
+    }
     let lang = match q.lang.as_deref() {
         Some(l) => Lang::parse(l),
         None => Lang::parse(st.ui_lang().await),

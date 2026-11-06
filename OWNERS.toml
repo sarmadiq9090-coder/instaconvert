@@ -43,6 +43,8 @@ qa = "qa"
 "engines/gemini/**" = "online"
 "engines/azure/**" = "online"
 "engines/chat-handoff/**" = "online"
+"crates/online/**" = "online"
+"checks/online/**" = "online"
 
 "crates/numparse/**" = "checks"
 "crates/tafqit/**" = "checks"

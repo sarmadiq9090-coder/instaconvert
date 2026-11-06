@@ -16,7 +16,7 @@ Release only when the app is complete (owner, 2026-11-04). "Built" means the cod
 | Review screen, Match bar, keymap | built | The original is on screen beside each fix (table cells, fields, words). |
 | Batch folders, history, crash log + Report a problem | built | |
 | What's new | partly | Settings links to the releases page; there is no What's new screen. |
-| Online modes with per-document consent | planned | Not built; the tile on Home is disabled. |
+| Online modes with per-document consent | built, off | Azure Document Intelligence and Gemini with the user's own key, and chat hand-off. Off by default (`online_enabled`); the owner has not approved turning it on. Tested only against a local mock server: no real call to any provider has been made. |
 | AppContainer sandbox | built | `--selftest` runs the worker in AppContainer and checks that it cannot connect, read the user's files, write or start processes. Without AppContainer a conversion fails closed. |
 | Signed updater (minisign) | built, off | Fails closed: `packaging/keys` has no public key yet (owner item). |
 | MSIX | built, test identity | `packaging/msix`, identity `FastKiwi.InstaConvert.Test` until the owner has a Partner Center identity. |

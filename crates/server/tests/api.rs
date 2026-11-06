@@ -188,7 +188,7 @@ async fn accept_all_reports_what_was_really_accepted() {
 #[test]
 fn no_worker_means_no_conversion_in_release() {
     // Without a worker exe and without the debug-only in-process mode: `sandbox`, never parsing here.
-    let req = worker::Request { name: None, mode: model::Mode::Fast, password: None, probe: None };
+    let req = worker::Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
     let r = server::run_conversion(None, false, std::path::Path::new("."), b"%PDF-1.7", &req, &mut |_| {}, &worker::Cancel::default());
     assert!(matches!(&r, Err((code, _)) if code == "sandbox"), "{:?}", r.err());
     assert_eq!(server::IN_PROCESS_ALLOWED, cfg!(debug_assertions));

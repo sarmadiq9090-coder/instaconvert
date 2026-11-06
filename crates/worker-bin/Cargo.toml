@@ -26,6 +26,7 @@ check-hijri = { path = "../../checks/hijri" }
 check-invoice = { path = "../../checks/invoice" }
 check-letter = { path = "../../checks/letter" }
 check-numbers = { path = "../../checks/numbers" }
+check-online = { path = "../../checks/online" }
 check-outliers = { path = "../../checks/outliers" }
 check-serials = { path = "../../checks/serials" }
 check-subtotals = { path = "../../checks/subtotals" }

@@ -4,13 +4,13 @@
 
 - يعمل على جهازك بلا إنترنت وبلا حساب، مجانًا للأبد.
 - واجهة عربية وإنجليزية تتبع لغة ويندوز، ووضع فاتح وداكن.
-- القراءة الآن بالوضع السريع على الجهاز. وضع الدقة العالية قيد الإصلاح، والأوضاع عبر الإنترنت لم تُبنَ بعد.
+- القراءة الآن بالوضع السريع على الجهاز. وضع الدقة العالية قيد الإصلاح. القراءة عبر الإنترنت بمفتاحك أنت مبنية لكنها متوقفة افتراضيًا ولم تُجرَّب بعد مع خدمة حقيقية.
 - الحالة الآن: **قيد البناء**. لا توجد نسخة منشورة بعد. التفاصيل في [ROADMAP.md](ROADMAP.md).
 - الرخصة: Apache-2.0. الاسم والأيقونة علامتان تجاريتان ([TRADEMARKS.md](TRADEMARKS.md)).
 
 **English:** a free, open-source Windows app that turns PDFs and images (bank statements, ledgers, scanned tables, phone photos, official letters and invoices), in Arabic and English, into six formats: Excel, Word, PowerPoint, searchable PDF, page images (JPG or PNG, in a zip) and text. Every cell is read, reconciled against the printed total and running balance, and every doubtful number is flagged. Nothing is corrected silently: the Review screen shows the original beside any fix, and Excel, Word, PowerPoint and text files keep it. Searchable PDF and page images are the page itself as it was, so fixes do not appear on them.
 
-Reading today is the on-device Fast mode. High-accuracy mode is still being fixed, and online modes are not built.
+Reading today is the on-device Fast mode. High-accuracy mode is still being fixed. Online reading with your own key is built but off by default, and has not yet been tried against a real service.
 
 Status: **in development**, no release yet (see [ROADMAP.md](ROADMAP.md)). Accuracy and speed figures are published only from `bench/accuracy.json`, which still says `measured: false`, so the app shows targets, not claims.
 
