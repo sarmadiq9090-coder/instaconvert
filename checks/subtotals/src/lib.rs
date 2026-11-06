@@ -1,6 +1,8 @@
 //! Carried-forward subtotals and the header total.
 //! - A subtotal row («المجموع المنقول», "carried forward") must equal the sum of the data
-//!   rows before it (running) or since the previous subtotal (per page).
+//!   rows before it (running) or since the previous subtotal (per page). The total row at the
+//!   end of a table is checked the same way in each amount column, so a printed total debit
+//!   and total credit are each reconciled on their own (said as a total, not as carried).
 //! - A statement's header total (field `total`, outside an invoice) must equal the printed
 //!   total, else the column sum.
 
@@ -19,6 +21,11 @@ static REASONS: &[Reason] = &[
         key: "sub_mismatch",
         ar: "المجموع المنقول «{raw}» لا يساوي مجموع الصفوف قبله ({running}) ولا مجموع الصفحة ({page_sum})",
         en: "The carried-forward subtotal “{raw}” equals neither the rows before it ({running}) nor the page ({page_sum})",
+    },
+    Reason {
+        key: "sub_total_mismatch",
+        ar: "المجموع المطبوع «{raw}» في عمود «{column}» لا يساوي مجموع صفوفه ({running})",
+        en: "The printed total “{raw}” in column “{column}” does not equal the sum of its rows ({running})",
     },
     Reason {
         key: "hdr_total_mismatch",
@@ -61,13 +68,16 @@ impl Check for Subtotals {
                                 && !s.same_value(run)
                                 && !s.same_value(pg)
                             {
+                                // The table's own total row (the last row) is a total, not carried forward.
+                                let last = t.rows.last().is_some_and(|x| x.id == r.id);
                                 out.push(
-                                    Flag::new("subtotals", "sub_mismatch")
+                                    Flag::new("subtotals", if last { "sub_total_mismatch" } else { "sub_mismatch" })
                                         .at(&CellRef::new(&t.id, &r.id, &c.key))
                                         .crop(cell.crop_ref.as_ref())
                                         .arg("raw", raw)
                                         .arg("running", numparse::show_like(raw, run))
                                         .arg("page_sum", numparse::show_like(raw, pg))
+                                        .arg("column", model::walk::header(c, model::Lang::Ar))
                                         .impact(s.checked_sub(run).map(|d| d.minor_string()).unwrap_or_default()),
                                 );
                             }
@@ -122,6 +132,19 @@ mod tests {
         let f = with_subtotal("310");
         assert_eq!(f.len(), 1);
         assert_eq!((f[0].reason.as_str(), f[0].args["running"].as_str()), ("sub_mismatch", "300"));
+    }
+
+    /// The total row prints total debit and total credit: each side is checked on its own.
+    #[test]
+    fn debit_and_credit_totals_each_checked() {
+        let mut t =
+            table("t0", Shape::TotalsOnly, &[("dr", Role::Debit), ("cr", Role::Credit)], &[&["200", ""], &["", "1,000"], &["300", "50"], &["500", "1,150"]]);
+        t.columns[1].header = Some("دائن".into());
+        t.rows[3].kind = RowKind::Subtotal;
+        let f = Subtotals.run(&doc(vec![t]));
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!((f[0].reason.as_str(), f[0].cell.as_deref()), ("sub_total_mismatch", Some("t0/r3/cr")));
+        assert_eq!((f[0].args["running"].as_str(), f[0].args["column"].as_str()), ("1,050", "دائن"));
     }
 
     #[test]
