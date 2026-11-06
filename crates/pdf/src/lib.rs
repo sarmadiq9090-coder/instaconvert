@@ -104,7 +104,8 @@ fn image_page(bytes: &[u8]) -> Result<GrayImage, InputError> {
     let mut g = img.to_luma8();
     // Phone photos and screenshots are often small: bring them near 300 dpi A4 width.
     if g.width() < 1600 {
-        let k = (2480.0 / g.width() as f32).min(2.0);
+        // Never past MAX_SIDE_PX: the parent refuses larger pages (long phone screenshots).
+        let k = (2480.0 / g.width() as f32).min(2.0).min(MAX_SIDE_PX as f32 / g.width().max(g.height()) as f32);
         if k > 1.05 {
             g = image::imageops::resize(&g, (g.width() as f32 * k) as u32, (g.height() as f32 * k) as u32, image::imageops::FilterType::CatmullRom);
         }
@@ -277,5 +278,15 @@ mod tests {
         png.extend_from_slice(&100_000u32.to_be_bytes());
         png.extend_from_slice(&[8, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(matches!(decode_image(&png), Err(InputError::TooBig) | Err(InputError::Corrupt(_))));
+    }
+
+    #[test]
+    fn tall_phone_screenshot_stays_within_max_side() {
+        // A long scrolling screenshot: narrow enough to be upscaled, tall enough that a full 2x would pass MAX_SIDE_PX.
+        let mut png = Vec::new();
+        image::GrayImage::new(1080, 7000).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let img = &decode_image(&png).unwrap().pages[0].image;
+        assert!(img.width().max(img.height()) <= MAX_SIDE_PX, "{}x{}", img.width(), img.height());
+        assert!(img.width() > 1080, "still upscaled");
     }
 }
