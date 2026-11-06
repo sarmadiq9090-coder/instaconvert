@@ -26,6 +26,8 @@ Source of truth: `origin/claude/train-2026-11-06`. Nothing is merged to `main`.
 - A page with ink and nothing read refuses the whole document: strict, and a decision is pending.
 - MSIX limit, decision pending: the packaged worker's container is a child of the package's, and Windows lets it read and write the package's own data folder even with an explicit deny entry (CI msix job). The user's home is refused. A compromised worker could read or change that folder's history, settings and learned layouts. Moving the data outside the package would change the frozen data path and needs a restricted capability.
 
+- Static CRT in our binaries: decided by the integrator at the owner's request (2026-11-06), an engineering decision, not legal advice. Check `NOTICES.md` wording before a release. A truly clean PC (VM with no Redistributable or VCLibs) is still untested.
+
 ## Owner's hands
 - `packaging/msix/test-install.ps1` on this PC: adds a throwaway certificate to the machine trust store, so only the owner runs it, when the msix job is green.
 - Decisions listed by the qa review: Claude-typed training vocabulary, python-bidi (LGPL, training only), real institution names in the frozen training vocabulary.
