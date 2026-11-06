@@ -34,6 +34,16 @@ static REASONS: &[Reason] = &[
     Reason {
         key: "bal_no_opening", ar: "لا يوجد رصيد افتتاحي؛ الصف الأول لم يُتحقق منه", en: "No opening balance; the first row could not be checked"
     },
+    Reason {
+        key: "bal_amount_blank",
+        ar: "تغيّر الرصيد من {prev} إلى {got}، ولم يُقرأ مبلغ في هذا الصف؛ قارنه بالأصل",
+        en: "The balance moved from {prev} to {got}, but no amount was read on this row; compare it with the original",
+    },
+    Reason {
+        key: "bal_amount_column_blank",
+        ar: "تغيّر الرصيد في {rows} صفًا، ولم يُقرأ شيء في عمود «{column}»؛ قارن العمود بالأصل",
+        en: "The balance moved on {rows} rows, but nothing was read in column “{column}”; compare the column with the original",
+    },
 ];
 
 struct RowVals {
@@ -44,6 +54,10 @@ struct RowVals {
     credit: Option<(String, Money)>,
     amount: Option<(String, Money)>,
     bal_cell: Option<(String, Option<model::CropRef>)>,
+    /// A blank amount with no ink, in a table with one amount column (debit and credit count as
+    /// zero in `delta`, so a lost one breaks the chain): only the balance can say it was lost.
+    /// A blank a reader was given is the number check's.
+    blank_amount: Option<(String, Option<model::CropRef>)>,
 }
 
 fn m(c: Option<&Cell>) -> Option<Money> {
@@ -67,6 +81,9 @@ fn vals(t: &Table) -> Vec<RowVals> {
                 m(c).map(|v| Some((k.clone().unwrap(), v))).ok_or(())
             };
             let (dr, cr, am) = (side(&kd), side(&kc), side(&ka));
+            let no_reader = |c: &&Cell| c.reads.iter().all(|x| x.reader.starts_with("online-"));
+            let blank_amount =
+                get(&ka).filter(|c| kd.is_none() && kc.is_none() && empty(Some(*c))).filter(no_reader).map(|c| (c.col.clone(), c.crop_ref.clone()));
             let delta = if kd.is_some() || kc.is_some() {
                 match (&dr, &cr) {
                     (Ok(d), Ok(c)) => {
@@ -87,6 +104,7 @@ fn vals(t: &Table) -> Vec<RowVals> {
                 credit: cr.ok().flatten(),
                 amount: am.ok().flatten(),
                 bal_cell: kb.as_ref().and_then(|k| r.cell(k)).map(|c| (c.col.clone(), c.crop_ref.clone())),
+                blank_amount,
             }
         })
         .collect()
@@ -215,6 +233,7 @@ impl Check for Balance {
                     r.delta = r.delta.map(|d| Money::new(-d.minor, d.scale));
                 }
             }
+            out.extend(blank_amounts(t, &rows, opening));
             for i in 0..rows.len() {
                 let prev = if i == 0 { opening } else { rows[i - 1].bal };
                 let (Some(prev), Some(delta), Some(got)) = (prev, rows[i].delta, rows[i].bal) else { continue };
@@ -273,6 +292,33 @@ impl Check for Balance {
         }
         out
     }
+}
+
+/// Rows whose balance moved with no amount read. A blank amount where the balance stayed is a line
+/// with no money, and stays silent. A whole column of them is one flag.
+fn blank_amounts(t: &Table, rows: &[RowVals], opening: Option<Money>) -> Vec<Flag> {
+    let mut moved: Vec<Flag> = Vec::new();
+    for i in 0..rows.len() {
+        let prev = if i == 0 { opening } else { rows[i - 1].bal };
+        let (Some((col, crop)), Some(prev), Some(got)) = (&rows[i].blank_amount, prev, rows[i].bal) else { continue };
+        if !prev.same_value(got) {
+            moved.push(
+                Flag::new("balance", "bal_amount_blank")
+                    .at(&CellRef::new(&t.id, &rows[i].id, col))
+                    .crop(crop.as_ref())
+                    .arg("prev", prev)
+                    .arg("got", got)
+                    .impact(got.checked_sub(prev).map(|d| d.minor_string()).unwrap_or_default()),
+            );
+        }
+    }
+    let Some(col) = t.column(Role::Amount) else { return moved };
+    let no_text = t.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&col.key)).all(|c| c.raw.trim().is_empty() && c.fix.is_none());
+    if moved.len() >= 2 && no_text {
+        let column = model::walk::header(col, model::Lang::Ar);
+        return vec![Flag::new("balance", "bal_amount_column_blank").on_table(&t.id).arg("col", &col.key).arg("column", column).arg("rows", moved.len())];
+    }
+    moved
 }
 
 /// The text the user sees in the cell: a fix's raw if fixed, else the original.
@@ -383,6 +429,66 @@ mod tests {
     fn mixed_directions_are_one_table_flag() {
         let f = cash_book(None, &[&["100", "1100"], &["50", "1050"], &["30", "1080"], &["20", "1060"]], "1000");
         assert_eq!(f, vec![("bal_direction".into(), Some("t0".into()), None)]);
+    }
+
+    fn flags(rows: &[&[&str]], opening: Option<&str>) -> Vec<(String, Option<String>)> {
+        let mut t = table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], rows);
+        t.opening_balance = opening.map(|o| total(o, "bal"));
+        Balance.run(&doc(vec![t])).into_iter().filter(|f| f.reason != "bal_no_opening").map(|f| (f.reason, f.cell)).collect()
+    }
+
+    #[test]
+    fn a_blank_amount_is_flagged_only_where_the_balance_moved() {
+        let moved = vec![("bal_amount_blank".to_string(), Some("t0/r1/amt".to_string()))];
+        assert_eq!(flags(&[&["100", "1100"], &["", "1300"], &["50", "1350"]], Some("1000")), moved);
+        assert_eq!(flags(&[&["100", "1100"], &["", "1100"], &["50", "1150"]], Some("1000")), vec![], "a line with no money: nothing moved");
+        // The first row has its own opening balance to compare with, or none to say anything.
+        assert_eq!(flags(&[&["", "1100"], &["50", "1150"]], Some("1000")), vec![("bal_amount_blank".to_string(), Some("t0/r0/amt".to_string()))]);
+        assert_eq!(flags(&[&["", "1100"], &["50", "1150"]], None), vec![], "no opening: bal_no_opening says so");
+        // The balance before it was not read: the number check flags that one.
+        assert_eq!(flags(&[&["100", ""], &["", "1300"], &["50", "1350"]], Some("1000")), vec![]);
+    }
+
+    #[test]
+    fn a_blank_amount_with_a_read_or_a_decision_is_not_a_second_flag() {
+        let mut t = table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], &[&["100", "1100"], &["", "1300"], &["50", "1350"]]);
+        t.opening_balance = Some(total("1000", "bal"));
+        let read = |reader: &str| model::Read { reader: reader.into(), raw: String::new(), p_min: 0.0, alts: vec![] };
+        let run = |t: &Table| Balance.run(&doc(vec![t.clone()])).into_iter().map(|f| f.reason).collect::<Vec<_>>();
+        t.rows[1].cells[0].reads = vec![read("online-azure")];
+        assert_eq!(run(&t), vec!["bal_amount_blank"], "an online reader is no evidence for the number check");
+        t.rows[1].cells[0].reads = vec![read("ppocr-a"), read("ppocr-b")];
+        assert_eq!(run(&t), Vec::<String>::new(), "the number check flags a cell a reader found nothing in");
+        t.rows[1].cells[0].reads = vec![];
+        let value = model::Value::Money { minor: "200".into(), scale: 0 };
+        t.rows[1].cells[0].fix = Some(model::Fix { original: String::new(), value, raw: "200".into(), reason: "typed".into(), by: model::FixBy::User });
+        assert_eq!(run(&t), Vec::<String>::new(), "decided, and the chain now holds");
+    }
+
+    #[test]
+    fn a_whole_amount_column_lost_is_one_flag() {
+        let rows: &[&[&str]] = &[&["", "1100"], &["", "1300"], &["", "1350"]];
+        assert_eq!(flags(rows, Some("1000")), vec![("bal_amount_column_blank".to_string(), Some("t0".to_string()))]);
+        // Nothing moved anywhere: nothing was lost.
+        assert_eq!(flags(&[&["", "1000"], &["", "1000"]], Some("1000")), vec![]);
+    }
+
+    #[test]
+    fn a_debit_and_credit_chain_still_answers_with_its_own_flag() {
+        let f = run(&[&["", "1000", "1000"], &["", "", "800"], &["", "50", "850"]]);
+        assert_eq!(f[0].0, "bal_row", "both sides blank count as zero, so the chain breaks");
+        assert!(f.iter().all(|x| x.0 != "bal_amount_blank"));
+    }
+
+    #[test]
+    fn the_new_reasons_read_in_both_languages() {
+        let mut t = table("t0", Shape::Balance, &[("amt", Role::Amount), ("bal", Role::Balance)], &[&["", "1100"], &["", "1300"]]);
+        t.opening_balance = Some(total("1000", "bal"));
+        let f = Balance.run(&doc(vec![t]));
+        assert_eq!(f[0].reason, "bal_amount_column_blank");
+        for lang in [model::Lang::Ar, model::Lang::En] {
+            assert!(!model::reason_text(&f[0].reason, &f[0].args, lang).contains('{'), "{:?}", f[0].args);
+        }
     }
 
     #[test]

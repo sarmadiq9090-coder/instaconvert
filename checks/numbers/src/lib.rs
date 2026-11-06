@@ -13,12 +13,18 @@
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
 //! - a column of money that no rule above looks at, because it was not read as money: one open
 //!   warning on the column, never one per cell (see [`unread_or_unchecked_columns`]).
+//!
+//! A cell that came back blank is flagged only on evidence that something was there, because a
+//! blank in a sparse column is normal: a reader was given it and returned nothing (see [`unread`]),
+//! a printed money header has nothing under it ([`empty_under_header`]), or a dated row has no money
+//! on either side and no running balance to answer for it ([`rows_without_money`]). A whole column
+//! gets one flag.
 
 use std::collections::BTreeMap;
 
 use linkme::distributed_slice;
 use model::walk::{CellView, cells_with, display_text};
-use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
+use model::{CHECKS, Cell, Check, Column, Document, Flag, Read, Reason, Role, Row, RowKind, Shape, Table};
 use numparse::{AmountError, CurrencyRules, Issue, SepUse, parse_amount, separator_use};
 
 pub struct Numbers;
@@ -117,21 +123,141 @@ fn looks_like_money(raw: &str) -> bool {
 ///   refuses keeps a column from being profiled as money).
 fn unread_or_unchecked_columns(t: &Table, out: &mut Vec<Flag>) {
     for col in t.columns.iter().filter(|c| matches!(c.role, Role::Details | Role::Other)) {
-        let cells: Vec<_> = t.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&col.key)).collect();
+        let cells = data_cells(t, col);
         let filled: Vec<&str> = cells.iter().map(|c| display_text(c).trim()).filter(|s| !s.is_empty()).collect();
-        let flag =
-            |reason: &str| Flag::new("numbers", reason).on_table(&t.id).arg("col", &col.key).arg("column", model::walk::header(col, model::Lang::Ar)).warn();
         if filled.is_empty() {
-            let ink = cells.iter().filter(|c| c.reads.iter().any(|r| !r.reader.starts_with("online-"))).count();
-            if ink >= MIN_CELLS_COLUMN {
-                out.push(flag("num_column_unread").arg("ink", ink).arg("total", cells.len()));
+            // A column the app knows the type of gets `num_column_ink` (see `unread_cells`).
+            let ink = cells.iter().filter(|c| c.reads.iter().any(is_local)).count();
+            if col.role == Role::Other && ink >= MIN_CELLS_COLUMN {
+                out.push(column_flag(t, col, "num_column_unread").arg("ink", ink).arg("total", cells.len()));
             }
             continue;
         }
         let shaped = filled.iter().filter(|s| looks_like_money(s)).count();
         if shaped >= MIN_CELLS_COLUMN && shaped * 2 >= filled.len() {
-            out.push(flag("num_column_unchecked").arg("shaped", shaped).arg("filled", filled.len()));
+            out.push(column_flag(t, col, "num_column_unchecked").arg("shaped", shaped).arg("filled", filled.len()));
         }
+    }
+}
+
+fn column_flag(t: &Table, col: &Column, reason: &str) -> Flag {
+    Flag::new("numbers", reason).on_table(&t.id).arg("col", &col.key).arg("column", model::walk::header(col, model::Lang::Ar)).warn()
+}
+
+fn data_cells<'a>(t: &'a Table, col: &Column) -> Vec<&'a Cell> {
+    t.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&col.key)).collect()
+}
+
+/// A reader we gave the cell to. We give one only a cell with ink in it, and the text layer's mark
+/// says the same; an online reader reads the whole page, so its reads say nothing about ink.
+fn is_local(r: &Read) -> bool {
+    !r.reader.starts_with("online-")
+}
+
+/// Nothing shows in the cell and nobody decided it.
+fn blank(c: &Cell) -> bool {
+    c.fix.is_none() && c.raw.trim().is_empty()
+}
+
+/// A blank cell with ink: every reader given it returned nothing. (If one read something, the
+/// agreement check has the two readers to compare.)
+fn unread(c: &Cell) -> bool {
+    blank(c) && c.reads.iter().any(is_local) && c.reads.iter().filter(|r| is_local(r)).all(|r| r.raw.trim().is_empty())
+}
+
+/// A column with no text in it, where the readers were given at least two cells and read nothing.
+fn all_unread(t: &Table, col: &Column) -> Option<(usize, usize)> {
+    let cells = data_cells(t, col);
+    let ink = cells.iter().filter(|c| unread(c)).count();
+    (ink >= MIN_CELLS_COLUMN && cells.iter().all(|c| blank(c))).then_some((ink, cells.len()))
+}
+
+/// A cell the number walk must have, whatever the readers found: a balance, or an amount where no
+/// running balance answers for it.
+fn required(t: &Table, col: &Column) -> bool {
+    col.role == Role::Balance || (col.role == Role::Amount && t.shape != Shape::Balance)
+}
+
+/// Blank cells with ink in the columns the number walk leaves out. It parses only `MONEY`: a tax
+/// column may hold "15%". A serial is left out because its own check flags every blank one.
+fn unread_cells(t: &Table, out: &mut Vec<Flag>) {
+    for col in t.columns.iter().filter(|c| !required(t, c) && c.role != Role::Serial) {
+        let whole = all_unread(t, col);
+        if let Some((ink, total)) = whole
+            && col.role != Role::Other
+        {
+            out.push(column_flag(t, col, "num_column_ink").arg("ink", ink).arg("total", total));
+        }
+        // Money has the number walk below. A column with no known type and no text is one flag, or
+        // with a single mark a stamp or a tick, which says nothing.
+        let nothing_read = col.role == Role::Other && data_cells(t, col).iter().all(|c| blank(c));
+        if whole.is_some() || MONEY.contains(&col.role) || nothing_read {
+            continue;
+        }
+        // Agreement compares date reads; nobody compares the others, so one empty read is enough.
+        let seen = |c: &Cell| if col.role == Role::Date { unread(c) } else { blank(c) && c.reads.iter().any(is_local) };
+        for r in t.rows.iter().filter(|r| r.kind == RowKind::Data) {
+            let Some(c) = r.cell(&col.key).filter(|c| seen(c)) else { continue };
+            let f = Flag::new("numbers", "num_cell_unread").at(&model::CellRef::new(&t.id, &r.id, &col.key)).crop(c.crop_ref.as_ref());
+            // Text cannot change a number.
+            out.push(if matches!(col.role, Role::Details | Role::Other) { f.warn() } else { f });
+        }
+    }
+}
+
+/// A printed header over money with nothing read under it, and no ink to say why: a lost column, or
+/// one this file does not use. Say so once. A short table says nothing about a column, and a running
+/// balance answers for its debits and credits.
+fn empty_under_header(t: &Table, out: &mut Vec<Flag>) {
+    for col in t.columns.iter().filter(|c| c.header.is_some() && col_needs_a_header_check(t, c)) {
+        let cells = data_cells(t, col);
+        if cells.len() >= MIN_ROWS_SPARSE && cells.iter().all(|c| blank(c) && !c.reads.iter().any(is_local)) {
+            out.push(column_flag(t, col, "num_column_blank").arg("total", cells.len()));
+        }
+    }
+}
+
+fn col_needs_a_header_check(t: &Table, col: &Column) -> bool {
+    match col.role {
+        Role::Debit | Role::Credit => t.shape != Shape::Balance,
+        Role::Tax | Role::UnitPrice => true,
+        _ => false,
+    }
+}
+
+/// A dated row with no money on either side, in a table with no running balance to catch it. A blank
+/// on one side is normal; on both it may be a lost number. A row with no date is the rest of a
+/// description, unless the table has no dates. Many such rows are one flag.
+fn rows_without_money(t: &Table, out: &mut Vec<Flag>) {
+    let sides: Vec<&Column> = t.columns.iter().filter(|c| matches!(c.role, Role::Debit | Role::Credit)).collect();
+    if t.shape == Shape::Balance || sides.is_empty() || t.column(Role::Amount).is_some() {
+        return;
+    }
+    // Every side already has its one column flag.
+    let flagged_whole = |c: &&Column| c.header.is_some() && data_cells(t, c).len() >= MIN_ROWS_SPARSE && data_cells(t, c).iter().all(|x| blank(x));
+    if sides.iter().all(flagged_whole) {
+        return;
+    }
+    let date = t.column(Role::Date);
+    let others: Vec<&Column> = t.columns.iter().filter(|c| !MONEY.contains(&c.role) && c.role != Role::Serial).collect();
+    let filled = |r: &Row, c: &Column| r.cell(&c.key).is_some_and(|x| !display_text(x).trim().is_empty());
+    let started = |r: &Row| match date {
+        Some(d) => filled(r, d),
+        None => others.iter().any(|c| filled(r, c)),
+    };
+    let data = || t.rows.iter().filter(|r| r.kind == RowKind::Data);
+    // A side with a reader's empty read has its own flag.
+    let quiet = |r: &Row, c: &Column| r.cell(&c.key).is_none_or(|x| blank(x) && !x.reads.iter().any(is_local));
+    let empty: Vec<&Row> = data().filter(|r| started(r) && sides.iter().all(|c| quiet(r, c))).collect();
+    if empty.len() >= MIN_ROWS_SPARSE && empty.len() * 2 > data().count() {
+        out.push(Flag::new("numbers", "num_rows_no_amount").on_table(&t.id).arg("rows", empty.len()).arg("total", data().count()).warn());
+        return;
+    }
+    for r in empty {
+        let c = r.cell(&sides[0].key);
+        out.push(
+            Flag::new("numbers", "num_row_no_amount").at(&model::CellRef::new(&t.id, &r.id, &sides[0].key)).crop(c.and_then(|c| c.crop_ref.as_ref())).warn(),
+        );
     }
 }
 
@@ -178,6 +304,31 @@ static REASONS: &[Reason] = &[
         key: "num_column_unchecked",
         ar: "قُرئ العمود «{column}» نصًا، لكن {shaped} من {filled} خلية ممتلئة فيه تبدو مبالغ، فلم تُفحص كأرقام ولم تدخل في أي مجموع؛ قارن العمود بالأصل",
         en: "Column “{column}” was read as text, but {shaped} of its {filled} filled cells look like amounts, so they were not checked as numbers or counted in any total; compare the column with the original",
+    },
+    Reason {
+        key: "num_column_ink",
+        ar: "في {ink} من {total} صفًا من العمود «{column}» حبر بلا نص مقروء: قد تكون كتابة مرسومة كصور؛ قارن العمود بالأصل",
+        en: "{ink} of {total} rows of column “{column}” show ink with no readable text: it may be drawn as pictures; compare the column with the original",
+    },
+    Reason {
+        key: "num_column_blank",
+        ar: "للعمود «{column}» عنوان مطبوع، ولم يُقرأ تحته شيء في {total} صفًا؛ قارن العمود بالأصل",
+        en: "Column “{column}” has a printed header, but nothing was read under it in {total} rows; compare the column with the original",
+    },
+    Reason {
+        key: "num_cell_unread",
+        ar: "في هذه الخلية حبر ولم يُقرأ منها شيء؛ قارنها بالأصل",
+        en: "This cell has ink but nothing was read from it; compare it with the original",
+    },
+    Reason {
+        key: "num_row_no_amount",
+        ar: "في هذا الصف تاريخ أو بيان، ولم يُقرأ له مبلغ في أي عمود؛ قارنه بالأصل",
+        en: "This row has a date or details, but no amount was read for it in any column; compare it with the original",
+    },
+    Reason {
+        key: "num_rows_no_amount",
+        ar: "في {rows} من {total} صفًا تاريخ أو بيان ولم يُقرأ لها مبلغ في أي عمود؛ قارن الجدول بالأصل",
+        en: "{rows} of {total} rows have a date or details, but no amount was read for them in any column; compare the table with the original",
     },
     Reason { key: "num_too_large", ar: "الرقم أطول من المسموح", en: "The number is too long" },
     Reason {
@@ -361,10 +512,10 @@ impl Check for Numbers {
             let f = |reason: &str| Flag::new("numbers", reason).at(&v.cref()).crop(v.cell.crop_ref.as_ref()).arg("raw", &v.cell.raw);
             if raw.is_empty() {
                 // Debit/credit cells are legitimately empty; an amount or balance is not.
-                let required = matches!(v.column.role, Role::Balance) || (v.column.role == Role::Amount && v.table.shape != Shape::Balance);
-                // Ink with no text in the layer can be a number drawn as a picture, in any column.
-                let ink = v.cell.reads.iter().any(|r| r.reader == "text-layer-ink");
-                if !required && !ink {
+                let required = required(v.table, v.column);
+                // Ink that gave no text can be a number drawn as a picture or too poor to read, in
+                // any column. A whole column of it is one flag (`unread_cells`).
+                if !required && (!unread(v.cell) || all_unread(v.table, v.column).is_some()) {
                     continue;
                 }
                 match plainly_blank(&v) {
@@ -409,6 +560,9 @@ impl Check for Numbers {
         for t in &doc.tables {
             column_rules(doc, t, &mut out);
             unread_or_unchecked_columns(t, &mut out);
+            unread_cells(t, &mut out);
+            empty_under_header(t, &mut out);
+            rows_without_money(t, &mut out);
         }
         out
     }
@@ -601,6 +755,87 @@ mod tests {
         assert!(empties(&d).is_empty(), "a blank amount in a balance table is normal");
         d.tables[0].rows[1].cells[0].reads = vec![ink];
         assert_eq!(empties(&d), vec!["t0/r1/a"]);
+    }
+
+    fn read(reader: &str, raw: &str) -> model::Read {
+        model::Read { reader: reader.into(), raw: raw.into(), p_min: 0.0, alts: vec![] }
+    }
+
+    fn reasons(d: &model::Document) -> Vec<(String, String)> {
+        Numbers.run(d).into_iter().filter(|f| f.is_open()).map(|f| (f.reason, f.cell.unwrap_or_default())).collect()
+    }
+
+    /// Tax and unit price: the money walk leaves them out, and agreement does not walk them either.
+    #[test]
+    fn tax_and_unit_price_with_ink_and_nothing_read_are_flagged() {
+        let cols = [("details", Role::Details), ("price", Role::UnitPrice), ("amount", Role::Amount), ("tax", Role::Tax)];
+        let rows: &[&[&str]] = &[&["paper", "5.00", "50.00", "7.50"], &["ink", "", "50.00", ""], &["pens", "2.00", "20.00", "3.00"]];
+        let plain = doc(vec![table("t0", Shape::NoTotal, &cols, rows)]);
+        assert_eq!(reasons(&plain), vec![], "a blank with no ink stays silent: a lump-sum line has no price");
+
+        for (at, key) in [(1, "price"), (3, "tax")] {
+            let mut d = plain.clone();
+            d.tables[0].rows[1].cells[at].reads = vec![read("ppocr-a", ""), read("ppocr-b", "")];
+            assert_eq!(reasons(&d), vec![("num_cell_unread".to_string(), format!("t0/r1/{key}"))]);
+            // One reader saw a number and the other did not. Nobody else compares these two.
+            d.tables[0].rows[1].cells[at].reads = vec![read("ppocr-a", ""), read("ppocr-b", "7.50")];
+            assert_eq!(reasons(&d), vec![("num_cell_unread".to_string(), format!("t0/r1/{key}"))]);
+            d.tables[0].rows[1].cells[at].reads = vec![read("text-layer-ink", "")];
+            assert_eq!(reasons(&d), vec![("num_cell_unread".to_string(), format!("t0/r1/{key}"))]);
+            d.tables[0].rows[1].cells[at].reads = vec![read("online-azure", "")];
+            assert_eq!(reasons(&d), vec![], "an online reader was not given ink by us");
+        }
+    }
+
+    #[test]
+    fn a_percentage_in_a_tax_column_is_not_a_bad_amount() {
+        let cols = [("amount", Role::Amount), ("tax", Role::Tax)];
+        assert_eq!(reasons(&doc(vec![table("t0", Shape::NoTotal, &cols, &[&["50.00", "15%"], &["70.00", "5%"]])])), vec![]);
+    }
+
+    /// A printed header over a column of money with nothing read under it.
+    #[test]
+    fn a_money_column_empty_under_its_printed_header_is_one_flag() {
+        let run = |role: Role, header: Option<&str>, shape: Shape, n: usize| {
+            let rows = vec![["paper", "5.00", ""]; n];
+            let rows: Vec<&[&str]> = rows.iter().map(|r| &r[..]).collect();
+            let mut t = table("t0", shape, &[("details", Role::Details), ("other", Role::Debit), ("c", role)], &rows);
+            t.columns[2].header = header.map(String::from);
+            reasons(&doc(vec![t]))
+        };
+        let one = vec![("num_column_blank".to_string(), "t0".to_string())];
+        for role in [Role::Credit, Role::Tax, Role::UnitPrice] {
+            assert_eq!(run(role, Some("Header"), Shape::NoTotal, 4), one, "{role:?}");
+            assert_eq!(run(role, Some("Header"), Shape::NoTotal, 3), vec![], "{role:?}: a short table says nothing about a column");
+            assert_eq!(run(role, None, Shape::NoTotal, 4), vec![], "{role:?}: no printed header promised anything");
+        }
+        assert_eq!(run(Role::Credit, Some("Header"), Shape::Balance, 4), vec![], "the running balance answers for a blank credit");
+        assert_eq!(run(Role::Quantity, Some("Header"), Shape::NoTotal, 4), vec![], "a quantity is not money");
+    }
+
+    #[test]
+    fn a_decision_on_a_cell_ends_its_unread_flag() {
+        let cols = [("d", Role::Date), ("a", Role::Amount)];
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &cols, &[&["13/01/2026", "1.00"], &["", "2.00"]])]);
+        d.tables[0].rows[1].cells[0].reads = vec![read("text-layer-ink", "")];
+        assert_eq!(reasons(&d), vec![("num_cell_unread".to_string(), "t0/r1/d".to_string())]);
+        let value = model::Value::Text { s: "14/01/2026".into() };
+        d.tables[0].rows[1].cells[0].fix =
+            Some(model::Fix { original: String::new(), value, raw: "14/01/2026".into(), reason: "typed".into(), by: model::FixBy::User });
+        assert_eq!(reasons(&d), vec![]);
+    }
+
+    /// Many dated rows with no money: one flag, not one per row.
+    #[test]
+    fn mostly_empty_rows_are_one_flag() {
+        let cols = [("d", Role::Date), ("dr", Role::Debit), ("cr", Role::Credit)];
+        let rows: &[&[&str]] =
+            &[&["13/01/2026", "1.00", ""], &["14/01/2026", "", ""], &["15/01/2026", "", ""], &["16/01/2026", "", ""], &["17/01/2026", "", ""]];
+        let f = Numbers.run(&doc(vec![table("t0", Shape::NoTotal, &cols, rows)]));
+        let got: Vec<_> = f.iter().filter(|f| f.is_open()).collect();
+        // The credit side is empty with no printed header, so only the rows speak.
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!((got[0].reason.as_str(), got[0].args["rows"].as_str(), got[0].args["total"].as_str()), ("num_rows_no_amount", "4", "5"));
     }
 
     #[test]
