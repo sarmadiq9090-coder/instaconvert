@@ -1,0 +1,14 @@
+InstaConvert
+Copyright 2026 FastKiwi (Sarmad)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+"InstaConvert" and "FastKiwi" are trademarks of FastKiwi (Sarmad); see TRADEMARKS.md.
+The Apache License grants no rights to these names or to the app icon.
+
+This product includes or downloads third-party software and data, listed with their
+licences in NOTICES.md, including:
+- PDFium and its bundled libraries (FreeType, libjpeg-turbo/IJG, zlib and others)
+- ONNX Runtime and the `ort` crate (MIT)
+- PaddleOCR PP-OCR models (Apache-2.0, PaddlePaddle Authors)
+- IBM Plex and Noto Naskh Arabic fonts (SIL Open Font License 1.1)
+- option-ext (MPL-2.0, unmodified)

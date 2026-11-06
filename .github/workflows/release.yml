@@ -3,6 +3,20 @@ name: Release
 # A GitHub (pre-)release is created when the workspace version in Cargo.toml
 # changes on main. No tag push is needed; the job creates the tag itself.
 # Versions below 1.0.0 or with a "-" suffix are published as pre-releases.
+#
+# Assets: the portable zip, SHA256SUMS.txt and, once signing is set up
+# (packaging/keys/*.pub committed + the `release` environment's
+# MINISIGN_SECRET_KEY secret; see packaging/keys/README.md), the signed
+# manifest the portable updater and the model store verify:
+# instaconvert-manifest.json + .minisig and every app file as its own asset
+# (instaconvert.exe, instaconvert-worker.exe, pdfium.dll, licenses--…). Without signing the release
+# still ships, and the app's updater says "update manually" (fails closed).
+#
+#   build    windows, no secrets: tests, the portable build (with the updater),
+#            --selftest, the zip, and the UNSIGNED manifest (packaging/manifest.py).
+#   publish  ubuntu, environment `release`: runs no repository code with the
+#            secret; a pinned, checksummed minisign signs the manifest and the
+#            signature is verified against the committed keys.
 
 on:
   push:
@@ -43,19 +57,42 @@ jobs:
       - run: cargo test --workspace
         env:
           PDFIUM_DIR: ${{ runner.temp }}/pdfium
-      - run: cargo build --release -p app
+      - name: models (pinned, sha256-checked)
+        run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
+      - run: cargo build --release -p app -p worker-bin
       - shell: pwsh
         run: |
           Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
-          ./target/release/instaconvert.exe --selftest
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The release exe is a GUI-subsystem app: PowerShell does not record its exit code
+          # unless we wait for the process explicitly.
+          # Models next to the exe, as in the portable zip (the sandboxed worker reads them there).
+          Copy-Item -Recurse -Force dist-models target/release/models
+          $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
           ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist -Version "${{ needs.check.outputs.version }}"
+      - name: manifest (unsigned) and flat app-file assets
+        shell: pwsh
+        run: |
+          $v = "${{ needs.check.outputs.version }}"
+          $folder = "dist/InstaConvert-$v-portable-x64"
+          python -I packaging/manifest.py --version $v --dir $folder --base-url "https://github.com/${{ github.repository }}/releases/download/v$v" --models packaging/models.json --out dist/instaconvert-manifest.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force dist/files | Out-Null
+          $root = (Resolve-Path $folder).Path
+          Get-ChildItem $folder -Recurse -File | Where-Object { $_.FullName -notlike "*\models\*" } | ForEach-Object {
+            Copy-Item $_.FullName ("dist/files/" + ($_.FullName.Substring($root.Length + 1) -replace '\\', '--'))
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: release
           path: |
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/instaconvert-manifest.json
+            dist/files/
 
   publish:
     needs: [check, build]
@@ -72,6 +109,38 @@ jobs:
         with:
           name: release
           path: dist
+      - name: Sign the manifest (only when signing is set up)
+        id: sign
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_LINUX_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+          MINISIGN_LINUX_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ] || ! ls packaging/keys/*.pub >/dev/null 2>&1; then
+            echo "::warning::Release signing is not set up (packaging/keys/README.md): no signed manifest; the app will not self-update to this release."
+            echo "signed=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o minisign.tar.gz "$MINISIGN_LINUX_URL"
+          echo "${MINISIGN_LINUX_SHA256}  minisign.tar.gz" | sha256sum -c -
+          tar xzf minisign.tar.gz minisign-linux/x86_64/minisign
+          ms="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
+          cd "$GITHUB_WORKSPACE"
+          umask 077
+          key="$RUNNER_TEMP/minisign.key"; trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+          tc="instaconvert manifest v$V"
+          "$ms" -S -s "$key" -m dist/instaconvert-manifest.json -t "$tc" < /dev/null
+          ok=no
+          for pub in packaging/keys/*.pub; do
+            if "$ms" -Vm dist/instaconvert-manifest.json -p "$pub" >/dev/null 2>&1; then
+              [ "$("$ms" -V -Q -m dist/instaconvert-manifest.json -p "$pub")" = "$tc" ] && ok=yes
+            fi
+          done
+          if [ "$ok" != yes ]; then echo "::error::the signature does not verify with a committed key and the trusted comment '$tc'"; exit 1; fi
+          (cd dist && sha256sum instaconvert-manifest.json files/* | sed 's#files/##' >> SHA256SUMS.txt)
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/*.zip
@@ -83,4 +152,8 @@ jobs:
           case "$V" in 0.*|*-*) pre="--prerelease" ;; esac
           notes="docs/release-notes/v$V.md"
           [ -f "$notes" ] || notes=/dev/null
-          gh release create "v$V" dist/*.zip dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "InstaConvert $V" --notes-file "$notes" $pre
+          extra=()
+          if [ "${{ steps.sign.outputs.signed }}" = yes ]; then
+            extra=(dist/instaconvert-manifest.json dist/instaconvert-manifest.json.minisig dist/files/*)
+          fi
+          gh release create "v$V" dist/*.zip dist/SHA256SUMS.txt "${extra[@]}" --target "$GITHUB_SHA" --title "InstaConvert $V" --notes-file "$notes" $pre

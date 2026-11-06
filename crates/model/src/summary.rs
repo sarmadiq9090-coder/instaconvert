@@ -6,12 +6,21 @@ use crate::{Document, Money, Reason, Role, RowKind, Severity, Shape, State, Tabl
 pub(crate) static REASONS: &[Reason] = &[
     Reason { key: "mb_consistent", ar: "متّسق مع المجموع المطبوع", en: "Consistent with the printed total" },
     Reason { key: "mb_consistent_balance", ar: "متّسق مع الرصيد الجاري", en: "Consistent with the running balance" },
-    Reason { key: "mb_open", ar: "{n} خلايا تحتاج مراجعة", en: "{n} cells need review" },
+    Reason { key: "mb_open", ar: "{n} ملاحظات تحتاج مراجعة", en: "{n} flags need review" },
     Reason { key: "mb_mismatch", ar: "الفرق عن المجموع المطبوع: {diff}", en: "Difference from the printed total: {diff}" },
     Reason {
         key: "mb_no_total", ar: "لا يوجد مجموع مطبوع للمطابقة؛ كل مبلغ قُرئ مرتين", en: "No printed total to check against; every amount was read twice"
     },
     Reason { key: "mb_empty", ar: "لم يُعثر على أي صف", en: "No rows were found" },
+    Reason { key: "mb_document", ar: "مستند بلا جداول: لا مجاميع للمطابقة", en: "A document without tables: no totals to check" },
+    Reason { key: "user_edit", ar: "عدّلتَ هذه القيمة يدويًا", en: "You edited this value by hand" },
+    // Readers by slot, for a flag's `{slot}` (`reason_text` and the UI use these, never the slot's name).
+    Reason { key: "slot_TextLayer", ar: "طبقة النص", en: "text layer" },
+    Reason { key: "slot_NumA", ar: "الأرقام اللاتينية الأول", en: "first Western-digit" },
+    Reason { key: "slot_NumB", ar: "الأرقام اللاتينية الثاني", en: "second Western-digit" },
+    Reason { key: "slot_IndicA", ar: "الأرقام الهندية الأول", en: "first Arabic-Indic-digit" },
+    Reason { key: "slot_IndicB", ar: "الأرقام الهندية الثاني", en: "second Arabic-Indic-digit" },
+    Reason { key: "slot_Text", ar: "النص", en: "text" },
     // Column role labels (used by exporters when the printed header is unknown).
     Reason { key: "col_serial", ar: "ت", en: "No." },
     Reason { key: "col_date", ar: "التاريخ", en: "Date" },
@@ -21,6 +30,9 @@ pub(crate) static REASONS: &[Reason] = &[
     Reason { key: "col_amount", ar: "المبلغ", en: "Amount" },
     Reason { key: "col_balance", ar: "الرصيد", en: "Balance" },
     Reason { key: "col_other", ar: "أخرى", en: "Other" },
+    Reason { key: "col_quantity", ar: "الكمية", en: "Quantity" },
+    Reason { key: "col_unit_price", ar: "سعر الوحدة", en: "Unit price" },
+    Reason { key: "col_tax", ar: "الضريبة", en: "Tax" },
     // Words used by every exporter.
     Reason { key: "exp_data", ar: "البيانات", en: "Data" },
     Reason { key: "exp_review", ar: "مراجعة", en: "Review" },
@@ -52,6 +64,9 @@ pub fn role_key(r: crate::Role) -> &'static str {
         Amount => "col_amount",
         Balance => "col_balance",
         Other => "col_other",
+        Quantity => "col_quantity",
+        UnitPrice => "col_unit_price",
+        Tax => "col_tax",
     }
 }
 
@@ -158,7 +173,10 @@ pub fn recompute_summary(doc: &mut Document) {
         }
     }
 
-    let (state, bar) = if rows == 0 {
+    let has_text = !doc.blocks.is_empty() || !doc.fields.is_empty();
+    let (state, bar) = if rows == 0 && has_text {
+        if open_err > 0 || open > 0 { (State::Open, "mb_open") } else { (State::Document, "mb_document") }
+    } else if rows == 0 {
         (State::Empty, "mb_empty")
     } else if mismatch.is_some() {
         (State::Mismatch, "mb_mismatch")

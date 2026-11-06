@@ -29,6 +29,31 @@ pub fn has_keyword(text: &str, list: &[&str]) -> bool {
     !t.is_empty() && list.iter().any(|k| t.contains(&norm(k)))
 }
 
+/// Like [`has_keyword`], but a single word may also be one edit away from a keyword of
+/// five or more letters (OCR can drop a final letter: «المجمو» for «المجموع»). Use only
+/// where a wrong match is caught anyway (the last row of a table, cross-checked by sums).
+pub fn near_keyword(text: &str, list: &[&str]) -> bool {
+    if has_keyword(text, list) {
+        return true;
+    }
+    let t = norm(text);
+    let words: Vec<Vec<char>> = t.split_whitespace().map(|w| w.chars().collect()).collect();
+    list.iter().map(|k| norm(k)).filter(|k| !k.contains(' ') && k.chars().count() >= 5).any(|k| {
+        let k: Vec<char> = k.chars().collect();
+        words.iter().any(|w| edit1(w, &k))
+    })
+}
+
+/// True when `a` and `b` differ by at most one insertion, deletion or substitution.
+fn edit1(a: &[char], b: &[char]) -> bool {
+    let (s, l) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if l.len() - s.len() > 1 {
+        return false;
+    }
+    let p = s.iter().zip(l).take_while(|(x, y)| x == y).count();
+    if s.len() == l.len() { s[p.min(s.len())..].iter().skip(1).eq(l[p.min(l.len())..].iter().skip(1)) } else { s[p..] == l[p + 1..] }
+}
+
 /// Role for a printed header, or `None` when unknown.
 pub fn role_from_header(h: &str) -> Option<Role> {
     let t = norm(h);
@@ -86,5 +111,9 @@ mod tests {
         assert_eq!(role_from_header("Dr"), Some(Role::Debit));
         assert!(has_keyword("المجموع الكلي", Keywords::TOTAL));
         assert!(has_keyword("الإجمالي", Keywords::TOTAL));
+        assert!(near_keyword("المجمو", Keywords::TOTAL));
+        assert!(near_keyword("Tota1", Keywords::TOTAL));
+        assert!(!near_keyword("المجم", Keywords::TOTAL));
+        assert!(!near_keyword("سلفة نثرية", Keywords::TOTAL));
     }
 }

@@ -13,3 +13,14 @@ pdfium-render.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+linkme.workspace = true
+exporter-pdf-ocr = { path = "../../exporters/pdf-ocr" }
+check-numbers = { path = "../../checks/numbers" }
+check-totals = { path = "../../checks/totals" }
+check-serials = { path = "../../checks/serials" }
+check-agreement = { path = "../../checks/agreement" }
+check-completeness = { path = "../../checks/completeness" }
+check-dates = { path = "../../checks/dates" }
+check-balance = { path = "../../checks/balance" }

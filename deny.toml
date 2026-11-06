@@ -6,11 +6,15 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 # Owner allowlist: Apache, MIT, BSD for code; Unicode-3.0 for data (unicode tables).
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "Unicode-3.0"]
 confidence-threshold = 0.9
-# PENDING OWNER RULING (reported to the manager): two permissive licences outside the list.
+# Our own crates are Apache-2.0 (workspace.package.license) and are checked like any other
+# (licenses.private.ignore stays at its default, false).
+# APPROVED by the owner on 2026-11-04 (via the manager): ISC, Zlib, and pdfium's bundled FreeType/IJG code.
 exceptions = [
   { allow = ["ISC"], crate = "libloading" },   # loads pdfium.dll (pdfium-render)
   { allow = ["Zlib"], crate = "zlib-rs" },     # PNG/zip compression via flate2's default backend
-  { allow = ["Zlib"], crate = "foldhash" },
+  # APPROVED by the owner on 2026-11-04 for option-ext ONLY: MPL-2.0, used unmodified (a helper of
+  # `dirs`, which wry needs on Windows); source attribution in NOTICES.md.
+  { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
 
 [bans]

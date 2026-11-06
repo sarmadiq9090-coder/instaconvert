@@ -3,13 +3,23 @@
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::WindowBuilder,
 };
 use wry::{WebContext, WebViewBuilder};
 
-pub fn run(url: &str, webview_dir: &std::path::Path) -> anyhow::Result<()> {
-    let event_loop = EventLoop::new();
+/// Sent from other threads (the instance pipe, the updater).
+#[derive(Debug, Clone, Copy)]
+pub enum UserEvent {
+    /// A later launch handed us files: come to the front.
+    Focus,
+    /// Quit (the updater restarts the new version).
+    Exit,
+}
+
+pub fn run(url: &str, webview_dir: &std::path::Path, setup: impl FnOnce(EventLoopProxy<UserEvent>)) -> anyhow::Result<()> {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    setup(event_loop.create_proxy());
     let builder = WindowBuilder::new();
     // Big (taskbar / Alt+Tab) icon too: tao only sets the small one by default.
     #[cfg(windows)]
@@ -29,6 +39,14 @@ pub fn run(url: &str, webview_dir: &std::path::Path) -> anyhow::Result<()> {
     let app_url = url.to_string();
 
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
+        // Packaged only: the worker can reach the package's data folder (known limit, --selftest),
+        // where this profile lives, so nothing of a session should stay in it. The profile folder
+        // itself stays as given above. NOT TESTED until someone runs a real package on real
+        // Windows (packaging/msix/test-install.ps1 checks that WebView2 started; a person must
+        // see the window draw the app and a page image in Review). If it goes blank, or the app
+        // exits at start, this line is the first suspect. WebView2 older than 101.0.1210.39
+        // ignores it silently.
+        .with_incognito(platform::store::is_packaged())
         .with_url(url)
         .with_background_color((238, 241, 237, 255))
         // External links open in the default browser instead of inside the app.
@@ -45,11 +63,16 @@ pub fn run(url: &str, webview_dir: &std::path::Path) -> anyhow::Result<()> {
         })
         .build(&window)?;
 
-    event_loop.run(move |event: Event<'_, ()>, _, control_flow| {
+    event_loop.run(move |event: Event<'_, UserEvent>, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(UserEvent::Exit) => {
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::Focus) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
             }
             _ => {}
         }
@@ -87,7 +110,7 @@ fn is_app_url(app_url: &str, target: &str) -> bool {
 
 fn open_external(url: &str) {
     if url.starts_with("http://") || url.starts_with("https://") {
-        let _ = std::process::Command::new("explorer").arg(url).spawn();
+        let _ = platform::sandbox::spawn_plain(std::process::Command::new("explorer").arg(url));
     }
 }
 

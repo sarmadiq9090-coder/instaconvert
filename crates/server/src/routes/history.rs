@@ -29,8 +29,14 @@ fn file(st: &AppState) -> std::path::PathBuf {
     st.paths.history.join("index.json")
 }
 
+/// Items kept in the index.
+const MAX_ITEMS: usize = 200;
+
 fn load(st: &AppState) -> Vec<Item> {
-    std::fs::read_to_string(file(st)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let mut v: Vec<Item> =
+        platform::data::read_capped(&file(st), platform::data::MAX_HISTORY_FILE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v.truncate(MAX_ITEMS);
+    v
 }
 
 pub async fn record(st: &AppState, id: &str, d: &model::Document) {
@@ -40,7 +46,7 @@ pub async fn record(st: &AppState, id: &str, d: &model::Document) {
     let mut v = load(st);
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     v.insert(0, Item { id: id.into(), name: d.source.name.clone(), at, rows: d.summary.rows, open: d.summary.open, state: d.summary.state.clone(), pages: d.source.pages });
-    v.truncate(200);
+    v.truncate(MAX_ITEMS);
     let _ = std::fs::write(file(st), serde_json::to_vec(&v).unwrap_or_default());
 }
 

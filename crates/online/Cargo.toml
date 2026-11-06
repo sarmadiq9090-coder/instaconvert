@@ -1,0 +1,19 @@
+[package]
+name = "online"
+description = "Online readers: the provider contract, strict answer parsing, typed errors, and merging a reading into a document as one more reader. No network code: the parent passes a transport in."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+platform.workspace = true
+pipeline.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+linkme.workspace = true
+unicode-normalization = "0.1.24"
+numparse.workspace = true
+
+[lints]
+workspace = true

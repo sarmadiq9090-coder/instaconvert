@@ -14,6 +14,9 @@ pub struct Document {
     /// Online provider id when `mode == online`, else `None`.
     #[serde(default)]
     pub provider: Option<String>,
+    /// Where page images went: local unless an online provider was used (added in doc@1, optional).
+    #[serde(default)]
+    pub privacy: Privacy,
     #[serde(default)]
     pub readers: Vec<ReaderInfo>,
     #[serde(default)]
@@ -24,6 +27,13 @@ pub struct Document {
     pub flags: Vec<Flag>,
     #[serde(default)]
     pub summary: Summary,
+    /// Non-table content (letters, memos, invoices) in reading order. Empty = tables only;
+    /// docx/pptx then fall back to the tables. Added in doc@1, optional.
+    #[serde(default)]
+    pub blocks: Vec<Block>,
+    /// Named values found on the page (reference number, invoice totals…). Added in doc@1, optional.
+    #[serde(default)]
+    pub fields: Vec<Field>,
 }
 
 impl Document {
@@ -33,11 +43,14 @@ impl Document {
             source,
             mode,
             provider: None,
+            privacy: Privacy::Local,
             readers: Vec::new(),
             pages: Vec::new(),
             tables: Vec::new(),
             flags: Vec::new(),
             summary: Summary::default(),
+            blocks: Vec::new(),
+            fields: Vec::new(),
         }
     }
 
@@ -84,6 +97,21 @@ pub enum SourceKind {
     Image,
 }
 
+/// Privacy class of the active mode (ENGINEERING §6): the UI pill and privacy text follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Privacy {
+    /// Nothing left the PC.
+    #[default]
+    Local,
+    /// Sent to a provider that keeps it private under its terms (paid Gemini, Azure).
+    Private,
+    /// Sent to a provider that may train on it and let humans read it (free Gemini).
+    Public,
+    /// Chat hand-off: depends on the user's own account settings.
+    Depends,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -100,7 +128,7 @@ pub struct ReaderInfo {
     pub sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Page {
     pub i: u32,
     pub dpi: u32,
@@ -112,6 +140,78 @@ pub struct Page {
     pub text_order: Option<TextOrder>,
     #[serde(default)]
     pub ms: u64,
+    /// Every OCR token or text-layer word on the page (the searchable PDF draws them one by one).
+    /// Added in doc@1, optional.
+    #[serde(default)]
+    pub words: Vec<Word>,
+}
+
+/// One word in logical order, with its box in page pixels at the page's dpi.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Word {
+    pub text: String,
+    pub bbox: [u32; 4],
+    /// Written ONLY by `apply_decision` (ref `word/<page>/<index>`). Added in doc@1, optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
+}
+
+/// A piece of non-table content, in reading order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    pub page: u32,
+    pub kind: BlockKind,
+    /// Logical-order text (empty for images and stamps).
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub bbox: Option<[u32; 4]>,
+    #[serde(default)]
+    pub align: BlockAlign,
+    /// For `kind == table`: the id of the table in `Document::tables`.
+    #[serde(default)]
+    pub table: Option<String>,
+    #[serde(default)]
+    pub crop_ref: Option<CropRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    Letterhead,
+    Heading,
+    RefLine,
+    Paragraph,
+    Signature,
+    Stamp,
+    Image,
+    Table,
+    Footer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+    Justify,
+}
+
+/// A named value: `ref_no`, `doc_date`, `invoice_no`, `invoice_date`, `subtotal`, `vat`,
+/// `vat_rate`, `total`, `words`. `raw` is exactly what was read; `value` is parsed or `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Field {
+    pub key: String,
+    pub raw: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(default)]
+    pub crop_ref: Option<CropRef>,
+    /// Written ONLY by `apply_decision` (ref `field/<key>`). Added in doc@1, optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,7 +237,8 @@ pub enum Dir {
     Ltr,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// `Default` lets producers write `Table { …, ..Default::default() }` so additive fields never break them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Table {
     pub id: String,
     #[serde(default)]
@@ -154,6 +255,9 @@ pub struct Table {
     /// Opening balance for `shape == balance` (row before the first data row).
     #[serde(default)]
     pub opening_balance: Option<PrintedTotal>,
+    /// The total written in words, as printed (for the words-vs-figures check). Added in doc@1, optional.
+    #[serde(default)]
+    pub words: Option<PrintedTotal>,
 }
 
 impl Table {
@@ -184,11 +288,15 @@ pub enum Role {
     Amount,
     Balance,
     Other,
+    /// Invoice line items (added in doc@1).
+    Quantity,
+    UnitPrice,
+    Tax,
 }
 
 impl Role {
     pub fn is_money(self) -> bool {
-        matches!(self, Role::Debit | Role::Credit | Role::Amount | Role::Balance)
+        matches!(self, Role::Debit | Role::Credit | Role::Amount | Role::Balance | Role::UnitPrice | Role::Tax)
     }
 }
 
@@ -301,7 +409,7 @@ pub struct Read {
     pub alts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fix {
     pub original: String,
     pub value: Value,
@@ -341,6 +449,9 @@ pub enum Severity {
     Error,
     /// Needs a look but cannot change a number (e.g. details text).
     Warn,
+    /// A note shown in Review (e.g. «افتُرض أن الفاصلة للآلاف»): never open, never blocks green.
+    /// Added in doc@1.
+    Info,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -424,11 +535,23 @@ impl Flag {
         self.impact_minor = Some(minor.to_string());
         self
     }
+    /// Open and needing a decision. Info notes are never "open".
     pub fn is_open(&self) -> bool {
-        self.status == FlagStatus::Open
+        self.status == FlagStatus::Open && self.severity != Severity::Info
     }
+    pub fn info(mut self) -> Self {
+        self.severity = Severity::Info;
+        self
+    }
+    /// The table cell this flag is on (`None` for fields, words and table-level flags).
     pub fn cell_ref(&self) -> Option<CellRef> {
-        self.cell.as_deref().and_then(CellRef::parse)
+        match self.target()? {
+            Target::Cell(c) => Some(c),
+            _ => None,
+        }
+    }
+    pub fn target(&self) -> Option<Target> {
+        self.cell.as_deref().and_then(Target::parse)
     }
 }
 
@@ -446,6 +569,8 @@ pub enum State {
     NoTotal,
     /// No rows found: hard failure.
     Empty,
+    /// A document without tables (letter, memo): nothing to reconcile, not a failure.
+    Document,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -459,6 +584,29 @@ pub struct Summary {
     /// Reason key for the Match bar line; the UI translates it.
     #[serde(default)]
     pub match_bar: String,
+}
+
+/// What a flag points at: a table cell, a named field, or a page word.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Target {
+    Cell(CellRef),
+    /// `field/<key>`
+    Field(String),
+    /// `word/<page>/<index>`
+    Word(u32, usize),
+}
+
+impl Target {
+    pub fn parse(s: &str) -> Option<Self> {
+        if let Some(k) = s.strip_prefix("field/") {
+            return (!k.is_empty()).then(|| Target::Field(k.to_string()));
+        }
+        if let Some(rest) = s.strip_prefix("word/") {
+            let (p, i) = rest.split_once('/')?;
+            return Some(Target::Word(p.parse().ok()?, i.parse().ok()?));
+        }
+        CellRef::parse(s).map(Target::Cell)
+    }
 }
 
 /// `t0/r17/amount`.

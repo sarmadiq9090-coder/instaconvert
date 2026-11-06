@@ -11,6 +11,7 @@ linkme.workspace = true
 ooxml.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 zip.workspace = true
 
 [lints]

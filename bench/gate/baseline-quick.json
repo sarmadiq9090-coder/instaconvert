@@ -1,0 +1,377 @@
+{
+  "categories": {
+    "arabic_text": {
+      "accepted_correct": 0.9953,
+      "accuracy": 0.9917,
+      "cells": 240,
+      "cer": 0.0006,
+      "correct": 238,
+      "flag_rate": 0.1208,
+      "flagged": 29,
+      "silent_errors": 1,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 1
+    },
+    "english_text": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 48,
+      "cer": 0.0,
+      "correct": 48,
+      "flag_rate": 0.0208,
+      "flagged": 1,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    },
+    "indic_digits": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9698,
+      "cells": 364,
+      "correct": 353,
+      "flag_rate": 0.1154,
+      "flagged": 42,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 11
+    },
+    "indic_digits/amount": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 104,
+      "correct": 104,
+      "flag_rate": 0.1154,
+      "flagged": 12,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    },
+    "indic_digits/balance": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.8542,
+      "cells": 48,
+      "correct": 41,
+      "flag_rate": 0.25,
+      "flagged": 12,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 7
+    },
+    "indic_digits/date": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 104,
+      "correct": 104,
+      "flag_rate": 0.1154,
+      "flagged": 12,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    },
+    "indic_digits/serial": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 104,
+      "correct": 104,
+      "flag_rate": 0.0192,
+      "flagged": 2,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    },
+    "indic_digits/total": {
+      "accepted_correct": 0.0,
+      "accuracy": 0.0,
+      "cells": 4,
+      "correct": 0,
+      "flag_rate": 1.0,
+      "flagged": 4,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 4
+    },
+    "mixed_text": {
+      "accepted_correct": 0.8182,
+      "accuracy": 0.5,
+      "cells": 28,
+      "cer": 0.1262,
+      "correct": 14,
+      "flag_rate": 0.6071,
+      "flagged": 17,
+      "silent_errors": 2,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 12
+    },
+    "western_digits": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9973,
+      "cells": 742,
+      "correct": 740,
+      "flag_rate": 0.0256,
+      "flagged": 19,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 2
+    },
+    "western_digits/amount": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9953,
+      "cells": 212,
+      "correct": 211,
+      "flag_rate": 0.0094,
+      "flagged": 2,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 1
+    },
+    "western_digits/balance": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9896,
+      "cells": 96,
+      "correct": 95,
+      "flag_rate": 0.0208,
+      "flagged": 2,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 1
+    },
+    "western_digits/date": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 212,
+      "correct": 212,
+      "flag_rate": 0.066,
+      "flagged": 14,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    },
+    "western_digits/serial": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 212,
+      "correct": 212,
+      "flag_rate": 0.0,
+      "flagged": 0,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    },
+    "western_digits/total": {
+      "accepted_correct": 1.0,
+      "accuracy": 1.0,
+      "cells": 10,
+      "correct": 10,
+      "flag_rate": 0.1,
+      "flagged": 1,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 0
+    }
+  },
+  "doc_types": {
+    "ledger": {
+      "accepted_correct": 0.9953,
+      "accuracy": 0.9525,
+      "cells": 484,
+      "cer": 0.0349,
+      "correct": 461,
+      "flag_rate": 0.1178,
+      "flagged": 57,
+      "silent_errors": 2,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 21
+    },
+    "statement_en": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9959,
+      "cells": 242,
+      "cer": 0.0,
+      "correct": 241,
+      "flag_rate": 0.0413,
+      "flagged": 10,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 1
+    },
+    "totals": {
+      "accepted_correct": 0.9976,
+      "accuracy": 0.9934,
+      "cells": 452,
+      "cer": 0.0006,
+      "correct": 449,
+      "flag_rate": 0.0752,
+      "flagged": 34,
+      "silent_errors": 1,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 2
+    },
+    "twocol": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9918,
+      "cells": 244,
+      "cer": 0.0013,
+      "correct": 242,
+      "flag_rate": 0.0287,
+      "flagged": 7,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 2
+    }
+  },
+  "failures": [
+    "categories/arabic_text: flag rate 0.0667 -> 0.1208",
+    "categories/english_text: flag rate 0 -> 0.0208",
+    "categories/mixed_text: flag rate 0.4286 -> 0.6071",
+    "languages/ar: flag rate 0.0678 -> 0.0831",
+    "languages/en: flag rate 0.0372 -> 0.0413",
+    "doc_types/ledger: flag rate 0.1012 -> 0.1178",
+    "doc_types/statement_en: flag rate 0.0372 -> 0.0413",
+    "doc_types/totals: flag rate 0.0575 -> 0.0752",
+    "doc_types/twocol: flag rate 0.0205 -> 0.0287"
+  ],
+  "languages": {
+    "ar": {
+      "accepted_correct": 0.9972,
+      "accuracy": 0.9763,
+      "cells": 1180,
+      "cer": 0.0135,
+      "correct": 1152,
+      "flag_rate": 0.0831,
+      "flagged": 98,
+      "silent_errors": 3,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 25
+    },
+    "en": {
+      "accepted_correct": 1.0,
+      "accuracy": 0.9959,
+      "cells": 242,
+      "cer": 0.0,
+      "correct": 241,
+      "flag_rate": 0.0413,
+      "flagged": 10,
+      "silent_errors": 0,
+      "wrong_caught_by_row": 0,
+      "wrong_flagged": 1
+    }
+  },
+  "measured": true,
+  "ms_per_page": {
+    "machine": "shared 4-core CI/VM, upper bound",
+    "max": 16337,
+    "median": 12526
+  },
+  "page_errors": [],
+  "pages": 12,
+  "pass": false,
+  "silent_examples": [],
+  "silent_numeric_errors": 0,
+  "source": "crates/pipeline/examples/ocr_gate.rs on crates/pipeline/bench/gen_scan.py (synthetic only)",
+  "split": "gate",
+  "structure_errors": [],
+  "text_right_p_below": [
+    {
+      "right_flagged": 2,
+      "tau": 0.5,
+      "wrong_unflagged": 15
+    },
+    {
+      "right_flagged": 6,
+      "tau": 0.6,
+      "wrong_unflagged": 14
+    },
+    {
+      "right_flagged": 10,
+      "tau": 0.7,
+      "wrong_unflagged": 12
+    },
+    {
+      "right_flagged": 17,
+      "tau": 0.8,
+      "wrong_unflagged": 8
+    },
+    {
+      "right_flagged": 19,
+      "tau": 0.85,
+      "wrong_unflagged": 5
+    },
+    {
+      "right_flagged": 34,
+      "tau": 0.9,
+      "wrong_unflagged": 3
+    },
+    {
+      "right_flagged": 72,
+      "tau": 0.95,
+      "wrong_unflagged": 3
+    }
+  ],
+  "text_wrong": [
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.7515
+    },
+    {
+      "cell": "أجور شحن DHL | أجور شحن",
+      "p": 0.5746
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.8287
+    },
+    {
+      "cell": "فاتورة INV-117 | فاتورة INV-1 17",
+      "p": 0.9938
+    },
+    {
+      "cell": "أجور شحن DHL | أجور شحن",
+      "p": 0.7871
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.8218
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.6805
+    },
+    {
+      "cell": "اشتراك Microsoft 365 | اشتراكا",
+      "p": 0.3544
+    },
+    {
+      "cell": "فاتورة INV-117 | فاتورة INV-1 17",
+      "p": 0.9848
+    },
+    {
+      "cell": "أجور شحن DHL | أجور شحن",
+      "p": 0.6651
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.7785
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.8716
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.8769
+    },
+    {
+      "cell": "شراء طابعة HP | شراء طابعة",
+      "p": 0.8187
+    },
+    {
+      "cell": "تبرع لدار الأيتام | تبرع لدار الأيتا",
+      "p": 0.9735
+    },
+    {
+      "cell": "أجور حراسة ليلية | أجور خراسة ليلية",
+      "p": 0.7572
+    }
+  ],
+  "wall_s": 42.0
+}

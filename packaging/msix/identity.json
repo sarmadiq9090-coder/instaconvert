@@ -1,0 +1,13 @@
+{
+  "_comment": "Package identity from Partner Center > InstaConvert > Product management > Product identity (owner reserves the name first). make_layout.py puts these in AppxManifest.xml. While any value contains TODO, the `test` identity is used and the build says it made a TEST package that the Store will not accept. The publisher is FastKiwi's (same as InstaFind); copy name/publisher exactly from Partner Center.",
+  "name": "TODO-FastKiwi.InstaConvert",
+  "publisher": "CN=8EFD6949-D088-481F-886D-82300679C5E5",
+  "publisherDisplayName": "FastKiwi",
+  "displayName": "InstaConvert",
+  "test": {
+    "name": "FastKiwi.InstaConvert.Test",
+    "publisher": "CN=InstaConvert Test Signing",
+    "publisherDisplayName": "FastKiwi (test build)",
+    "displayName": "InstaConvert (test build)"
+  }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "check-templates"
+description = "Statement layout templates: bundled (templates/banks/*.toml) and learned on this PC from the user's corrections; flags tables that disagree with their layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+check-common = { path = "../common" }
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+
+[lints]
+workspace = true

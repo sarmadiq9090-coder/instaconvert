@@ -1,0 +1,5 @@
+/* History view: same surface as Home. */
+.view[data-view="history"] { overflow: auto; padding: 16px 26px 18px 28px; gap: 14px; background: var(--main-bg); border: 1px solid var(--stroke); border-bottom: 0; border-inline-end: 0; border-start-start-radius: 10px; }
+.view[data-view="history"] tr.warn td { background: var(--warn-soft); }
+.view[data-view="history"] td.act { text-align: end; }
+.view[data-view="history"] td.empty.err { color: var(--bad); }

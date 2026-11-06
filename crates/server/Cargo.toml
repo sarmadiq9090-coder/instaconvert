@@ -12,6 +12,8 @@ pipeline.workspace = true
 platform.workspace = true
 worker.workspace = true
 numparse.workspace = true
+online = { path = "../online" }
+check-templates = { path = "../../checks/templates" }
 image.workspace = true
 axum.workspace = true
 tokio.workspace = true
@@ -22,9 +24,24 @@ serde_json.workspace = true
 linkme.workspace = true
 getrandom.workspace = true
 anyhow.workspace = true
+futures-util = { version = "0.3.34", default-features = false }
+
+[features]
+default = []
+# The portable build's self-updater (routes/update.rs); off in the Store build.
+updater = ["platform/updater"]
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+# tests/online.rs: the readers and checks a real app links.
+engine-azure = { path = "../../engines/azure" }
+engine-gemini = { path = "../../engines/gemini" }
+engine-chat-handoff = { path = "../../engines/chat-handoff" }
+check-online = { path = "../../checks/online" }
+check-agreement = { path = "../../checks/agreement" }
+check-numbers = { path = "../../checks/numbers" }
+exporter-txt = { path = "../../exporters/txt" }
 
 [lints]
 workspace = true

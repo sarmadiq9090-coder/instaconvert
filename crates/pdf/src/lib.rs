@@ -45,6 +45,20 @@ pub struct Decoded {
     pub locked: bool,
 }
 
+/// How many rendered pages may be in memory at once: a batch ends at whichever comes first.
+/// Bounded in pixels because a page's size is up to the document, and a page's size decides the
+/// peak memory. Text pages (150 dpi) are a quarter of the size of scanned ones (300 dpi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatchLimit {
+    pub pages: usize,
+    pub pixels: u64,
+}
+
+impl BatchLimit {
+    /// About 8 A4 pages at 300 dpi.
+    pub const DEFAULT: Self = Self { pages: 32, pixels: 70_000_000 };
+}
+
 pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"%PDF") || bytes.len() > 1024 && bytes[..1024].windows(4).any(|w| w == b"%PDF") {
         Some("pdf")
@@ -57,16 +71,26 @@ pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Decode any supported input. `lib_dir` holds pdfium.dll (next to the exe).
+/// Decode any supported input, every page into memory. `lib_dir` holds pdfium.dll (next to the
+/// exe). A long document needs [`Reader`].
 pub fn decode(bytes: &[u8], password: Option<&str>, lib_dir: &Path) -> Result<Decoded, InputError> {
-    match sniff(bytes) {
-        Some("pdf") => decode_pdf(bytes, password, lib_dir),
-        Some(_) => decode_image(bytes),
-        None => Err(InputError::Unsupported),
+    let mut r = Reader::open(bytes, password, lib_dir)?;
+    let mut pages = Vec::with_capacity(r.pages() as usize);
+    loop {
+        let batch = r.next_batch(BatchLimit { pages: 1, pixels: u64::MAX })?;
+        if batch.is_empty() {
+            break;
+        }
+        pages.extend(batch);
     }
+    Ok(Decoded { kind: r.kind(), pages, locked: r.locked() })
 }
 
 pub fn decode_image(bytes: &[u8]) -> Result<Decoded, InputError> {
+    Ok(Decoded { kind: SourceKind::Image, pages: vec![PageData { i: 0, dpi: SCAN_DPI, image: image_page(bytes)?, chars: vec![] }], locked: false })
+}
+
+fn image_page(bytes: &[u8]) -> Result<GrayImage, InputError> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| InputError::Corrupt(e.to_string()))?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE_PX);
@@ -85,68 +109,153 @@ pub fn decode_image(bytes: &[u8]) -> Result<Decoded, InputError> {
             g = image::imageops::resize(&g, (g.width() as f32 * k) as u32, (g.height() as f32 * k) as u32, image::imageops::FilterType::CatmullRom);
         }
     }
-    Ok(Decoded { kind: SourceKind::Image, pages: vec![PageData { i: 0, dpi: SCAN_DPI, image: g, chars: vec![] }], locked: false })
+    Ok(g)
 }
 
-fn bind(lib_dir: &Path) -> Result<Pdfium, InputError> {
-    let b = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(lib_dir)).map_err(|e| InputError::NoPdfium(format!("{e:?}")))?;
-    Ok(Pdfium::new(b))
-}
+/// pdfium-render binds the library once per process: a second `bind_to_library` fails.
+/// The first successful binding is kept and reused by every later conversion (the
+/// `thread_safe` feature serialises calls). A failed bind is not cached, so a later call
+/// with the right `lib_dir` can still succeed.
+static PDFIUM: std::sync::OnceLock<Pdfium> = std::sync::OnceLock::new();
+static BIND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn decode_pdf(bytes: &[u8], password: Option<&str>, lib_dir: &Path) -> Result<Decoded, InputError> {
-    let pdfium = bind(lib_dir)?;
-    let doc = pdfium.load_pdf_from_byte_slice(bytes, password).map_err(|e| match e {
-        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => InputError::Password,
-        e => InputError::Corrupt(format!("{e:?}")),
-    })?;
-    let locked = password.is_some();
-    let n = doc.pages().len() as usize;
-    if n > MAX_PAGES {
-        return Err(InputError::TooBig);
+fn bind(lib_dir: &Path) -> Result<&'static Pdfium, InputError> {
+    if let Some(p) = PDFIUM.get() {
+        return Ok(p);
     }
-    let mut pages = Vec::with_capacity(n);
-    let mut any_text = false;
-    let mut any_scan = false;
-    for (i, page) in doc.pages().iter().enumerate() {
-        let (wpt, hpt) = (page.width().value, page.height().value);
-        let mut chars: Vec<(char, PdfRect)> = Vec::new();
-        if let Ok(text) = page.text() {
-            for c in text.chars().iter() {
-                if let (Some(ch), Ok(r)) = (c.unicode_char(), c.loose_bounds()) {
-                    chars.push((ch, r));
+    let _g = BIND_LOCK.lock().map_err(|e| InputError::NoPdfium(e.to_string()))?;
+    if let Some(p) = PDFIUM.get() {
+        return Ok(p);
+    }
+    let b = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(lib_dir)).map_err(|e| InputError::NoPdfium(format!("{e:?}")))?;
+    Ok(PDFIUM.get_or_init(|| Pdfium::new(b)))
+}
+
+enum Input<'a> {
+    Pdf(PdfDocument<'a>),
+    /// A picture is one page, decoded on opening.
+    Image(Option<GrayImage>),
+}
+
+/// An opened input, rendered a few pages at a time, in page order. Every page of the document
+/// comes out or the call fails: a page that cannot be loaded is an error, never the end.
+pub struct Reader<'a> {
+    input: Input<'a>,
+    pages: u32,
+    next: u32,
+    locked: bool,
+    any_text: bool,
+    any_scan: bool,
+}
+
+impl<'a> Reader<'a> {
+    pub fn open(bytes: &'a [u8], password: Option<&str>, lib_dir: &Path) -> Result<Self, InputError> {
+        let image = |g: GrayImage| Self { input: Input::Image(Some(g)), pages: 1, next: 0, locked: false, any_text: false, any_scan: false };
+        match sniff(bytes) {
+            Some("pdf") => {
+                let doc = bind(lib_dir)?.load_pdf_from_byte_slice(bytes, password).map_err(|e| match e {
+                    PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => InputError::Password,
+                    e => InputError::Corrupt(format!("{e:?}")),
+                })?;
+                let n = doc.pages().len() as usize;
+                if n > MAX_PAGES {
+                    return Err(InputError::TooBig);
                 }
+                Ok(Self { input: Input::Pdf(doc), pages: n as u32, next: 0, locked: password.is_some(), any_text: false, any_scan: false })
+            }
+            Some(_) => Ok(image(image_page(bytes)?)),
+            None => Err(InputError::Unsupported),
+        }
+    }
+
+    /// All the pages of the document.
+    pub fn pages(&self) -> u32 {
+        self.pages
+    }
+
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    /// The kind of source, from the pages rendered so far: final after the last page.
+    pub fn kind(&self) -> SourceKind {
+        match &self.input {
+            Input::Image(_) => SourceKind::Image,
+            Input::Pdf(_) if self.any_text && !self.any_scan => SourceKind::Text,
+            Input::Pdf(_) => SourceKind::Scan,
+        }
+    }
+
+    /// The next pages within `limit` (at least one while any are left; empty at the end).
+    pub fn next_batch(&mut self, limit: BatchLimit) -> Result<Vec<PageData>, InputError> {
+        let (mut batch, mut pixels) = (Vec::new(), 0u64);
+        while self.next < self.pages && batch.len() < limit.pages && pixels < limit.pixels {
+            let p = self.render_next()?;
+            pixels += u64::from(p.image.width()) * u64::from(p.image.height());
+            batch.push(p);
+        }
+        Ok(batch)
+    }
+
+    fn render_next(&mut self) -> Result<PageData, InputError> {
+        let i = self.next;
+        let p = match &mut self.input {
+            Input::Image(g) => {
+                let image = g.take().ok_or_else(|| InputError::Corrupt("page 1: read twice".into()))?;
+                PageData { i, dpi: SCAN_DPI, image, chars: vec![] }
+            }
+            Input::Pdf(doc) => {
+                // Not `pages().iter()`: its iterator ends at the first page it cannot load, which
+                // would lose that page and all the ones after it without a word.
+                let page = doc.pages().get(i as PdfPageIndex).map_err(|e| InputError::Corrupt(format!("page {}: {e:?}", i + 1)))?;
+                render_page(&page, i)?
+            }
+        };
+        if matches!(self.input, Input::Pdf(_)) {
+            self.any_text |= p.dpi == TEXT_DPI;
+            self.any_scan |= p.dpi != TEXT_DPI;
+        }
+        self.next += 1;
+        Ok(p)
+    }
+}
+
+fn render_page(page: &PdfPage<'_>, i: u32) -> Result<PageData, InputError> {
+    let corrupt = |e: PdfiumError| InputError::Corrupt(format!("page {}: {e:?}", i + 1));
+    let (wpt, hpt) = (page.width().value, page.height().value);
+    let mut chars: Vec<(char, PdfRect)> = Vec::new();
+    if let Ok(text) = page.text() {
+        for c in text.chars().iter() {
+            if let (Some(ch), Ok(r)) = (c.unicode_char(), c.loose_bounds()) {
+                chars.push((ch, r));
             }
         }
-        let visible = chars.iter().filter(|(c, _)| !c.is_whitespace()).count();
-        let is_text = visible >= 20;
-        let dpi = if is_text { TEXT_DPI } else { SCAN_DPI };
-        let scale = dpi as f32 / 72.0;
-        let (wpx, hpx) = ((wpt * scale) as u32, (hpt * scale) as u32);
-        if wpx > MAX_SIDE_PX || hpx > MAX_SIDE_PX || wpx == 0 || hpx == 0 {
-            return Err(InputError::TooBig);
-        }
-        let cfg = PdfRenderConfig::new().set_target_width(wpx as i32).set_maximum_height(hpx as i32).render_form_data(true);
-        let bmp = page.render_with_config(&cfg).map_err(|e| InputError::Corrupt(format!("{e:?}")))?;
-        let image: GrayImage = bmp.as_image().map_err(|e| InputError::Corrupt(format!("{e:?}")))?.to_luma8();
-        let sx = image.width() as f32 / wpt;
-        let sy = image.height() as f32 / hpt;
-        let chars: Vec<TextChar> = if is_text {
-            chars
-                .into_iter()
-                .map(|(ch, r)| {
-                    let (l, t) = (r.left().value * sx, (hpt - r.top().value) * sy);
-                    TextChar { ch, bbox: [l, t, (r.right().value - r.left().value) * sx, (r.top().value - r.bottom().value) * sy] }
-                })
-                .collect()
-        } else {
-            vec![]
-        };
-        any_text |= is_text;
-        any_scan |= !is_text;
-        pages.push(PageData { i: i as u32, dpi, image, chars });
     }
-    let kind = if any_text && !any_scan { SourceKind::Text } else { SourceKind::Scan };
-    Ok(Decoded { kind, pages, locked })
+    let visible = chars.iter().filter(|(c, _)| !c.is_whitespace()).count();
+    let is_text = visible >= 20;
+    let dpi = if is_text { TEXT_DPI } else { SCAN_DPI };
+    let scale = dpi as f32 / 72.0;
+    let (wpx, hpx) = ((wpt * scale) as u32, (hpt * scale) as u32);
+    if wpx > MAX_SIDE_PX || hpx > MAX_SIDE_PX || wpx == 0 || hpx == 0 {
+        return Err(InputError::TooBig);
+    }
+    let cfg = PdfRenderConfig::new().set_target_width(wpx as i32).set_maximum_height(hpx as i32).render_form_data(true);
+    let bmp = page.render_with_config(&cfg).map_err(corrupt)?;
+    let image: GrayImage = bmp.as_image().map_err(corrupt)?.to_luma8();
+    let sx = image.width() as f32 / wpt;
+    let sy = image.height() as f32 / hpt;
+    let chars: Vec<TextChar> = if is_text {
+        chars
+            .into_iter()
+            .map(|(ch, r)| {
+                let (l, t) = (r.left().value * sx, (hpt - r.top().value) * sy);
+                TextChar { ch, bbox: [l, t, (r.right().value - r.left().value) * sx, (r.top().value - r.bottom().value) * sy] }
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    Ok(PageData { i, dpi, image, chars })
 }
 
 #[cfg(test)]

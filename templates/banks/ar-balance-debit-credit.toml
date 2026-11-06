@@ -1,0 +1,30 @@
+# Arabic statement with debit, credit and a running balance (common Iraqi/Gulf layout).
+# Generic layout, not tied to one bank. Header words are matched after folding
+# (أ/إ/آ → ا, ة → ه, ى → ي, marks removed), so spelling variants match.
+id = "ar-balance-debit-credit"
+name_ar = "كشف حساب عربي: تاريخ، تفاصيل، مدين، دائن، رصيد"
+name_en = "Arabic statement: date, details, debit, credit, balance"
+dir = "rtl"
+shape = "balance"
+date_order = "dmy"
+anchors = ["كشف حساب", "كشف الحساب", "رصيد افتتاحي", "الرصيد السابق"]
+
+[[columns]]
+role = "date"
+headers = ["التاريخ", "تاريخ العملية", "تاريخ القيد"]
+
+[[columns]]
+role = "details"
+headers = ["التفاصيل", "البيان", "الوصف", "تفاصيل العملية"]
+
+[[columns]]
+role = "debit"
+headers = ["مدين", "سحب", "السحوبات", "المدين"]
+
+[[columns]]
+role = "credit"
+headers = ["دائن", "ايداع", "الايداعات", "الدائن"]
+
+[[columns]]
+role = "balance"
+headers = ["الرصيد", "رصيد"]

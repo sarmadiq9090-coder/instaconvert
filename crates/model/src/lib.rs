@@ -12,7 +12,7 @@ mod registry;
 mod summary;
 pub mod walk;
 
-pub use decide::{Decision, DecisionError, apply_decision};
+pub use decide::{Decision, DecisionError, apply_decision, user_edit};
 pub use doc::*;
 pub use money::{Money, MoneyError};
 pub use registry::*;

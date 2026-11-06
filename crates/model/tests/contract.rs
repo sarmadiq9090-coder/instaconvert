@@ -9,7 +9,35 @@ fn owner_shape() -> Document {
         &[&["1", "إيداع", "1,000"], &["2", "سحب", "250.50"], &["3", "رسوم", "49.50"]],
     );
     t.printed_total = Some(total("1,300.00", "amount"));
-    doc(vec![t])
+    let mut d = doc(vec![t]);
+    d.pages.push(Page {
+        i: 0,
+        dpi: 300,
+        width: 2480,
+        height: 3508,
+        words: vec![Word { text: "إيداع".into(), bbox: [10, 20, 30, 40], ..Default::default() }],
+        ..Default::default()
+    });
+    d.blocks.push(Block {
+        page: 0,
+        kind: BlockKind::Heading,
+        text: "كشف".into(),
+        bbox: Some([0, 0, 10, 10]),
+        align: BlockAlign::Center,
+        table: None,
+        crop_ref: None,
+    });
+    d.blocks.push(Block {
+        page: 0,
+        kind: BlockKind::Table,
+        text: String::new(),
+        bbox: None,
+        align: BlockAlign::Start,
+        table: Some("t0".into()),
+        crop_ref: None,
+    });
+    d.fields.push(Field { key: "ref_no".into(), raw: "١٢/٣".into(), ..Default::default() });
+    d
 }
 
 #[test]
@@ -122,8 +150,100 @@ fn empty_is_hard_fail() {
 }
 
 #[test]
+fn old_documents_still_parse() {
+    // A doc@1 document written before blocks/fields/words/privacy existed.
+    let mut v = serde_json::to_value(owner_shape()).unwrap();
+    for k in ["blocks", "fields", "privacy"] {
+        v.as_object_mut().unwrap().remove(k);
+    }
+    v["pages"][0].as_object_mut().unwrap().remove("words");
+    v["tables"][0].as_object_mut().unwrap().remove("words");
+    let d = Document::from_json(&v.to_string()).unwrap();
+    assert!(d.blocks.is_empty() && d.fields.is_empty() && d.pages[0].words.is_empty());
+    assert_eq!(d.privacy, Privacy::Local);
+}
+
+#[test]
+fn new_roles_are_snake_case() {
+    assert_eq!(serde_json::to_string(&Role::UnitPrice).unwrap(), "\"unit_price\"");
+    assert!(Role::Tax.is_money() && !Role::Quantity.is_money());
+}
+
+#[test]
 fn ids_are_frozen() {
     assert_eq!(ids::EXE, "instaconvert.exe");
     assert_eq!(ids::DATA_DIR, "InstaConvert");
     assert_eq!(SCHEMA, "instaconvert/doc@1");
+    assert_eq!(ids::APPCONTAINER, "FastKiwi.InstaConvert.Worker");
+    assert_eq!(ids::WORKER_EXE, "instaconvert-worker.exe");
+    assert_eq!(ids::SHELL_CLSID, "{44161E1D-BD2A-4125-92BC-4C063ADC9DDB}");
+    assert_eq!(ids::STARTUP_TASK, "InstaConvertStartup");
+}
+
+#[test]
+fn field_and_word_fixes_keep_originals() {
+    let mut d = owner_shape();
+    let mut f = Flag::new("fields", "x").suggest("1,300").arg("suggestion_minor", "1300").arg("suggestion_scale", "0");
+    f.id = "f9".into();
+    f.cell = Some("field/ref_no".into());
+    d.flags.push(f);
+    apply_decision(&mut d, "f9", Decision::Accept).unwrap();
+    let fld = &d.fields[0];
+    assert_eq!(fld.raw, "١٢/٣");
+    assert_eq!(fld.fix.as_ref().unwrap().original, "١٢/٣");
+    let mut w = Flag::new("words", "y");
+    w.id = "f10".into();
+    w.cell = Some("word/0/0".into());
+    d.flags.push(w);
+    apply_decision(&mut d, "f10", Decision::Edit { raw: "ايداع".into(), value: Value::Text { s: "ايداع".into() } }).unwrap();
+    assert_eq!(d.pages[0].words[0].fix.as_ref().unwrap().original, "إيداع");
+    apply_decision(&mut d, "f10", Decision::Reopen).unwrap();
+    assert!(d.pages[0].words[0].fix.is_none());
+    assert_eq!(Target::parse("word/0/0"), Some(Target::Word(0, 0)));
+    assert_eq!(Target::parse("t0/r1/amount"), Some(Target::Cell(CellRef::new("t0", "r1", "amount"))));
+}
+
+#[test]
+fn user_edit_on_an_unflagged_cell() {
+    let mut d = owner_shape();
+    let id = user_edit(&mut d, "t0/r0/details", "إيداع نقدي".into(), Value::Text { s: "إيداع نقدي".into() }).unwrap();
+    let c = d.cell(&CellRef::new("t0", "r0", "details")).unwrap();
+    assert_eq!(c.raw, "إيداع");
+    assert_eq!(c.fix.as_ref().unwrap().by, FixBy::User);
+    assert_eq!(d.flags.iter().find(|f| f.id == id).unwrap().status, FlagStatus::Edited);
+    // Same target again reuses the flag.
+    assert_eq!(user_edit(&mut d, "t0/r0/details", "x".into(), Value::Text { s: "x".into() }).unwrap(), id);
+    assert!(user_edit(&mut d, "t0/r99/details", "x".into(), Value::Text { s: "x".into() }).is_err());
+    // Undo restores the original and removes the user flag: nothing is left open.
+    let before = d.flags.len();
+    apply_decision(&mut d, &id, Decision::Reopen).unwrap();
+    assert!(d.cell(&CellRef::new("t0", "r0", "details")).unwrap().fix.is_none());
+    assert_eq!(d.flags.len(), before - 1);
+    assert!(d.flags.iter().all(|f| f.id != id));
+    assert_eq!(d.summary.state, State::Consistent);
+}
+
+#[test]
+fn letters_are_documents_not_failures() {
+    let mut d = owner_shape();
+    d.tables.clear();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Document);
+    assert_eq!(d.summary.match_bar, "mb_document");
+    d.blocks.clear();
+    d.fields.clear();
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Empty);
+}
+
+#[test]
+fn info_notes_never_block_green() {
+    let mut d = owner_shape();
+    let mut f = Flag::new("numbers", "num_sep_assumed").info();
+    f.id = "f0".into();
+    d.flags.push(f);
+    recompute_summary(&mut d);
+    assert_eq!(d.summary.state, State::Consistent);
+    assert_eq!(d.summary.open, 0);
+    assert_eq!(serde_json::to_value(Severity::Info).unwrap(), "info");
 }

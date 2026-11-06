@@ -1,0 +1,13 @@
+/* Settings view: same surface as Home; rows as Fluent settings cards. */
+.view[data-view="settings"] { overflow: auto; padding: 16px 26px 18px 28px; gap: 12px; background: var(--main-bg); border: 1px solid var(--stroke); border-bottom: 0; border-inline-end: 0; border-start-start-radius: 10px; }
+.se-card { background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: var(--r); box-shadow: var(--shadow-card); padding: 0 16px; max-width: 920px; }
+.se-row { display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 10px 0; border-bottom: 1px solid var(--stroke); }
+.se-row:last-child { border-bottom: 0; }
+.se-row .tx { flex: 1; min-width: 0; }
+.se-row .tx b { display: block; font-weight: 600; font-size: 14px; }
+.se-row .tx small { display: block; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
+.se-ctl { display: flex; align-items: center; gap: 10px; }
+.se-seg button { height: 28px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border-radius: 5px; font: inherit; font-size: 13px; color: var(--text-2); background: transparent; border: 0; cursor: pointer; }
+.se-seg button.on { background: var(--layer-solid); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card), 0 0 0 1px var(--stroke); }
+.se-seg button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.se-card.about img { flex: none; }

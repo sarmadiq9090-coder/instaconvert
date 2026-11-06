@@ -63,7 +63,10 @@ impl Check for Totals {
                     }
                     if cur.checked_sub(a.money).is_ok_and(|d| d.same_value(diff)) {
                         seen.push(a.money);
-                        cands.push((v.cref(), v.cell.crop_ref.clone(), alt.clone(), a.money));
+                        // Shown like the printed cell ("845,000" → "865,000"), not as the reader wrote it.
+                        // If the cell's shape cannot carry it, the reader's own clean reading is used.
+                        let shown = numparse::format_like(model::walk::display_text(v.cell), a.money).unwrap_or_else(|| alt.to_string());
+                        cands.push((v.cref(), v.cell.crop_ref.clone(), shown, a.money));
                     }
                 }
             }
@@ -114,5 +117,48 @@ mod tests {
         apply_decision(&mut d, "f0", Decision::Keep).unwrap();
         assert_eq!(d.summary.state, State::Consistent);
         assert!(Totals.run(&d).is_empty());
+    }
+
+    fn suggestion(raws: &[&str], printed: &str, misread: usize, alts: &[&str], value: impl Fn(&str) -> Option<model::Value>) -> model::Flag {
+        let rows: Vec<Vec<&str>> = raws.iter().map(|r| vec![*r]).collect();
+        let rr: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        let mut t = table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &rr);
+        for (c, raw) in t.rows.iter_mut().map(|r| &mut r.cells[0]).zip(raws) {
+            if let Some(v) = value(raw) {
+                c.value = Some(v);
+            }
+        }
+        t.rows[misread].cells[0].reads =
+            vec![Read { reader: "a".into(), raw: raws[misread].into(), p_min: 0.6, alts: alts.iter().map(|s| s.to_string()).collect() }];
+        let mut p = total(printed, "amount");
+        if let Some(model::Value::Money { minor, scale }) = value(printed) {
+            p.minor = Some(minor);
+            p.scale = scale;
+        }
+        t.printed_total = Some(p);
+        Totals.run(&doc(vec![t])).into_iter().find(|f| f.reason == "tot_suggest").expect("a suggestion")
+    }
+
+    #[test]
+    fn suggestion_keeps_the_printed_format() {
+        let f = suggestion(&["100,000", "845,000"], "965,000", 1, &["865000"], |_| None);
+        assert_eq!(f.suggestion.as_deref(), Some("865,000"), "grouping as printed, not as the reader wrote it");
+        assert_eq!((f.args["suggestion_minor"].as_str(), f.args["suggestion_scale"].as_str()), ("865000", "0"));
+        // Arabic-Indic digits with ٬ ٫.
+        let indic = |r: &str| match r {
+            "١٠٠٬٠٠٠٫٥٠" => Some(model::Value::Money { minor: "10000050".into(), scale: 2 }),
+            "٨٤٥٬٠٠٠٫٠٠" => Some(model::Value::Money { minor: "84500000".into(), scale: 2 }),
+            "٩٦٥٬٠٠٠٫٥٠" => Some(model::Value::Money { minor: "96500050".into(), scale: 2 }),
+            _ => None,
+        };
+        let f = suggestion(&["١٠٠٬٠٠٠٫٥٠", "٨٤٥٬٠٠٠٫٠٠"], "٩٦٥٬٠٠٠٫٥٠", 1, &["865000.00"], indic);
+        assert_eq!(f.suggestion.as_deref(), Some("٨٦٥٬٠٠٠٫٠٠"));
+        // Negative in parentheses.
+        let neg = |r: &str| match r {
+            "(845,000)" => Some(model::Value::Money { minor: "-845000".into(), scale: 0 }),
+            _ => None,
+        };
+        let f = suggestion(&["100,000", "(845,000)"], "-765,000", 1, &["-865000"], neg);
+        assert_eq!(f.suggestion.as_deref(), Some("(865,000)"));
     }
 }

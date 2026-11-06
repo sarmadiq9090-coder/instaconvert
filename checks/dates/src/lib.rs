@@ -1,4 +1,7 @@
-//! Dates. The column decides day/month order; a column that never decides is flagged.
+//! Dates. Day/month order is settled by the column's unambiguous dates (13/01 can only be
+//! d/m), else by the document's other date columns. Unsettled or contradicting: the
+//! table is flagged and every date that reads both ways is flagged with both readings.
+//! Never guessed. Dates with a month name ("Nov 15, 2026") need no order.
 //! Years are never repaired (3-digit years are flagged, not "fixed").
 
 use linkme::distributed_slice;
@@ -29,6 +32,14 @@ static REASONS: &[Reason] = &[
         ar: "لا يتضح في هذا العمود هل اليوم قبل الشهر أم بعده",
         en: "This column never shows whether the day comes before the month",
     },
+    Reason {
+        key: "date_order_conflict",
+        ar: "في هذا العمود تواريخ لا تُقرأ إلا يومًا/شهرًا وأخرى لا تُقرأ إلا شهرًا/يومًا",
+        en: "This column has dates that only read as day/month and others that only read as month/day",
+    },
+    Reason {
+        key: "date_ambiguous", ar: "«{raw}» قد يكون {dmy} أو {mdy}؛ لم نخمّن", en: "“{raw}” could be {dmy} or {mdy}; we did not guess"
+    },
     Reason { key: "date_back", ar: "التاريخ أقدم من الصف السابق ({prev})", en: "Date is earlier than the previous row ({prev})" },
     Reason {
         key: "date_outlier", ar: "التاريخ بعيد عن بقية الكشف: هل السنة صحيحة؟", en: "Date is far from the rest of the statement: is the year right?"
@@ -37,6 +48,28 @@ static REASONS: &[Reason] = &[
 
 fn raw_of(c: &model::Cell) -> &str {
     c.fix.as_ref().map_or(c.raw.as_str(), |f| f.raw.as_str())
+}
+
+/// (only d/m, only m/d): dates that read one way only.
+fn order_votes<'a>(raws: impl Iterator<Item = &'a str>) -> (usize, usize) {
+    raws.fold((0, 0), |(a, b), raw| match (parse_date(raw, true), parse_date(raw, false)) {
+        (Ok(_), Err(_)) => (a + 1, b),
+        (Err(_), Ok(_)) => (a, b + 1),
+        _ => (a, b),
+    })
+}
+
+/// `Some(true)` = d/m, `Some(false)` = m/d, `None` = no evidence or both kinds.
+fn settle(only_dmy: usize, only_mdy: usize) -> Option<bool> {
+    match (only_dmy, only_mdy) {
+        (a, 0) if a > 0 => Some(true),
+        (0, b) if b > 0 => Some(false),
+        _ => None,
+    }
+}
+
+fn is_ambiguous(raw: &str) -> bool {
+    parse_date(raw, true).is_ok_and(|p| p.issues.contains(&DateIssue::DayMonthAmbiguous))
 }
 
 fn days(y: u32, m: u32, d: u32) -> i64 {
@@ -64,22 +97,40 @@ impl Check for Dates {
             if cells.is_empty() {
                 continue;
             }
-            // Column order: does any row only make sense as m/d?
-            let (mut only_dmy, mut only_mdy, mut ambiguous) = (0, 0, 0);
-            for v in &cells {
-                let a = parse_date(raw_of(v.cell), true);
-                let b = parse_date(raw_of(v.cell), false);
-                match (&a, &b) {
-                    (Ok(x), Ok(_)) if x.issues.contains(&DateIssue::DayMonthAmbiguous) => ambiguous += 1,
-                    (Ok(_), Err(_)) => only_dmy += 1,
-                    (Err(_), Ok(_)) => only_mdy += 1,
-                    _ => {}
+            let (only_dmy, only_mdy) = order_votes(cells.iter().map(|v| raw_of(v.cell)));
+            let column = settle(only_dmy, only_mdy);
+            // Nothing in the column: the document's other date columns may settle it.
+            let settled = match (column, only_dmy + only_mdy) {
+                (Some(o), _) => Some(o),
+                (None, 0) => {
+                    let all = doc.tables.iter().flat_map(|x| cells_with(std::slice::from_ref(x), &[Role::Date]).map(|v| raw_of(v.cell)).collect::<Vec<_>>());
+                    let (a, b) = order_votes(all.into_iter());
+                    settle(a, b)
+                }
+                (None, _) => None,
+            };
+            let ambiguous: Vec<_> = cells.iter().filter(|v| is_ambiguous(raw_of(v.cell))).collect();
+            if settled.is_none() {
+                if only_dmy > 0 && only_mdy > 0 {
+                    out.push(Flag::new("dates", "date_order_conflict").on_table(&t.id).arg("dmy", only_dmy).arg("mdy", only_mdy));
+                } else if !ambiguous.is_empty() {
+                    out.push(Flag::new("dates", "date_order_unknown").on_table(&t.id));
+                }
+                for v in &ambiguous {
+                    let raw = raw_of(v.cell);
+                    let (Ok(a), Ok(b)) = (parse_date(raw, true), parse_date(raw, false)) else { continue };
+                    out.push(
+                        Flag::new("dates", "date_ambiguous")
+                            .at(&v.cref())
+                            .crop(v.cell.crop_ref.as_ref())
+                            .arg("raw", raw)
+                            .arg("dmy", a.iso())
+                            .arg("mdy", b.iso()),
+                    );
                 }
             }
-            let dmy = only_mdy <= only_dmy;
-            if ambiguous > 0 && only_dmy == 0 && only_mdy == 0 {
-                out.push(Flag::new("dates", "date_order_unknown").on_table(&t.id));
-            }
+            // Order for the rest of the checks; unsettled dates were flagged above.
+            let dmy = settled.unwrap_or(only_mdy <= only_dmy);
             let mut prev: Option<(i64, String)> = None;
             let mut parsed = Vec::new();
             for v in &cells {
@@ -106,17 +157,18 @@ impl Check for Dates {
                                 out.push(f("date_back").arg("prev", ps).warn());
                             }
                             prev = Some((n, p.iso()));
-                            parsed.push((v.cref(), n, v.cell.crop_ref.clone(), raw.to_string()));
+                            parsed.push((v.cref(), n, v.cell.crop_ref.clone(), raw.to_string(), p.y));
                         }
                     }
                 }
             }
             if parsed.len() >= 3 {
-                let mut ns: Vec<i64> = parsed.iter().map(|p| p.1).collect();
+                let mut ns: Vec<(i64, u32)> = parsed.iter().map(|p| (p.1, p.4)).collect();
                 ns.sort_unstable();
-                let median = ns[ns.len() / 2];
-                for (r, n, crop, raw) in &parsed {
-                    if (n - median).abs() > 200 {
+                let (median, median_year) = ns[ns.len() / 2];
+                // A different year far from the rest: a misread year digit, not a long statement.
+                for (r, n, crop, raw, y) in &parsed {
+                    if *y != median_year && (n - median).abs() > 200 {
                         out.push(Flag::new("dates", "date_outlier").at(r).crop(crop.as_ref()).arg("raw", raw));
                     }
                 }
@@ -140,7 +192,32 @@ mod tests {
     #[test]
     fn column_decides_order() {
         assert!(reasons(&[&["03/01/2026"], &["15/01/2026"], &["20/01/2026"]]).is_empty());
-        assert_eq!(reasons(&[&["03/01/2026"], &["04/01/2026"]]), vec!["date_order_unknown"]);
+        assert_eq!(reasons(&[&["03/01/2026"], &["04/01/2026"]]), vec!["date_order_unknown", "date_ambiguous", "date_ambiguous"]);
+        // English m/d settled by one date that only reads m/d.
+        assert!(reasons(&[&["03/01/2026"], &["03/15/2026"], &["03/20/2026"]]).is_empty());
+        // Month names need no order.
+        assert!(reasons(&[&["Nov 3, 2026"], &["Nov 4, 2026"], &["٥ تشرين الثاني ٢٠٢٦"]]).is_empty());
+    }
+
+    #[test]
+    fn ambiguous_dates_carry_both_readings() {
+        let d = doc(vec![table("t0", Shape::NoTotal, &[("d", Role::Date)], &[&["03/04/2026"]])]);
+        let f = Dates.run(&d);
+        let a = f.iter().find(|f| f.reason == "date_ambiguous").unwrap();
+        assert_eq!((a.args["dmy"].as_str(), a.args["mdy"].as_str()), ("2026-04-03", "2026-03-04"));
+    }
+
+    #[test]
+    fn contradicting_column_is_flagged_not_outvoted() {
+        let r = reasons(&[&["13/01/2026"], &["14/01/2026"], &["01/15/2026"], &["02/03/2026"]]);
+        assert!(r.contains(&"date_order_conflict".to_string()) && r.contains(&"date_ambiguous".to_string()), "{r:?}");
+    }
+
+    #[test]
+    fn another_date_column_settles_it() {
+        let mut d = doc(vec![table("t0", Shape::NoTotal, &[("d", Role::Date)], &[&["03/04/2026"]])]);
+        d.tables.push(table("t1", Shape::NoTotal, &[("d", Role::Date)], &[&["25/04/2026"]]));
+        assert!(Dates.run(&d).iter().all(|f| !f.reason.starts_with("date_order") && f.reason != "date_ambiguous"));
     }
 
     #[test]

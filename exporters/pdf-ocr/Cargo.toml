@@ -1,0 +1,21 @@
+[package]
+name = "exporter-pdf-ocr"
+description = "Searchable PDF: each page image with an invisible, word-by-word text layer (krilla, embedded OFL fonts)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+linkme.workspace = true
+ooxml.workspace = true
+# krilla: Typst's PDF writer (MIT/Apache); subsets the embedded fonts and writes ToUnicode.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images", "simple-text"] }
+# Same version krilla shapes with; used here only to measure word widths.
+rustybuzz = "0.20.1"
+
+[dev-dependencies]
+image.workspace = true
+
+[lints]
+workspace = true
