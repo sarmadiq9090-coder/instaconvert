@@ -182,6 +182,12 @@ pub trait Engine: Sync {
     fn available(&self) -> bool {
         true
     }
+    /// What the app's parent process may ask (`/info`): are its files here? At most a hash
+    /// check. A reader whose `available` loads a runtime or opens a model must override this:
+    /// models are parsed only in the worker.
+    fn installed(&self) -> bool {
+        self.available()
+    }
     fn read(&self, page: &PageInput<'_>, hints: &Hints, out: &mut dyn ReadSink) -> Result<(), String>;
 }
 

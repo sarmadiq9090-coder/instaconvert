@@ -489,6 +489,9 @@ impl Engine for PpEngine {
     fn available(&self) -> bool {
         self.rec.available()
     }
+    fn installed(&self) -> bool {
+        self.rec.pool.installed()
+    }
     fn read(&self, page: &PageInput<'_>, _hints: &Hints, out: &mut dyn ReadSink) -> Result<(), String> {
         use rayon::prelude::*;
         let img = page.image.ok_or("ppocr needs page pixels")?;

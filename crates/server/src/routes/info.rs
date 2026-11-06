@@ -50,7 +50,7 @@ async fn info(State(st): State<AppState>) -> Json<Value> {
         "models": model_sizes(&st),
         "releases_url": format!("https://github.com/{}/releases", model::ids::REPO),
         "accuracy": accuracy,
-        "engines": model::ENGINES.iter().map(|e| json!({"id": e.id(), "slot": format!("{:?}", e.slot()), "available": e.available()})).collect::<Vec<_>>(),
+        "engines": model::ENGINES.iter().map(|e| json!({"id": e.id(), "slot": format!("{:?}", e.slot()), "available": e.installed()})).collect::<Vec<_>>(),
     }))
 }
 

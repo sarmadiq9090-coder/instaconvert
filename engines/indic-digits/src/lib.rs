@@ -113,6 +113,9 @@ impl Engine for CrnnEngine {
     fn available(&self) -> bool {
         CRNN.available()
     }
+    fn installed(&self) -> bool {
+        CRNN.installed()
+    }
     fn read(&self, page: &PageInput<'_>, _h: &Hints, out: &mut dyn ReadSink) -> Result<(), String> {
         read_all(page, out, &read_crnn, CRNN_TAG)
     }

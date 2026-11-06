@@ -56,6 +56,11 @@ pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
     .map_err(Clone::clone)
 }
 
+/// Whether this process has loaded ONNX Runtime (or tried to).
+pub fn runtime_loaded() -> bool {
+    ENV.get().is_some()
+}
+
 /// A lazily-filled pool of sessions on one model file.
 pub struct Pool {
     model: &'static str,
@@ -90,6 +95,11 @@ impl Pool {
 
     pub fn available(&self) -> bool {
         self.path().is_ok()
+    }
+
+    /// The model passes its hash check and a runtime library is there. Loads and opens nothing.
+    pub fn installed(&self) -> bool {
+        models::present(self.model).is_some() && runtime_candidates().iter().any(|p| p.is_file())
     }
 
     fn open(&self) -> Result<Session, String> {
