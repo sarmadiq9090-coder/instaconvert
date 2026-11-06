@@ -190,6 +190,15 @@ def lev(a, b):
     return G.lev(a, b)
 
 
+def reads_deployed_text(harness_jsonl):
+    """harness --text output -> id -> {"vis", "conf"} (the app keeps logical order; compared in visual order)."""
+    out = {}
+    for line in open(harness_jsonl, encoding="utf-8"):
+        h = json.loads(line)
+        out[h["id"]] = {"id": h["id"], "sha": h.get("sha"), "vis": visual(h.get("raw") or ""), "conf": h.get("p_min", 0.0)}
+    return out
+
+
 def text_metrics(rows, reads):
     S = defaultdict(lambda: defaultdict(float))
     punct = defaultdict(lambda: [0, 0]); edge = defaultdict(lambda: [0, 0, 0]); sev = defaultdict(lambda: [0, 0])
@@ -276,17 +285,20 @@ def gate(a):
         cal_d = numeric_items_deployed(calib_rows, dc)
         tau_d = fit_tau(cal_d, fallback=tau_s)
         gate_d = numeric_items_deployed(gnum_rows, dg)
-        R[who] = dict(tau_s=tau_s, tau_d=tau_d, gate_s=gate_s, gate_d=gate_d, text=rt)
+        dt = getattr(a, f"deployed_text{'_base' if who == 'base' else ''}")
+        R[who] = dict(tau_s=tau_s, tau_d=tau_d, gate_s=gate_s, gate_d=gate_d, text=rt,
+                      text_d=reads_deployed_text(dt) if dt else None)
     out = {}
     for who in ("cand", "base"):
         x = R[who]
         ms, sil_s = numeric_metrics(x["gate_s"], x["tau_s"])
         md, sil_d = numeric_metrics(x["gate_d"], x["tau_d"])
         tm, trep = text_metrics(text_rows, x["text"])
+        tdm, tdrep = text_metrics(text_rows, x["text_d"]) if x["text_d"] else (None, None)
         occ_text = [r["id"] for r in text_rows if r.get("occluded") and x["text"][r["id"]]["vis"] != visual(r["text"])
                     and x["text"][r["id"]]["conf"] >= min(x["tau_s"].values())]
         out[who] = {"tau_single": x["tau_s"], "tau_deployed": x["tau_d"], "numeric_single": ms, "numeric_deployed": md,
-                    "text_single": tm, "text_report": trep, "occluded_text_wrong_unflagged_single": len(occ_text),
+                    "text_single": tm, "text_report": trep, "text_deployed": tdm, "text_report_deployed": tdrep, "occluded_text_wrong_unflagged_single": len(occ_text),
                     "silent_items_single": item_dump(sil_s), "silent_items_deployed": item_dump(sil_d),
                     "occluded_wrong_unflagged_deployed": item_dump([it for it in x["gate_d"] if it["occluded"] and it["wrong"] and not flagged(it, x["tau_d"])])}
     res["results"] = out
@@ -312,9 +324,10 @@ def gate(a):
         hw = C["numeric_deployed"].get(f"{L}/kind:handwriting")
         if hw and hw["flagged"] < hw["n"]:
             hard.append(("H3", L, hw["flagged"], hw["n"]))
-    regs, notes = soft_regressions(C["text_single"], B["text_single"])
+    tk = "text_deployed" if C["text_deployed"] and B["text_deployed"] else "text_single"
+    regs, notes = soft_regressions(C[tk], B[tk])
     soft += [("text",) + tuple(r) for r in regs]
-    res["text_config"] = "single (deployed text routing pending in the harness)"
+    res["text_config"] = tk
     res["hard_failures"], res["soft_failures"], res["drops_within_tolerance"] = hard, soft, notes
     # rule 7
     if not hard and not soft:
@@ -342,6 +355,7 @@ def main():
     g.add_argument("cand"); g.add_argument("base"); g.add_argument("data"); g.add_argument("out")
     for k in ("deployed-calib", "deployed-gate", "deployed-calib-base", "deployed-gate-base"):
         g.add_argument(f"--{k}", required=True)
+    g.add_argument("--deployed-text"); g.add_argument("--deployed-text-base")
     g.add_argument("--threads", type=int, default=4); g.add_argument("--cache")
     s = sub.add_parser("single")
     s.add_argument("model"); s.add_argument("data"); s.add_argument("splits", nargs="+")
