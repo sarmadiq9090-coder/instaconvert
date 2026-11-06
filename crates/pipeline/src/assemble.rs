@@ -556,7 +556,7 @@ fn process_page(p: &PageData, mode: Mode) -> PageOut {
         return first;
     }
     let glyphs = layout::glyph_count(&p.image, p.dpi);
-    let angles: &[u32] = if read_too_little(read_chars(&first), glyphs) {
+    let angles: &[u32] = if read_too_little(read_chars(&first), glyphs) || layout::runs_sideways(&p.image, p.dpi) {
         &[270, 90, 180]
     } else if mostly_doubtful(&first) {
         &[180]
