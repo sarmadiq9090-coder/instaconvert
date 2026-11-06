@@ -1,9 +1,10 @@
 {
  "model": "arabic_PP-OCRv5_rec_mobile.onnx",
  "sha256": "95df45d3aef6bb4d8dce419f63dc9c2eab06a3c41c324a6dcf2f97981d971cf1",
- "tau": 0.991903768611908,
+ "tau": 0.8509328828582764,
+ "conf": "pmin_del",
  "order": "visual",
- "s_per_crop_batched": 0.0294,
+ "s_per_crop_batched": 0.0152,
  "calib": {
   "all": {
    "n": 3000,
@@ -13,11 +14,11 @@
    "num_n": 1140,
    "num_silent": 0,
    "num_wrong": 240,
-   "num_flag_rate": 0.5535,
+   "num_flag_rate": 0.4912,
    "indic_n": 402,
    "indic_exact": 0.1468,
    "occ_n": 358,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "ar": {
    "n": 1507,
@@ -27,11 +28,11 @@
    "num_n": 577,
    "num_silent": 0,
    "num_wrong": 207,
-   "num_flag_rate": 0.6378,
+   "num_flag_rate": 0.5997,
    "indic_n": 402,
    "indic_exact": 0.1468,
    "occ_n": 172,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "en": {
    "n": 1493,
@@ -41,7 +42,7 @@
    "num_n": 563,
    "num_silent": 0,
    "num_wrong": 33,
-   "num_flag_rate": 0.4671,
+   "num_flag_rate": 0.3801,
    "occ_n": 186,
    "occ_wrong_unflagged": 0
   }
@@ -53,13 +54,13 @@
    "cer": 0.1114,
    "word_acc": 0.7715,
    "num_n": 2399,
-   "num_silent": 10,
+   "num_silent": 7,
    "num_wrong": 516,
-   "num_flag_rate": 0.5131,
+   "num_flag_rate": 0.461,
    "indic_n": 763,
    "indic_exact": 0.118,
    "occ_n": 887,
-   "occ_wrong_unflagged": 2
+   "occ_wrong_unflagged": 3
   },
   "ar": {
    "n": 3609,
@@ -67,13 +68,13 @@
    "cer": 0.2083,
    "word_acc": 0.6094,
    "num_n": 1226,
-   "num_silent": 7,
+   "num_silent": 5,
    "num_wrong": 440,
-   "num_flag_rate": 0.6085,
+   "num_flag_rate": 0.5661,
    "indic_n": 763,
    "indic_exact": 0.118,
    "occ_n": 463,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 2
   },
   "ar/invoice": {
    "n": 780,
@@ -81,9 +82,9 @@
    "cer": 0.2665,
    "word_acc": 0.5268,
    "num_n": 463,
-   "num_silent": 3,
+   "num_silent": 2,
    "num_wrong": 140,
-   "num_flag_rate": 0.5529,
+   "num_flag_rate": 0.5054,
    "indic_n": 244,
    "indic_exact": 0.1475,
    "occ_n": 86,
@@ -95,9 +96,9 @@
    "cer": 0.1192,
    "word_acc": 0.6618,
    "num_n": 282,
-   "num_silent": 2,
+   "num_silent": 1,
    "num_wrong": 101,
-   "num_flag_rate": 0.6241,
+   "num_flag_rate": 0.6135,
    "indic_n": 95,
    "indic_exact": 0.0632,
    "occ_n": 32,
@@ -141,7 +142,7 @@
    "num_n": 181,
    "num_silent": 1,
    "num_wrong": 39,
-   "num_flag_rate": 0.442,
+   "num_flag_rate": 0.337,
    "indic_n": 63,
    "indic_exact": 0.4286,
    "occ_n": 19,
@@ -161,9 +162,9 @@
    "cer": 0.1231,
    "word_acc": 0.645,
    "num_n": 652,
-   "num_silent": 3,
+   "num_silent": 2,
    "num_wrong": 250,
-   "num_flag_rate": 0.6626,
+   "num_flag_rate": 0.6396,
    "indic_n": 240,
    "indic_exact": 0.0667,
    "occ_n": 79,
@@ -175,9 +176,9 @@
    "cer": 0.1388,
    "word_acc": 0.4722,
    "num_n": 178,
-   "num_silent": 2,
+   "num_silent": 0,
    "num_wrong": 96,
-   "num_flag_rate": 0.764,
+   "num_flag_rate": 0.7472,
    "indic_n": 73,
    "indic_exact": 0.1233,
    "occ_n": 27,
@@ -227,9 +228,9 @@
    "cer": 0.17,
    "word_acc": 0.7576,
    "num_n": 396,
-   "num_silent": 2,
+   "num_silent": 3,
    "num_wrong": 94,
-   "num_flag_rate": 0.4495,
+   "num_flag_rate": 0.3636,
    "indic_n": 144,
    "indic_exact": 0.4167,
    "occ_n": 52,
@@ -241,7 +242,7 @@
    "cer": 0.0645,
    "word_acc": 0.7873,
    "occ_n": 104,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "ar/kind:unseen_word": {
    "n": 293,
@@ -259,7 +260,7 @@
    "indic_n": 147,
    "indic_exact": 0.0136,
    "occ_n": 105,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "ar/letter/kind:field": {
    "n": 190,
@@ -287,7 +288,7 @@
    "cer": 0.0861,
    "word_acc": 0.76,
    "occ_n": 40,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "ar/memo": {
    "n": 741,
@@ -295,9 +296,9 @@
    "cer": 0.2207,
    "word_acc": 0.5938,
    "num_n": 188,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 83,
-   "num_flag_rate": 0.6809,
+   "num_flag_rate": 0.6436,
    "indic_n": 157,
    "indic_exact": 0.1146,
    "occ_n": 104,
@@ -343,9 +344,9 @@
    "cer": 0.3452,
    "word_acc": 0.6667,
    "num_n": 84,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 27,
-   "num_flag_rate": 0.5714,
+   "num_flag_rate": 0.4881,
    "indic_n": 38,
    "indic_exact": 0.4211,
    "occ_n": 16,
@@ -365,9 +366,9 @@
    "cer": 0.157,
    "word_acc": 0.6337,
    "num_n": 575,
-   "num_silent": 4,
+   "num_silent": 2,
    "num_wrong": 217,
-   "num_flag_rate": 0.6296,
+   "num_flag_rate": 0.5896,
    "indic_n": 215,
    "indic_exact": 0.1581,
    "occ_n": 97,
@@ -381,7 +382,7 @@
    "num_n": 266,
    "num_silent": 1,
    "num_wrong": 93,
-   "num_flag_rate": 0.6617,
+   "num_flag_rate": 0.6165,
    "indic_n": 90,
    "indic_exact": 0.0889,
    "occ_n": 30,
@@ -393,9 +394,9 @@
    "cer": 0.1388,
    "word_acc": 0.4722,
    "num_n": 178,
-   "num_silent": 2,
+   "num_silent": 0,
    "num_wrong": 96,
-   "num_flag_rate": 0.764,
+   "num_flag_rate": 0.7472,
    "indic_n": 73,
    "indic_exact": 0.1233,
    "occ_n": 27,
@@ -419,7 +420,7 @@
    "num_n": 131,
    "num_silent": 1,
    "num_wrong": 28,
-   "num_flag_rate": 0.3817,
+   "num_flag_rate": 0.3206,
    "indic_n": 43,
    "indic_exact": 0.3953,
    "occ_n": 17,
@@ -439,9 +440,9 @@
    "cer": 0.161,
    "word_acc": 0.6496,
    "num_n": 142,
-   "num_silent": 1,
+   "num_silent": 0,
    "num_wrong": 51,
-   "num_flag_rate": 0.5704,
+   "num_flag_rate": 0.5845,
    "indic_n": 103,
    "indic_exact": 0.1262,
    "occ_n": 40,
@@ -455,11 +456,11 @@
    "num_n": 407,
    "num_silent": 3,
    "num_wrong": 130,
-   "num_flag_rate": 0.6265,
+   "num_flag_rate": 0.5528,
    "indic_n": 243,
    "indic_exact": 0.1728,
    "occ_n": 154,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 2
   },
   "ar/style:sans": {
    "n": 2003,
@@ -467,9 +468,9 @@
    "cer": 0.1845,
    "word_acc": 0.632,
    "num_n": 677,
-   "num_silent": 3,
+   "num_silent": 2,
    "num_wrong": 259,
-   "num_flag_rate": 0.6056,
+   "num_flag_rate": 0.5702,
    "indic_n": 417,
    "indic_exact": 0.0839,
    "occ_n": 269,
@@ -505,9 +506,9 @@
    "cer": 0.0157,
    "word_acc": 0.9427,
    "num_n": 1173,
-   "num_silent": 3,
+   "num_silent": 2,
    "num_wrong": 76,
-   "num_flag_rate": 0.4135,
+   "num_flag_rate": 0.3512,
    "occ_n": 424,
    "occ_wrong_unflagged": 1
   },
@@ -519,7 +520,7 @@
    "num_n": 463,
    "num_silent": 1,
    "num_wrong": 30,
-   "num_flag_rate": 0.3369,
+   "num_flag_rate": 0.2894,
    "occ_n": 74,
    "occ_wrong_unflagged": 0
   },
@@ -531,7 +532,7 @@
    "num_n": 268,
    "num_silent": 1,
    "num_wrong": 26,
-   "num_flag_rate": 0.4963,
+   "num_flag_rate": 0.4664,
    "occ_n": 27,
    "occ_wrong_unflagged": 0
   },
@@ -565,7 +566,7 @@
    "num_n": 195,
    "num_silent": 0,
    "num_wrong": 4,
-   "num_flag_rate": 0.1179,
+   "num_flag_rate": 0.0462,
    "occ_n": 19,
    "occ_wrong_unflagged": 0
   },
@@ -583,9 +584,9 @@
    "cer": 0.0243,
    "word_acc": 0.9044,
    "num_n": 608,
-   "num_silent": 3,
+   "num_silent": 1,
    "num_wrong": 60,
-   "num_flag_rate": 0.528,
+   "num_flag_rate": 0.4671,
    "occ_n": 74,
    "occ_wrong_unflagged": 0
   },
@@ -597,7 +598,7 @@
    "num_n": 200,
    "num_silent": 0,
    "num_wrong": 8,
-   "num_flag_rate": 0.605,
+   "num_flag_rate": 0.545,
    "occ_n": 23,
    "occ_wrong_unflagged": 0
   },
@@ -607,7 +608,7 @@
    "cer": 0.0134,
    "word_acc": 0.9291,
    "occ_n": 56,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/kind:mixed": {
    "n": 418,
@@ -637,11 +638,11 @@
    "cer": 0.0143,
    "word_acc": 0.9781,
    "num_n": 365,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 8,
-   "num_flag_rate": 0.1178,
+   "num_flag_rate": 0.0521,
    "occ_n": 39,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "en/kind:text": {
    "n": 875,
@@ -665,7 +666,7 @@
    "cer": 0.0168,
    "word_acc": 0.9417,
    "occ_n": 89,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/letter/kind:field": {
    "n": 186,
@@ -673,7 +674,7 @@
    "cer": 0.0165,
    "word_acc": 0.9171,
    "occ_n": 20,
-   "occ_wrong_unflagged": 1
+   "occ_wrong_unflagged": 0
   },
   "en/letter/kind:mixed": {
    "n": 232,
@@ -699,7 +700,7 @@
    "num_n": 124,
    "num_silent": 0,
    "num_wrong": 10,
-   "num_flag_rate": 0.371,
+   "num_flag_rate": 0.3145,
    "occ_n": 94,
    "occ_wrong_unflagged": 0
   },
@@ -711,7 +712,7 @@
    "num_n": 70,
    "num_silent": 0,
    "num_wrong": 9,
-   "num_flag_rate": 0.5714,
+   "num_flag_rate": 0.5143,
    "occ_n": 14,
    "occ_wrong_unflagged": 0
   },
@@ -739,7 +740,7 @@
    "num_n": 54,
    "num_silent": 0,
    "num_wrong": 1,
-   "num_flag_rate": 0.1111,
+   "num_flag_rate": 0.0556,
    "occ_n": 5,
    "occ_wrong_unflagged": 0
   },
@@ -757,11 +758,11 @@
    "cer": 0.0144,
    "word_acc": 0.9368,
    "num_n": 586,
-   "num_silent": 2,
+   "num_silent": 1,
    "num_wrong": 36,
-   "num_flag_rate": 0.4829,
+   "num_flag_rate": 0.4078,
    "occ_n": 93,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "en/statement/kind:amount": {
    "n": 270,
@@ -769,9 +770,9 @@
    "cer": 0.0249,
    "word_acc": 0.9155,
    "num_n": 270,
-   "num_silent": 2,
+   "num_silent": 0,
    "num_wrong": 25,
-   "num_flag_rate": 0.5481,
+   "num_flag_rate": 0.4556,
    "occ_n": 33,
    "occ_wrong_unflagged": 0
   },
@@ -783,7 +784,7 @@
    "num_n": 200,
    "num_silent": 0,
    "num_wrong": 8,
-   "num_flag_rate": 0.605,
+   "num_flag_rate": 0.545,
    "occ_n": 23,
    "occ_wrong_unflagged": 0
   },
@@ -801,11 +802,11 @@
    "cer": 0.0187,
    "word_acc": 0.9741,
    "num_n": 116,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 3,
-   "num_flag_rate": 0.1207,
+   "num_flag_rate": 0.0603,
    "occ_n": 15,
-   "occ_wrong_unflagged": 0
+   "occ_wrong_unflagged": 1
   },
   "en/statement/kind:text": {
    "n": 107,
@@ -821,9 +822,9 @@
    "cer": 0.0123,
    "word_acc": 0.9531,
    "num_n": 199,
-   "num_silent": 1,
+   "num_silent": 0,
    "num_wrong": 3,
-   "num_flag_rate": 0.3116,
+   "num_flag_rate": 0.2864,
    "occ_n": 65,
    "occ_wrong_unflagged": 0
   },
@@ -835,7 +836,7 @@
    "num_n": 15,
    "num_silent": 0,
    "num_wrong": 2,
-   "num_flag_rate": 0.3333,
+   "num_flag_rate": 0.4667,
    "occ_n": 8,
    "occ_wrong_unflagged": 0
   },
@@ -847,7 +848,7 @@
    "num_n": 163,
    "num_silent": 0,
    "num_wrong": 10,
-   "num_flag_rate": 0.5399,
+   "num_flag_rate": 0.3252,
    "occ_n": 54,
    "occ_wrong_unflagged": 0
   },
@@ -869,9 +870,9 @@
    "cer": 0.0173,
    "word_acc": 0.9479,
    "num_n": 228,
-   "num_silent": 0,
+   "num_silent": 1,
    "num_wrong": 16,
-   "num_flag_rate": 0.386,
+   "num_flag_rate": 0.3465,
    "occ_n": 84,
    "occ_wrong_unflagged": 0
   },
@@ -881,9 +882,9 @@
    "cer": 0.0155,
    "word_acc": 0.9379,
    "num_n": 528,
-   "num_silent": 2,
+   "num_silent": 1,
    "num_wrong": 41,
-   "num_flag_rate": 0.4318,
+   "num_flag_rate": 0.3826,
    "occ_n": 197,
    "occ_wrong_unflagged": 1
   },
@@ -918,7 +919,7 @@
    "kind": "mixed",
    "truth": "UPS ةيراطب",
    "read": "ةيراطب",
-   "p_min": 0.858
+   "p_min": 0.534
   },
   {
    "id": "gate-0000002",
@@ -939,14 +940,14 @@
    "kind": "text",
    "truth": "قودنصلا نيمأ",
    "read": "قودنصلا نيمأ",
-   "p_min": 0.986
+   "p_min": 0.682
   },
   {
    "id": "gate-0000005",
    "kind": "text",
    "truth": "مسالا",
    "read": "مسالا",
-   "p_min": 0.933
+   "p_min": 0.676
   },
   {
    "id": "gate-0000006",
@@ -967,7 +968,7 @@
    "kind": "mixed",
    "truth": "Dell اهب لومعملا طباوضلا قفو هيزن ةئيه ينيرحب رانيد Excel",
    "read": "ا ا",
-   "p_min": 0.583
+   "p_min": 0.534
   },
   {
    "id": "gate-0000011",
@@ -981,28 +982,28 @@
    "kind": "date",
    "truth": "ه 2.1.1449",
    "read": "2.1.1449",
-   "p_min": 0.982
+   "p_min": 0.652
   },
   {
    "id": "gate-0000028",
    "kind": "text",
    "truth": "ةيبيرض ةروتاف",
    "read": "ةيبيرض ةروتاف",
-   "p_min": 0.945
+   "p_min": 0.728
   },
   {
    "id": "gate-0000029",
    "kind": "field",
    "truth": "٤٢٧/ح م :ةروتافلا مقر",
    "read": "٤٢٧ح مةروتافلا مقر",
-   "p_min": 0.704
+   "p_min": 0.539
   },
   {
    "id": "gate-0000030",
    "kind": "text",
    "truth": "نحش موسر",
    "read": "نحش موسر",
-   "p_min": 0.973
+   "p_min": 0.95
   },
   {
    "id": "gate-0000031",
@@ -1023,14 +1024,14 @@
    "kind": "text",
    "truth": "فرظ يحص نيمأت ةئيه روجأ /م",
    "read": "فرظ يحص نيمأت ةئيه روجأم",
-   "p_min": 0.729
+   "p_min": 0.565
   },
   {
    "id": "gate-0000034",
    "kind": "text",
    "truth": "ريدقتلا عم",
    "read": "ريدقتلا عم",
-   "p_min": 0.981
+   "p_min": 0.587
   },
   {
    "id": "gate-0000035",
@@ -1044,14 +1045,14 @@
    "kind": "text",
    "truth": "قيقدتلا ةبعش :ىلإ",
    "read": "قيقدتلا ةبعش ىلإ",
-   "p_min": 0.883
+   "p_min": 0.618
   },
   {
    "id": "gate-0000037",
    "kind": "text",
    "truth": "يلاملا ققدملا",
    "read": "يلاملاققدملا",
-   "p_min": 0.944
+   "p_min": 0.665
   },
   {
    "id": "gate-0000038",
@@ -1114,7 +1115,7 @@
    "kind": "field",
    "truth": "Date: 01/03/2022",
    "read": "Date:01/03/2022",
-   "p_min": 0.994
+   "p_min": 0.56
   },
   {
    "id": "gate-0000064",
@@ -1128,14 +1129,14 @@
    "kind": "mixed",
    "truth": "يروبجلا بنيز دمحم .1",
    "read": "يروبجلا بنيز دمحم",
-   "p_min": 0.989
+   "p_min": 0.538
   },
   {
    "id": "gate-0000066",
    "kind": "text",
    "truth": "ماعلا ريدملا",
    "read": "ماعلا ريدملا",
-   "p_min": 0.942
+   "p_min": 0.516
   },
   {
    "id": "gate-0000067",
@@ -1149,7 +1150,7 @@
    "kind": "mixed",
    "truth": "ةذفانلا تاميلعتلا بجومب ٥٣٬٥٥٥٫٨٦ ةروتاف ىجري تاعاطقتسا",
    "read": "ةذفانلا تاميلعتلا بجومي ٣،٥٥،٨ ةروتاف ىجري تاعاطقتسا",
-   "p_min": 0.557
+   "p_min": 0.549
   },
   {
    "id": "gate-0000069",
@@ -1163,7 +1164,7 @@
    "kind": "text",
    "truth": "تاباسحلل ةماعلا ةيريدملا :ىلإ",
    "read": "تاباسحلل ةماعلا ةيريدملا ىلإ",
-   "p_min": 0.861
+   "p_min": 0.6
   },
   {
    "id": "gate-0000071",
@@ -1184,7 +1185,7 @@
    "kind": "amount",
    "truth": "٧,٤١٤.٦٨",
    "read": "٧،٤١٤٦٨",
-   "p_min": 0.801
+   "p_min": 0.625
   },
   {
    "id": "gate-0000074",
@@ -1205,7 +1206,7 @@
    "kind": "amount",
    "truth": "٦١٩,١٤٣",
    "read": "٦١٩،١٤٣",
-   "p_min": 0.778
+   "p_min": 0.653
   },
   {
    "id": "gate-0000079",
@@ -1219,14 +1220,14 @@
    "kind": "text",
    "truth": "يونس كارتشا",
    "read": "يونس كارتشا",
-   "p_min": 0.748
+   "p_min": 0.717
   },
   {
    "id": "gate-0000096",
    "kind": "text",
    "truth": "يونس كارتشا",
    "read": "يونس كارتشا",
-   "p_min": 0.923
+   "p_min": 0.863
   },
   {
    "id": "gate-0000097",
@@ -1247,14 +1248,14 @@
    "kind": "field",
    "truth": "15.04.1447 :خيراتلا",
    "read": "1544خيراتلا",
-   "p_min": 0.561
+   "p_min": 0.515
   },
   {
    "id": "gate-0000101",
    "kind": "text",
    "truth": "يميمتلا ميرم دلاخ",
    "read": "يميمتلا ميرم دلاخ",
-   "p_min": 0.952
+   "p_min": 0.637
   },
   {
    "id": "gate-0000102",
@@ -1268,7 +1269,7 @@
    "kind": "text",
    "truth": "يلاملا ققدملا",
    "read": "يلاملا ققدملا",
-   "p_min": 0.982
+   "p_min": 0.881
   },
   {
    "id": "gate-0000104",
@@ -1289,7 +1290,7 @@
    "kind": "text",
    "truth": "لواقملل ةمدقم ةعفد",
    "read": "لواقملل ةمدقم ةعفد",
-   "p_min": 0.985
+   "p_min": 0.677
   },
   {
    "id": "gate-0000107",
@@ -1310,21 +1311,21 @@
    "kind": "field",
    "truth": "99.35 :قحتسملا يلامجإلا",
    "read": "قحتسملا يلامجإلا",
-   "p_min": 0.729
+   "p_min": 0.712
   },
   {
    "id": "gate-0000125",
    "kind": "field",
    "truth": "2,086,150.39 :يعرفلا عومجملا",
    "read": "يعرفلاعومجملا",
-   "p_min": 0.7
+   "p_min": 0.605
   },
   {
    "id": "gate-0000126",
    "kind": "text",
    "truth": "ةماعلا ةراجتلل رونلا ةكرش",
    "read": "ةماعلا ةراجتلل رونلا ةكرش",
-   "p_min": 0.863
+   "p_min": 0.661
   },
   {
    "id": "gate-0000127",
@@ -1338,14 +1339,14 @@
    "kind": "mixed",
    "truth": "6/14/2026 لبق نم هيلع قداصملا",
    "read": "لبق نم هيلع قداصملا",
-   "p_min": 0.565
+   "p_min": 0.532
   },
   {
    "id": "gate-0000129",
    "kind": "mixed",
    "truth": ".هلبق ام تانيمأت دادرتسا ءاشنإ ةرازولا",
    "read": "هلبق ام تانيأت دادرتسا ءاشنإ ةرازولا",
-   "p_min": 0.625
+   "p_min": 0.59
   },
   {
    "id": "gate-0000130",
@@ -1373,21 +1374,21 @@
    "kind": "text",
    "truth": "Cashier",
    "read": "Cshier",
-   "p_min": 0.707
+   "p_min": 0.648
   },
   {
    "id": "gate-0000151",
    "kind": "text",
    "truth": "يلآ متخ",
    "read": "يلآ متخ",
-   "p_min": 0.837
+   "p_min": 0.786
   },
   {
    "id": "gate-0000152",
    "kind": "text",
    "truth": "يلآ متخ",
    "read": "يلآ متخ",
-   "p_min": 0.935
+   "p_min": 0.698
   },
   {
    "id": "gate-0000153",
@@ -1401,7 +1402,7 @@
    "kind": "text",
    "truth": "ةدراولاو ةرداصلا ةبعش",
    "read": "ةدراولاو ةرداصلا ةبعش",
-   "p_min": 0.963
+   "p_min": 0.653
   },
   {
    "id": "gate-0000155",
@@ -1415,7 +1416,7 @@
    "kind": "text",
    "truth": "يلاملا ققدملا",
    "read": "يلاملا ققدملا",
-   "p_min": 0.984
+   "p_min": 0.825
   },
   {
    "id": "gate-0000157",
@@ -1436,21 +1437,21 @@
    "kind": "mixed",
    "truth": "،عنام الو مقرملا مكباتك ىلإ ادانتسا",
    "read": "،عنام الو مقرملا مكباتك ىلإ ادانتسا",
-   "p_min": 0.864
+   "p_min": 0.629
   },
   {
    "id": "gate-0000165",
    "kind": "text",
    "truth": "خيراتلا بتارلا ىلع ةفلس",
    "read": "خيراتلا بتارلا ىلع ةفلس",
-   "p_min": 0.94
+   "p_min": 0.651
   },
   {
    "id": "gate-0000171",
    "kind": "mixed",
    "truth": "2. John Al-Jubouri",
    "read": "John Al-Jubouri",
-   "p_min": 0.669
+   "p_min": 0.624
   },
   {
    "id": "gate-0000181",
@@ -1471,7 +1472,7 @@
    "kind": "text",
    "truth": "يميلدلا ةراس يلع :ليمعلا مسا",
    "read": "يميلدلا ةراس يلع ليمعلا مسا",
-   "p_min": 0.874
+   "p_min": 0.609
   }
  ]
 }

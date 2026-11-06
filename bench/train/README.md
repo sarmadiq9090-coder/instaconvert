@@ -59,4 +59,8 @@ v/bin/python bench/train/rec_gate.py NEW.onnx $D results/gate_new.json --baselin
   Checkbox state is text (`□ ☑ ☒`, all in the recogniser's dictionary).
 - Filled values use hand-like OFL fonts from the train split (`HANDLIKE`). No gate font looks like them, so these have
   no held-out row yet.
+- Rules v3: `devf_report.py` gives the single-configuration numbers on `devf`, the rule 8 early-stop check and no verdict.
+  `gate-A` and `gate2` (`rec_gate.py`) are reports only. `gateB` and the deployed configuration stay with the council.
+- Pause and resume: `--save-minutes M --resume --hours H`; create `OUT.pause` to save and exit with code 75, then run the
+  same command again. State is `OUT.state.npz` (arrays and JSON, no pickle).
 - Windows: put fribidi on `PATH` (Pillow's raqm loads it at run time) and run Python with `-X utf8`.

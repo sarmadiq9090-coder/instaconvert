@@ -33,7 +33,12 @@ GPU recipe (--full, backbone unfrozen), all optional:
    by held-out words and pseudo-words, per language, among checkpoints whose train-font slice is
    within --select-margin of the best. Never point this at gate_vocab: the gate's words must not
    choose the model.
- * OUT.ckpt.onnx holds the best checkpoint so far, in case the run dies.
+ * OUT.ckpt.onnx holds the best checkpoint so far; OUT.epN.onnx is each epoch's model (for a devf
+   sweep over epochs, rules v3 rule 8), in case the run dies.
+ * --save-minutes M writes OUT.state.npz every M minutes (arrays and JSON, no pickle). --resume continues
+   from it: same weights, Adam moments, EMA, scaler, position in the epoch and learning rate; a pause
+   does not count against --hours. Creating the file OUT.pause makes the run save and exit with
+   code 75 at the next step. One process only, with --hours.
 """
 import argparse, json, math, os, pathlib, random, sys, time
 import numpy as np
@@ -239,6 +244,12 @@ def main():
     ap.add_argument("--val-vocab", default="", help="folder with val_vocab/ (default DATA/val_vocab if present): select the checkpoint by held-out words")
     ap.add_argument("--select-margin", type=float, default=0.01, help="a checkpoint must be within this of the best train-font slice to be selected")
     ap.add_argument("--log-every", type=int, default=200, help="steps between speed and loss lines")
+    ap.add_argument("--lp-epochs", type=int, default=0, help="LP-FT: first N epochs train only the neck + CTC head")
+    ap.add_argument("--occ-weight", type=float, default=1.0, help="loss weight of crops with a stamp/signature over the text")
+    ap.add_argument("--conf-penalty", type=float, default=0.0, help="beta: subtract beta * mean frame entropy (keeps probabilities honest)")
+    ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
+    ap.add_argument("--save-minutes", type=float, default=0, help="write OUT.state.npz this often (needs --hours, one process)")
+    ap.add_argument("--resume", action="store_true", help="continue from OUT.state.npz if it exists")
     a = ap.parse_args()
     import torch
     n = torch.cuda.device_count()
@@ -321,6 +332,25 @@ def run(rank, a, world, work):
     net.to(dev)
     print(f"trainable tensors {len(pmap)}, params {sum(p.numel() for p in net.parameters())}; processes {world} ({backend}), batch {f"N x W <= {a.max_px}" if a.max_px else bs} each, amp {use_amp}", flush=True)
     init = {k: v.detach().clone() for k, v in net.named_parameters()}  # L2-SP anchor
+    head_inits = {i.name for i in onnx.load(f"{work}/head_logits.onnx").graph.initializer}
+    backbone = [p for k, p in net.named_parameters() if pmap[k] not in head_inits]
+    print(f"backbone tensors {len(backbone)}, head tensors {len(pmap) - len(backbone)}", flush=True)
+    ema = {k: v.detach().clone() for k, v in net.named_parameters()} if a.ema else None
+
+    class swap_ema:
+        """evaluate / export with the EMA weights, then restore the live ones."""
+        def __enter__(self):
+            if ema:
+                self.live = {k: p.detach().clone() for k, p in net.named_parameters()}
+                with torch.no_grad():
+                    for k, p in net.named_parameters():
+                        p.copy_(ema[k])
+
+        def __exit__(self, *e):
+            if ema:
+                with torch.no_grad():
+                    for k, p in net.named_parameters():
+                        p.copy_(self.live[k])
     fwd = net
     if world > 1:  # buffers are constants here and BatchNorm is frozen: nothing to broadcast
         fwd = torch.nn.parallel.DistributedDataParallel(net, device_ids=[dev.index], broadcast_buffers=False)
@@ -334,7 +364,8 @@ def run(rank, a, world, work):
         per_epoch = math.ceil(len(tr) / (bs * world))
     steps = a.epochs * max(1, per_epoch)
     sched = None if a.hours else torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1, anneal_strategy="cos")
-    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
+    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True, reduction="none")
+    wts = torch.tensor([a.occ_weight if r.get("occluded") else 1.0 for r in rows])
     scaler = torch.amp.GradScaler(dev.type, enabled=use_amp)
     autocast = lambda on=True: torch.amp.autocast(dev.type, dtype=torch.float16, enabled=use_amp and on)
 
@@ -421,11 +452,14 @@ def run(rank, a, world, work):
         byname = {i.name: i for i in full.graph.initializer}
         for pname, iname in pmap.items():
             byname[iname].CopyFrom(numpy_helper.from_array(state[pname].detach().cpu().numpy().astype(np.float32), iname))
+        keep = [m for m in full.metadata_props if m.key != "instaconvert_finetune"]  # base may be an earlier round
+        del full.metadata_props[:]; full.metadata_props.extend(keep)
         full.metadata_props.append(onnx.StringStringEntryProto(key="instaconvert_finetune", value=json.dumps(
             {"base": pathlib.Path(a.base).name, "recipe": ("full" if a.full else "frozen backbone; neck+CTC head") + " fine-tuned (CTC, L2-SP) on synthetic crops",
-             "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "train_crops": len(tr), "val_exact_before": round(base_val, 4), **info})))
+             "epochs": a.epochs, "lr": a.lr, "l2sp": a.l2sp, "lp_epochs": a.lp_epochs, "ema": a.ema, "occ_weight": a.occ_weight,
+             "conf_penalty": a.conf_penalty, "train_crops": len(tr), "val_exact_before": round(base_val, 4), **info})))
         onnx.checker.check_model(full)
-        onnx.save(full, path)
+        onnx.save(full, path + ".tmp"); pathlib.Path(path + ".tmp").replace(path)  # a kill never leaves half a model
 
     def pick(cands):
         """The checkpoint to keep. With held-out words: the best on them, among those within
@@ -438,19 +472,78 @@ def run(rank, a, world, work):
             return max((c for c in cands if c["val_exact"] >= top - a.select_margin), key=lambda c: (c["vocab"], c["val_exact"], c["step"]))
         return max(cands, key=lambda c: (c["val_exact"], -c["step"]))
 
-    t_eval = time.time()
-    base_val, base_vocab, base_vocab_d = 0.0, None, {}
-    if rank == 0:
-        base_val = evaluate(val)
-        base_vocab, base_vocab_d = evaluate_vocab()
-    sync()
-    t_eval = time.time() - t_eval
-    print(f"validation takes {t_eval:.0f} s", flush=True)
-    print(f"val exact (train-font slice) before: {base_val:.4f}; held-out words before: {base_vocab} {base_vocab_d}", flush=True)
+    # ---- pause and resume: arrays and JSON in one .npz (no pickle), replaced atomically
+    stem = str(pathlib.Path(a.out).with_suffix(""))
+    state_file, pause_file = f"{stem}.state.npz", f"{a.out}.pause"
+    if (a.save_minutes or a.resume) and (world > 1 or not a.hours):
+        raise SystemExit("--save-minutes and --resume need --hours and one process")
+
+    def save_state(ep, done, tot, nb, ep_rng):
+        arr = {f"net/{k}": p.detach().cpu().numpy() for k, p in net.named_parameters()}
+        if ema:
+            arr.update({f"ema/{k}": v.cpu().numpy() for k, v in ema.items()})
+        names = {id(p): k for k, p in net.named_parameters()}
+        for p, st in opt.state.items():
+            for key, v in st.items():
+                arr[f"opt/{key}/{names[id(p)]}"] = torch.as_tensor(v).cpu().numpy()
+        meta = {"ep": ep, "done": done, "tot": tot, "nb": nb, "step": step, "elapsed": time.time() - t_train, "budget": budget,
+                "ep_rng": ep_rng, "scaler": scaler.state_dict(), "hist": hist, "cands": [{k: v for k, v in c.items() if k != "state"} for c in cands],
+                "base_val": base_val, "base_vocab": base_vocab, "base_vocab_d": base_vocab_d, "sha_base": a.base, "max_px": a.max_px, "bs": a.bs, "seed": a.seed}
+        arr["meta"] = np.array(json.dumps(meta))
+        tmp = state_file + ".tmp.npz"
+        np.savez(tmp, **arr)
+        pathlib.Path(tmp).replace(state_file)
+
+    def load_state():
+        with np.load(state_file, allow_pickle=False) as z:
+            meta = json.loads(str(z["meta"]))
+            if (meta["max_px"], meta["bs"], meta["seed"]) != (a.max_px, a.bs, a.seed):
+                raise SystemExit("this state file was made with another --max-px, --bs or --seed: batches would not line up")
+            with torch.no_grad():
+                for k, p in net.named_parameters():
+                    p.copy_(torch.from_numpy(z[f"net/{k}"]).to(dev))
+                    if ema:
+                        ema[k].copy_(torch.from_numpy(z[f"ema/{k}"]).to(dev))
+            for p_name, p in net.named_parameters():
+                st = {}
+                for key in ("step", "exp_avg", "exp_avg_sq"):
+                    if f"opt/{key}/{p_name}" in z:
+                        v = torch.from_numpy(z[f"opt/{key}/{p_name}"])
+                        st[key] = v if key == "step" else v.to(dev)  # AdamW keeps its step count as a CPU scalar
+                if st:
+                    opt.state[p].update(st)
+        scaler.load_state_dict(meta["scaler"])
+        return meta
+
+    def rng_get():
+        v, st, g = random.getstate()
+        return [v, list(st), g]
+
+    def rng_set(x):
+        random.setstate((x[0], tuple(x[1]), x[2]))
+
+    resumed = load_state() if a.resume and os.path.exists(state_file) else None
+    if resumed:
+        base_val, base_vocab, base_vocab_d = resumed["base_val"], resumed["base_vocab"], resumed["base_vocab_d"]
+        t_eval = 0.0
+        print(f"resumed from {state_file}: epoch {resumed['ep'] + 1}, batch {resumed['done']}, step {resumed['step']}, {resumed['elapsed'] / 3600:.2f} h done", flush=True)
+    else:
+        t_eval = time.time()
+        base_val, base_vocab, base_vocab_d = 0.0, None, {}
+        if rank == 0:
+            base_val = evaluate(val)
+            base_vocab, base_vocab_d = evaluate_vocab()
+        sync()
+        t_eval = time.time() - t_eval
+        print(f"validation takes {t_eval:.0f} s", flush=True)
+        print(f"val exact (train-font slice) before: {base_val:.4f}; held-out words before: {base_vocab} {base_vocab_d}", flush=True)
     step, cands, hist, stop = 0, [], [], False
     t_train = time.time()
     # time left for training: what is left of the budget, minus one validation and the export
     budget = max(30.0, a.hours * 3600 - (t_train - t0) - t_eval - 60) if a.hours else 0
+    if resumed:  # the clock continues where it stopped: a pause costs no training time
+        step, hist, cands, budget = resumed["step"], resumed["hist"], resumed["cands"], resumed["budget"]
+        t_train = time.time() - resumed["elapsed"]
 
     def progress():
         """Rank 0's clock decides for all, or the processes could stop at different steps."""
@@ -463,20 +556,32 @@ def run(rank, a, world, work):
         if rank:
             sync()
             return
-        v = evaluate(val)
-        vo, vo_d = evaluate_vocab()
+        with swap_ema():
+            v = evaluate(val)
+            vo, vo_d = evaluate_vocab()
+            state = {k: p.detach().cpu().clone() for k, p in net.named_parameters()}
         h = {"epoch": ep, "step": step, "loss": round(tot / max(1, nb), 4), "val_exact": round(v, 4), "s": round(time.time() - t1)}
         if vroot:
             h.update(vocab=round(vo, 4), vocab_detail=vo_d)
         hist.append(h)
         print(json.dumps(h), flush=True)
-        cands.append({**h, "state": {k: t.detach().cpu().clone() for k, t in net.state_dict().items()}})
+        write_onnx(state, f"{stem}.ep{ep}.onnx", {"checkpoint_epoch": ep})
+        cands.append({**h, "model": f"{stem}.ep{ep}.onnx"})
+        np.savez(f"{stem}.cand{ep}.npz", **{k: t.numpy() for k, t in state.items()})
         if v > base_val:
             b = pick([c for c in cands if c["val_exact"] > base_val])
-            write_onnx(b["state"], f"{pathlib.Path(a.out).with_suffix('')}.ckpt.onnx", {"checkpoint_epoch": b["epoch"]})
+            pathlib.Path(f"{stem}.ckpt.onnx").write_bytes(pathlib.Path(b["model"]).read_bytes())
         sync()
 
-    for ep in range(a.epochs):
+    def cand_state(c):
+        with np.load(f"{stem}.cand{c['epoch']}.npz", allow_pickle=False) as z:
+            return {k: torch.from_numpy(z[k]) for k in z.files}
+
+    t_saved = time.time()
+    if a.resume and resumed:
+        rng_set(resumed["ep_rng"])
+    for ep in range(resumed["ep"] if resumed else 0, a.epochs):
+        ep_rng = rng_get()  # the shuffle of this epoch can be rebuilt from here
         if a.max_px:
             bl = by_size()
         else:  # length-bucketed shuffled batches
@@ -484,9 +589,18 @@ def run(rank, a, world, work):
             bl = [srt[k:k + bs] for k in range(0, len(srt), bs)]; random.shuffle(bl)
         if world > 1:  # the same number of batches each, or the last process waits for ever
             bl = bl[rank::world][:len(bl) // world]
-        t1 = time.time(); tot = 0.0; nb = 0
+        t1 = time.time(); tot = 0.0; nb = 0; done = 0
+        if resumed and ep == resumed["ep"]:
+            done, tot, nb = resumed["done"], resumed["tot"], resumed["nb"]
+            bl = bl[done:]
         tw, seen, px, sctc, sreg = time.time(), 0, 0, 0.0, 0.0
         for b, x in stream(bl):
+            if a.save_minutes and os.path.exists(pause_file):
+                save_state(ep, done, tot, nb, ep_rng)
+                print(f"paused: state saved at epoch {ep + 1}, batch {done}, step {step}; run again with --resume", flush=True)
+                os._exit(75)  # at once: the loader threads hold nothing that needs a clean exit
+            if a.save_minutes and time.time() - t_saved > a.save_minutes * 60:
+                save_state(ep, done, tot, nb, ep_rng); t_saved = time.time()
             if a.hours:
                 p = progress()
                 if p >= 1:
@@ -499,18 +613,29 @@ def run(rank, a, world, work):
             with autocast(False):  # CTC and L2-SP in float32 whatever the network ran in
                 lp = logits.float().log_softmax(-1).permute(1, 0, 2)  # T,N,C
                 tg = torch.tensor(sum((targets[i] for i in b), []))
-                lctc = ctc(lp, tg.to(dev), torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev),
-                           torch.tensor([len(targets[i]) for i in b]).to(dev))
+                tl = torch.tensor([len(targets[i]) for i in b]).to(dev)
+                per = ctc(lp, tg.to(dev), torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev), tl)
+                w_ = wts[b].to(dev)
+                lctc = (per / tl.clamp(min=1) * w_).sum() / w_.sum()  # = CTCLoss 'mean' when all weights are 1
                 lreg = a.l2sp * sum(((p_ - init[k]) ** 2).sum() for k, p_ in net.named_parameters()) if a.l2sp else torch.zeros(())
                 loss = lctc + lreg
+                if a.conf_penalty:
+                    loss = loss - a.conf_penalty * (-(lp.exp() * lp).sum(-1)).mean()
             opt.zero_grad()
             scaler.scale(loss).backward()
+            if ep < a.lp_epochs:  # LP phase: backbone frozen (its grads dropped, AdamW moments stay 0)
+                for p_ in backbone:
+                    p_.grad = None
             scaler.unscale_(opt)  # the clip below must see true gradients
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
             scaler.step(opt); scaler.update()
             if sched:
                 sched.step()
-            step += 1; nb += 1; tot += loss.item()
+            if ema:
+                with torch.no_grad():
+                    for k, p_ in net.named_parameters():
+                        ema[k].mul_(a.ema).add_(p_.detach(), alpha=1 - a.ema)
+            step += 1; nb += 1; done += 1; tot += loss.item()
             seen += len(b); px += x.shape[0] * x.shape[3]; sctc += lctc.item(); sreg += lreg.item()
             if a.log_every and step % a.log_every == 0:
                 dt = time.time() - tw
@@ -533,10 +658,10 @@ def run(rank, a, world, work):
         return
     chosen = pick(good)
     best = chosen["val_exact"]
-    print("selected checkpoint:", json.dumps({k: v for k, v in chosen.items() if k != "state"}), flush=True)
-    net.load_state_dict(chosen["state"]); net.eval()
-    write_onnx(chosen["state"], a.out, {"val_exact_after": round(best, 4), "selected_epoch": chosen["epoch"], "vocab_before": base_vocab, "vocab_after": chosen.get("vocab")})
-    cands = None
+    print("selected checkpoint:", json.dumps(chosen), flush=True)
+    state = cand_state(chosen)
+    net.load_state_dict(state, strict=False); net.eval()
+    write_onnx(state, a.out, {"val_exact_after": round(best, 4), "selected_epoch": chosen["epoch"], "vocab_before": base_vocab, "vocab_after": chosen.get("vocab")})
     # parity: exported ONNX == torch (backbone feats -> trained head -> softmax) at several widths
     import onnxruntime as ort
     s_full = ort.InferenceSession(a.out, providers=["CPUExecutionProvider"])

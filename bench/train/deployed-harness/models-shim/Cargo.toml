@@ -1,0 +1,15 @@
+# Harness-only stand-in for `crates/models`: the SAME source (included by path, not copied),
+# plus one override hook so a candidate model that fails the pinned sha256 can be loaded.
+# Wired in through `[patch]` in ../Cargo.toml; the app itself never sees this crate.
+[package]
+name = "models"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sha2 = "0.10"
+
+[features]
+# Declared so the upstream source's cfg(feature = "fetch") items compile out cleanly (never enabled).
+fetch = []

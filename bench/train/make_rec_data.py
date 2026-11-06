@@ -20,12 +20,22 @@ import fonts as F  # noqa: E402
 from synth.content import AR_STAMP_WORDS as C_STAMP_AR, EN_STAMP_WORDS as C_STAMP_EN  # noqa: E402
 
 SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_000_000,
-             "calib2": 4_000_000, "gate2": 5_000_000, "val_vocab": 6_000_000}
-# calib, gate and gate_vocab stay phase 1 and scan-only for good (frozen, comparable across rounds).
-# gate2/calib2: new kinds and phone photos, gate/calib fonts, scored apart by rec_gate.py.
-# val_vocab: model selection during training (train fonts; its word list is in no template or gate).
-FROZEN = ("calib", "gate", "gate_vocab")
-FONT_SPLIT = {"gate_vocab": "gate", "gate2": "gate", "calib2": "calib", "val_vocab": "train"}
+             "dev": 4_000_000, "dev_vocab": 5_000_000,  # dev: calib fonts, fresh seeds (rules v2; replaced by devf)
+             # rules v3 (2026-11-06)
+             "devf": 6_000_000, "devf_vocab": 6_500_000, "calibB": 7_000_000,
+             "gateB": 8_000_000, "gateB_num": 8_300_000, "gateB_vocab": 8_600_000,
+             # phase-2 rows of the local rounds
+             "calib2": 9_000_000, "gate2": 9_300_000, "val_vocab": 9_600_000}
+FONT_POOL = {"gate_vocab": "gate", "dev": "calib", "dev_vocab": "calib", "devf": "devf", "devf_vocab": "devf",
+             "calibB": ("calib", "calibB"), "gateB": "gate", "gateB_num": "gate", "gateB_vocab": "gate",
+             "gate2": "gate", "calib2": "calib", "val_vocab": "train"}
+VOCAB_SPLITS = ("gate_vocab", "dev_vocab", "devf_vocab", "gateB_vocab")
+_b = sorted(SEED_BASE.values())  # rng seeds are base*7 + i*7919: bases must not collide modulo 7919
+assert len({(b * 7) % 7919 for b in _b}) == len(_b), "seed bases collide"
+# Phase 1 and scan-only for good: old gates stay comparable, and rules v3 sets reproduce their manifests.
+# gate2/calib2: new kinds and phone photos, gate/calib fonts, scored apart by rec_gate.py (not a v3 set).
+# val_vocab: checkpoint choice during training (train fonts; its word list is in no template or gate).
+FROZEN = ("calib", "gate", "gate_vocab", "dev", "dev_vocab", "devf", "devf_vocab", "calibB", "gateB", "gateB_num", "gateB_vocab")
 # OFL fonts in fonts.json that look hand-written, all in the train split: filled form values only.
 # No gate font looks like this, so hand-like values have no held-out row yet.
 HANDLIKE = {"PlaypenSansArabic", "ArefRuqaa", "Katibeh", "Marhey"}
@@ -193,8 +203,8 @@ def check_heldout_disjoint():
 
 
 def job(args):
-    split, start, n, phase, out, boost, rand, phone, occl = args
-    pool = F.load(FONT_SPLIT.get(split, split))
+    split, start, n, phase, out, boost, rand, kinds, phone, occl = args
+    pool = F.load(FONT_POOL.get(split, split))
     if split in ("gate2", "calib2"):
         phase = 2
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
@@ -205,8 +215,10 @@ def job(args):
         rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
         dt = tmpl[i % len(tmpl)]; lang = ("ar", "en")[(i // len(tmpl)) % 2]; i += 1
         decos, stamp_p = {}, occl
-        if split in ("gate_vocab", "val_vocab"):
-            dt, its = ("vocab_heldout", heldout_doc(rng, lang)) if split == "gate_vocab" else ("val_heldout", heldout_doc(rng, lang, val=True))
+        if split == "val_vocab":
+            dt, its = "val_heldout", heldout_doc(rng, lang, val=True)
+        elif split in VOCAB_SPLITS:
+            dt, its = "vocab_heldout", heldout_doc(rng, lang)
         elif split == "train" and rng.random() < rand:
             dt, its = "random", random_doc(rng, lang)
         else:
@@ -214,6 +226,10 @@ def job(args):
             its = items(doc)
             decos = deco_map(doc)
             stamp_p = max(occl, getattr(TEMPLATES[dt], "RENDER", {}).get("stamp", 0.0))
+        if kinds:
+            its = [x for x in its if x[1] in kinds]
+            if not its:
+                continue
         # numbers, dates and fields are what must never be silently wrong: oversample them
         wts = [3 if k in ("amount", "date", "field") else 2 if k in ("serial", "ref") else 1 for _, k, _ in its]
         wts = [w * boost.get(k, 1) * math.prod(boost.get(tag, 1) for tag, f in TAGS.items() if f(t))
@@ -275,14 +291,15 @@ def main():
     ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
     ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
+    ap.add_argument("--kinds", default="", help="keep only these kinds, e.g. amount,date,serial (numeric sets)")
     ap.add_argument("--random", type=float, default=0.0, help="train: share of documents made of random letters/numbers")
     ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (a kind, or a TAGS name)")
     ap.add_argument("--phone", type=float, default=None, help="share of phone-photo crops (train default 0; gate2/calib2 default 0.35 on phase-2 documents)")
     ap.add_argument("--occlude", type=float, default=0.0, help="train: share of crops with a lettered stamp or long signature over the text, on top of what scans already have")
     a = ap.parse_args()
     boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
-    if a.split != "train" and (boost or a.start or a.random or a.occlude):
-        raise SystemExit("--start/--boost/--random/--occlude are for train data only")
+    if a.split != "train" and (a.start or a.random or a.occlude):
+        raise SystemExit("--start/--random/--occlude are for train data only")
     if a.split in FROZEN and (a.phase != 1 or a.phone is not None):
         raise SystemExit(f"{a.split} is frozen: phase 1, no phone profile. New kinds go to gate2/calib2")
     phone = a.phone if a.phone is not None else (0.35 if a.split in ("gate2", "calib2") else 0.0)
@@ -290,7 +307,8 @@ def main():
     out = pathlib.Path(a.out) / a.split
     (out / "img").mkdir(parents=True, exist_ok=True)
     chunk = 500
-    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random, phone, a.occlude) for s in range(a.start, a.start + a.n, chunk)]
+    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random, set(filter(None, a.kinds.split(","))), phone, a.occlude)
+            for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
     with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
         for rows in p.imap(job, jobs):
