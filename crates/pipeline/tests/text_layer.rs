@@ -124,9 +124,9 @@ fn hole_flags(d: &model::Document) -> Vec<&model::Flag> {
     d.flags.iter().filter(|f| f.reason == REASON && f.is_open()).collect()
 }
 
-/// A digital table and, under it, a total that exists only as a picture: the table's text makes it
-/// a text-layer page, so no reader looks at that line. It must not vanish with no word, least of
-/// all from a page that reads as consistent.
+/// A digital table and, under it, a total that exists only as a picture, with no reader installed
+/// to read it (this test binary links none; `text_layer_ink.rs` has readers). It must not vanish
+/// with no word, least of all from a page that reads as consistent.
 #[test]
 fn a_number_outside_the_layer_is_flagged_and_the_page_is_not_consistent() {
     let mut p = balanced_page();
@@ -148,21 +148,22 @@ fn a_number_outside_the_layer_on_a_line_with_text_is_flagged() {
     let (d, _) = convert(&[p], &opts());
     let f = hole_flags(&d);
     assert_eq!(f.len(), 1, "flags: {:#?}", d.flags);
-    assert_eq!(f[0].args.get("raw").map(String::as_str), Some("Total due"));
     assert!(d.blocks.iter().any(|b| b.table.is_none() && b.text == "Total due"), "what was read stays");
     assert_ne!(d.summary.state, State::Consistent);
 }
 
-/// Each line that the layer misses has its own flag, in the original's place.
+/// Ink nothing could read is counted on one flag for the page, showing the first of it.
 #[test]
-fn each_line_outside_the_layer_has_its_own_flag() {
+fn unread_ink_is_one_flag_per_page_with_a_count() {
     let mut p = balanced_page();
     draw_number(&mut p, 300, 800);
     draw_number(&mut p, 300, 900);
     let (d, _) = convert(&[p], &opts());
-    let tops: Vec<u32> = hole_flags(&d).iter().filter_map(|f| f.crop_ref.as_ref()).map(|c| c.bbox[1]).collect();
-    assert_eq!(tops.len(), 2, "flags: {:#?}", d.flags);
-    assert_ne!(tops[0], tops[1]);
+    let f = hole_flags(&d);
+    assert_eq!(f.len(), 1, "flags: {:#?}", d.flags);
+    assert_eq!(f[0].args.get("count").map(String::as_str), Some("2"));
+    let c = f[0].crop_ref.as_ref().expect("a crop");
+    assert!(c.bbox[1] <= 800 && c.bbox[1] + c.bbox[3] >= 830, "{:?}", c.bbox);
 }
 
 /// Text the layer does cover is no reason to look: a healthy digital page stays consistent.

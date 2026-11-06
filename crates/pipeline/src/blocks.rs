@@ -5,16 +5,16 @@
 //!
 //! No number may vanish silently from a line: `guard_numbers` cross-checks the digits of every
 //! OCR'd line and flags the line when it finds doubt. A false flag costs a glance at the
-//! original; a silent loss costs a wrong document. On a text-layer page no reader looks at the
-//! ink, so `ink_outside_layer` flags the writing that the layer does not cover.
+//! original; a silent loss costs a wrong document. On a text-layer page only the ink the layer
+//! does not cover is read (`crate::ink`), and it goes through the same guard.
 
 use image::GrayImage;
 use layout::{MarkKind, page_text, under_stamp, word_boxes};
 use model::{Block, BlockAlign, BlockKind, CellJob, CropRef, Digits, Field, Flag, Gray, Read, Role, Slot, TextChar, Word};
 use ocr_common::{Crop, crop, digit_shaped, indic_shaped, ink_height, number_tokens, read_together, word_spans};
 
+use crate::ink::{self, InkStats};
 use crate::read;
-use crate::text::cell_text;
 use crate::validate::parse_value;
 
 #[linkme::distributed_slice(model::REASONS)]
@@ -31,25 +31,34 @@ static TEXT_REASONS: &[model::Reason] = &[
     },
     model::Reason {
         key: "pipe_text_not_in_layer",
-        ar: "في الصفحة {page} كتابة ليست في نص ملف PDF، فلم تُقرأ وقد يكون فيها رقم؛ قارنها بالأصل",
-        en: "Page {page} shows writing that is not in the PDF's text, so it was not read and may hold a number; compare it with the original",
+        ar: "في الصفحة {page} مواضع عددها {count} فيها حبر ليس في نص ملف PDF ولم تُقرأ: قد تكون شعارًا أو توقيعًا أو كتابة؛ قارنها بالأصل",
+        en: "Page {page} has {count} places with ink that is not in the PDF's text and could not be read: a logo, a signature or writing; compare them with the original",
+    },
+    model::Reason {
+        key: "pipe_text_from_ink",
+        ar: "«{raw}» قُرئ من صورة الصفحة وليس من نص ملف PDF؛ قارنه بالأصل",
+        en: "“{raw}” was read from the page's picture, not from the PDF's text; compare it with the original",
     },
 ];
 
 /// A reading of a span counts as a number from this confidence (masked reads keep the unmasked
 /// probability, so ink that is really letters scores low).
-const NUMBER_MIN_P: f32 = 0.5;
+pub(crate) const NUMBER_MIN_P: f32 = 0.5;
 
 /// What the number guard found on a line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct LineDoubt {
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct LineDoubt {
     /// A number is missing, or readers differ on it.
-    number: bool,
+    pub number: bool,
     /// Their order in this Arabic line cannot be settled from the ink.
-    order: bool,
+    pub order: bool,
     /// A second reader read the whole line the same, letter for letter: not unclear, whatever
     /// the first reader's confidence.
-    confirmed: bool,
+    pub confirmed: bool,
+    /// A line read as nothing: the number a second reader sees there.
+    pub seen: Option<String>,
+    /// Read from a text-layer page's ink, and needs a look whatever the guard found.
+    pub from_ink: bool,
 }
 
 fn has_indic(s: &str) -> bool {
@@ -59,7 +68,7 @@ fn has_indic(s: &str) -> bool {
 /// Groups of digits whose order an Arabic line does not settle: numbers alone next to each other,
 /// or joined by a dash ("0770-123-4567"). A right-to-left paragraph prints those last group
 /// first; a left-to-right block inside it prints them first group first; the ink looks the same.
-fn number_order_open(text: &str) -> bool {
+pub(crate) fn number_order_open(text: &str) -> bool {
     let bare = |w: &str| w.chars().any(ocr_common::is_digit) && !w.chars().any(|c| c.is_alphabetic());
     let words: Vec<&str> = text.split_whitespace().collect();
     has_arabic(text) && (words.windows(2).any(|p| bare(p[0]) && bare(p[1])) || number_tokens(text).iter().any(|t| t.contains('-')))
@@ -122,7 +131,7 @@ fn sure_tokens(reads: &[&Read]) -> Vec<String> {
 ///   each number must be read the same by one of them.
 /// - More number-shaped ink than numbers in the read: those spans are read, and a number
 ///   found there that the line lacks is a loss. No run when the counts match.
-fn guard_numbers(page: u32, dpi: u32, img: &GrayImage, segs: &[[u32; 4]], reads: &[Read]) -> Vec<LineDoubt> {
+pub(crate) fn guard_numbers(page: u32, dpi: u32, img: &GrayImage, segs: &[[u32; 4]], reads: &[Read]) -> Vec<LineDoubt> {
     let gray = Gray { w: img.width(), h: img.height(), px: img.as_raw() };
     let mut out = vec![LineDoubt::default(); segs.len()];
     let tokens: Vec<Vec<String>> = reads.iter().map(|r| number_tokens(&r.raw)).collect();
@@ -165,6 +174,9 @@ fn guard_numbers(page: u32, dpi: u32, img: &GrayImage, segs: &[[u32; 4]], reads:
             // A line read as nothing: specks read as digits only with little confidence.
             let doubt = if tokens[j.idx].is_empty() { second.p_min >= NUMBER_MIN_P && !found.is_empty() } else { !same_numbers(&tokens[j.idx], &found) };
             out[j.idx].number |= doubt;
+            if doubt && tokens[j.idx].is_empty() {
+                out[j.idx].seen = Some(second.raw.clone());
+            }
             let letters = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
             out[j.idx].confirmed = !reads[j.idx].raw.trim().is_empty() && letters(&reads[j.idx].raw) == letters(&second.raw);
         }
@@ -203,9 +215,11 @@ pub(crate) struct PageText {
     pub flags: Vec<Flag>,
     /// Some text segment exists outside the tables.
     pub any_text: bool,
+    /// Text-layer pages: what the ink the layer does not cover gave.
+    pub ink: InkStats,
 }
 
-fn has_arabic(s: &str) -> bool {
+pub(crate) fn has_arabic(s: &str) -> bool {
     s.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c) || ('\u{0671}'..='\u{06D3}').contains(&c))
 }
 
@@ -258,17 +272,6 @@ pub(crate) fn words_in(img: &GrayImage, text: &str, bbox: [u32; 4]) -> Vec<Word>
     words.iter().zip(boxes).map(|(t, b)| Word { text: (*t).to_string(), bbox: b, ..Default::default() }).collect()
 }
 
-/// A word's worth of ink in `seg` that no character of the text layer lies on: writing drawn as a
-/// picture. A page with enough text anywhere is a text page, so nothing else would read it.
-fn ink_outside_layer(img: &GrayImage, chars: &[TextChar], seg: [u32; 4]) -> bool {
-    let on = |w: &[u32; 4], c: &TextChar| {
-        let [x, y, cw, ch] = c.bbox;
-        let [wx, wy, ww, wh] = w.map(|v| v as f32);
-        !c.ch.is_whitespace() && !c.ch.is_control() && x < wx + ww && wx < x + cw && y < wy + wh && wy < y + ch
-    };
-    word_boxes(img, seg).iter().any(|w| !chars.iter().any(|c| on(w, c)))
-}
-
 const REF_KEYS: &[&str] = &["رقم", "العدد", "المرجع", "الرقم", "ref", "ref.", "no.", "number", "invoice", "فاتورة", "التاريخ", "date"];
 
 fn starts_with_any(t: &str, keys: &[&str]) -> bool {
@@ -276,24 +279,34 @@ fn starts_with_any(t: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| l.starts_with(k) || l.contains(&format!(" {k}")))
 }
 
+/// Each box read with the line reader; an empty read where it gave none.
+pub(crate) fn read_lines(page: u32, dpi: u32, img: &GrayImage, boxes: &[[u32; 4]]) -> Vec<Read> {
+    let jobs: Vec<CellJob> = boxes.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
+    let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
+    (0..boxes.len())
+        .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
+        .collect()
+}
+
 /// Read the text outside `grids` on one page and build its blocks (without table blocks).
 pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[TextChar], grids: &[[u32; 4]]) -> PageText {
     let (lines, marks) = page_text(img, grids);
     let (w, h) = (img.width(), img.height());
-    let mut out = PageText { blocks: vec![], words: vec![], fields: vec![], flags: vec![], any_text: false };
+    let mut out = PageText { blocks: vec![], words: vec![], fields: vec![], flags: vec![], any_text: false, ink: InkStats::default() };
     // Read every segment: from the text layer when present, else with the Text reader.
     let segs: Vec<[u32; 4]> = lines.iter().flat_map(|l| l.segments.iter().copied()).collect();
     let mut doubts = vec![LineDoubt::default(); segs.len()];
+    let mut unread: Vec<[u32; 4]> = Vec::new();
     let texts: Vec<(String, f32)> = if !chars.is_empty() {
-        segs.iter().map(|b| (cell_text(chars, *b), 1.0)).collect()
+        let l = ink::layer_text(page, dpi, img, chars, &segs);
+        doubts = l.doubts;
+        unread = l.unread;
+        out.ink = l.stats;
+        l.texts
     } else if segs.is_empty() || model::engine(Slot::Text).is_none() {
         vec![(String::new(), 0.0); segs.len()]
     } else {
-        let jobs: Vec<CellJob> = segs.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
-        let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
-        let reads: Vec<Read> = (0..segs.len())
-            .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
-            .collect();
+        let reads = read_lines(page, dpi, img, &segs);
         doubts = guard_numbers(page, dpi, img, &segs, &reads);
         reads.into_iter().map(|x| (x.raw, x.p_min)).collect()
     };
@@ -307,7 +320,7 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
     for l in &lines {
         for seg in &l.segments {
             let (text, p) = texts.get(si).cloned().unwrap_or_default();
-            let doubt = doubts.get(si).copied().unwrap_or_default();
+            let doubt = doubts.get(si).cloned().unwrap_or_default();
             si += 1;
             let crop = CropRef { page, bbox: *seg, sha256: None };
             if doubt.number {
@@ -316,8 +329,8 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             if doubt.order {
                 out.flags.push(Flag::new("pipeline", "pipe_text_number_order").arg("raw", &text).crop(Some(&crop)).warn());
             }
-            if !chars.is_empty() && (text.trim().is_empty() || ink_outside_layer(img, chars, *seg)) {
-                out.flags.push(Flag::new("pipeline", "pipe_text_not_in_layer").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
+            if doubt.from_ink && !doubt.number {
+                out.flags.push(Flag::new("pipeline", "pipe_text_from_ink").arg("raw", &text).crop(Some(&crop)).warn());
             }
             if text.trim().is_empty() {
                 continue;
@@ -348,12 +361,16 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             };
             if under_stamp(&marks, *seg) {
                 out.flags.push(Flag::new("pipeline", "pipe_text_stamp").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
-            } else if chars.is_empty() && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
+            } else if p < crate::assemble::TAU_TEXT && !doubt.confirmed {
                 out.flags.push(Flag::new("pipeline", "pipe_text_unclear").arg("raw", &text).crop(Some(&crop)).warn());
             }
             out.words.extend(words_in(img, &text, *seg));
             raw_blocks.push((Block { page, kind, text, bbox: Some(*seg), align, table: None, crop_ref: Some(crop) }, l.x_height));
         }
+    }
+    if let Some(first) = unread.first() {
+        let crop = CropRef { page, bbox: *first, sha256: None };
+        out.flags.push(Flag::new("pipeline", "pipe_text_not_in_layer").arg("page", page + 1).arg("count", unread.len()).crop(Some(&crop)).warn());
     }
     // Consecutive paragraph lines with a small gap and overlapping extent form one block.
     let mut blocks: Vec<Block> = Vec::new();

@@ -7,12 +7,14 @@
 mod assemble;
 mod blocks;
 pub mod harvest;
+mod ink;
 mod read;
 mod roles;
 mod text;
 mod validate;
 
-pub use assemble::{FinishedPage, Options, PageData, PageFailure, PageRow, Stream, TAU_TEXT, convert, convert_with};
+pub use assemble::{FinishedPage, Options, PageData, PageFailure, PageRow, Stream, TAU_TEXT, convert, convert_with, ink_stats};
+pub use ink::InkStats;
 pub use roles::{Keywords, role_from_header};
 pub use text::cell_text;
 pub use validate::{parse_value, revalidate};

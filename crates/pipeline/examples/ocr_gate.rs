@@ -16,13 +16,15 @@
 //!
 //! `OCR_GATE_MODE=fast|accurate` chooses the reading mode (default fast; the committed baseline
 //! was measured in fast). The corpus is scans only, and high accuracy differs most on text
-//! layers, so `OCR_GATE_TEXT_LAYER=clean|corrupt|full` gives each page a synthetic text layer made
+//! layers, so `OCR_GATE_TEXT_LAYER=clean|corrupt|full|gaps` gives each page a synthetic text layer made
 //! from its truth, over the scan: `clean` shows what the second readers cost in false flags (on
 //! degraded scans at 200 and 300 dpi, not on a real PDF's clean render at `pdf::TEXT_DPI`, which
 //! has not been measured), `corrupt` changes one digit in about one number in 20 and shows what
 //! is caught. Both cover table cells only, so a page with a table has text outside it that is not
 //! in its layer (a table page with pictured lines), and a page with no table has no layer and is
-//! read as a scan. `full` is `clean` with the printed lines too. No baseline covers these three.
+//! read as a scan. `full` is `clean` with the printed lines too. `gaps` is `full` with the numbers
+//! left out of each line whose words match its ink one to one, for the order of a line that joins
+//! layer text with text read from the ink. No baseline covers these four.
 //! Letters, memos and invoices (truth with `"group": "text"`) also score the text outside
 //! tables. Each printed line is matched to a read line and scored in `text_line/*`; each number
 //! printed in a line is scored in `line_numbers/*`, in order and digit for digit. A number that
@@ -235,15 +237,10 @@ fn gate_mode() -> Option<Mode> {
 /// `OCR_GATE_TEXT_LAYER`: `None` when off, else whether to corrupt it.
 fn text_layer_corrupt() -> Option<bool> {
     match std::env::var("OCR_GATE_TEXT_LAYER").as_deref() {
-        Ok("clean" | "full") => Some(false),
+        Ok("clean" | "full" | "gaps") => Some(false),
         Ok("corrupt") => Some(true),
         _ => None,
     }
-}
-
-/// `OCR_GATE_TEXT_LAYER=full`: the layer has the printed lines outside tables as well.
-fn text_layer_full() -> bool {
-    std::env::var("OCR_GATE_TEXT_LAYER").as_deref() == Ok("full")
 }
 
 fn fnv(s: &str) -> u64 {
@@ -268,6 +265,11 @@ fn corrupt_digit(s: &str, h: u64) -> String {
 /// A cell's text as positioned characters, in visual order (the words of an Arabic line right to
 /// left, an Arabic word's letters too), spread over `bbox`.
 fn place(chars: &mut Vec<TextChar>, bbox: [u32; 4], logical: &str) {
+    spread(chars, bbox, &visual_words(logical).join(" "));
+}
+
+/// The words of a line as printed, left to right, an Arabic word's letters too.
+fn visual_words(logical: &str) -> Vec<String> {
     let arabic = |w: &str| w.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c));
     let mut words: Vec<String> = logical.split_whitespace().map(|w| if arabic(w) { w.chars().rev().collect() } else { w.to_string() }).collect();
     if arabic(logical) {
@@ -280,7 +282,11 @@ fn place(chars: &mut Vec<TextChar>, bbox: [u32; 4], logical: &str) {
             i = j + 1;
         }
     }
-    let visual = words.join(" ");
+    words
+}
+
+/// Characters in visual order, spread over `bbox`.
+fn spread(chars: &mut Vec<TextChar>, bbox: [u32; 4], visual: &str) {
     let n = visual.chars().count().max(1) as f32;
     let [x, y, w, h] = bbox.map(|v| v as f32);
     let cw = w / n;
@@ -338,11 +344,22 @@ fn text_layer_of(doc: &Document, img: &image::GrayImage, truth: &J, corrupt: boo
             data_row += usize::from(row.kind == RowKind::Data);
         }
     }
-    if text_layer_full() {
+    let mode = std::env::var("OCR_GATE_TEXT_LAYER");
+    if matches!(mode.as_deref(), Ok("full" | "gaps")) {
         let scale = |v: &J| (v.as_u64().unwrap_or(0) as f64 * truth["dpi"].as_f64().unwrap_or(300.0) / 300.0) as u32;
         for l in truth["lines"].as_array().into_iter().flatten() {
             let b = &l["bbox"];
-            place(&mut chars, [scale(&b[0]), scale(&b[1]), scale(&b[2]), scale(&b[3])], l["text"].as_str().unwrap_or(""));
+            let bbox = [scale(&b[0]), scale(&b[1]), scale(&b[2]), scale(&b[3])];
+            let text = l["text"].as_str().unwrap_or("");
+            let words = visual_words(text);
+            let spans = layout::word_boxes(img, bbox);
+            if mode.as_deref() == Ok("gaps") && spans.len() == words.len() {
+                for (w, s) in words.iter().zip(&spans).filter(|(w, _)| !w.chars().any(|c| numparse::digit_value(c).is_some())) {
+                    spread(&mut chars, *s, w);
+                }
+            } else {
+                place(&mut chars, bbox, text);
+            }
         }
     }
     (chars, changed)

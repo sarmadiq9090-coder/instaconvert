@@ -27,6 +27,7 @@ check-completeness = { path = "../../checks/completeness" }
 check-dates = { path = "../../checks/dates" }
 check-balance = { path = "../../checks/balance" }
 engine-ppocr = { path = "../../engines/ppocr" }
+pdf = { path = "../pdf" }
 serde_json.workspace = true
 
 [lints]

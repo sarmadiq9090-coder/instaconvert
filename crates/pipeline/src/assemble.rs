@@ -817,6 +817,11 @@ fn second_read_flags(table: &Table, unseen: &[(String, String)]) -> Vec<Flag> {
     flags
 }
 
+/// For diagnostics: what the ink a text-layer page's layer does not cover gave.
+pub fn ink_stats(p: &PageData, mode: Mode) -> crate::ink::InkStats {
+    process_page(p, mode).text.ink
+}
+
 /// Convert pages into a validated canonical document. Also returns the page
 /// images actually used (deskewed), for crops and exports.
 pub fn convert(pages: &[PageData], opts: &Options) -> (Document, Vec<GrayImage>) {

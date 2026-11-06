@@ -2763,6 +2763,7 @@ dependencies = [
  "model",
  "numparse",
  "ocr-common",
+ "pdf",
  "rayon",
  "serde_json",
  "unicode-normalization",
