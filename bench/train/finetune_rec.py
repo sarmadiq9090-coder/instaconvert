@@ -163,6 +163,8 @@ def main():
     ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
     ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
     ap.add_argument("--lp-epochs", type=int, default=0, help="LP-FT: first N epochs train only the neck + CTC head")
+    ap.add_argument("--occ-weight", type=float, default=1.0, help="loss weight of crops with a stamp/signature over the text")
+    ap.add_argument("--conf-penalty", type=float, default=0.0, help="beta: subtract beta * mean frame entropy (keeps probabilities honest)")
     ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
     a = ap.parse_args()
     import torch, onnx
@@ -227,7 +229,8 @@ def main():
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=0.0)
     steps = a.epochs * math.ceil(len(tr) / a.bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1, anneal_strategy="cos")
-    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
+    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True, reduction="none")
+    wts = torch.tensor([a.occ_weight if r.get("occluded") else 1.0 for r in rows])
 
     def batch(ids):
         if a.full:
@@ -302,9 +305,13 @@ def main():
         for b, x in stream(bl):
             lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
             tg = torch.tensor(sum((targets[i] for i in b), []))
-            loss = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
-                       torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev),
-                       torch.tensor([len(targets[i]) for i in b]).to(dev))
+            tl = torch.tensor([len(targets[i]) for i in b])
+            per = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
+                      torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev), tl.to(dev))
+            w = wts[b].to(per.device)
+            loss = (per / tl.to(per.device).clamp(min=1) * w).sum() / w.sum()  # = CTCLoss 'mean' when all weights are 1
+            if a.conf_penalty:
+                loss = loss - a.conf_penalty * (-(lp.exp() * lp).sum(-1)).mean()
             if a.l2sp:
                 loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
             opt.zero_grad(); loss.backward()
