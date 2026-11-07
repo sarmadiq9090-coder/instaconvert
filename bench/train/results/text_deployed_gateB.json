@@ -1,0 +1,1301 @@
+{
+ "base": {
+  "metrics": {
+   "ar": {
+    "n": 7233,
+    "exact": 0.5238,
+    "cer": 0.1312,
+    "word_acc": 0.6939,
+    "indic_n": 1433,
+    "indic_exact": 0.1417
+   },
+   "ar/invoice": {
+    "n": 1504,
+    "exact": 0.5532,
+    "cer": 0.1877,
+    "word_acc": 0.584,
+    "indic_n": 531,
+    "indic_exact": 0.1977
+   },
+   "ar/kind:ref": {
+    "n": 307,
+    "exact": 0.5147,
+    "cer": 0.1763,
+    "word_acc": 0.458,
+    "indic_n": 118,
+    "indic_exact": 0.2797
+   },
+   "ar/font:ScheherazadeNew-400.ttf": {
+    "n": 836,
+    "exact": 0.5012,
+    "cer": 0.1681,
+    "word_acc": 0.6205,
+    "indic_n": 169,
+    "indic_exact": 0.2249
+   },
+   "ar/font:Almarai-400.ttf": {
+    "n": 788,
+    "exact": 0.5533,
+    "cer": 0.1201,
+    "word_acc": 0.7264,
+    "indic_n": 131,
+    "indic_exact": 0.1145
+   },
+   "ar/kind:amount": {
+    "n": 1148,
+    "exact": 0.622,
+    "cer": 0.2149,
+    "word_acc": 0.6394,
+    "indic_n": 393,
+    "indic_exact": 0.0585
+   },
+   "ar/font:IBMPlexSansArabic-700.ttf": {
+    "n": 783,
+    "exact": 0.5006,
+    "cer": 0.1366,
+    "word_acc": 0.688,
+    "indic_n": 163,
+    "indic_exact": 0.1595
+   },
+   "ar/kind:serial": {
+    "n": 686,
+    "exact": 0.8061,
+    "cer": 0.1393,
+    "word_acc": 0.8047,
+    "indic_n": 231,
+    "indic_exact": 0.5065
+   },
+   "ar/font:IBMPlexSansArabic-400.ttf": {
+    "n": 789,
+    "exact": 0.5234,
+    "cer": 0.1434,
+    "word_acc": 0.7037,
+    "indic_n": 154,
+    "indic_exact": 0.1494
+   },
+   "ar/letter": {
+    "n": 1535,
+    "exact": 0.3316,
+    "cer": 0.1427,
+    "word_acc": 0.6619,
+    "indic_n": 264,
+    "indic_exact": 0.0227
+   },
+   "ar/kind:field": {
+    "n": 966,
+    "exact": 0.0642,
+    "cer": 0.2138,
+    "word_acc": 0.3695,
+    "indic_n": 419,
+    "indic_exact": 0.0024
+   },
+   "ar/font:MarkaziText-400.ttf": {
+    "n": 774,
+    "exact": 0.5297,
+    "cer": 0.1306,
+    "word_acc": 0.6937,
+    "indic_n": 140,
+    "indic_exact": 0.1571
+   },
+   "ar/font:Almarai-700.ttf": {
+    "n": 820,
+    "exact": 0.539,
+    "cer": 0.1154,
+    "word_acc": 0.7146,
+    "indic_n": 168,
+    "indic_exact": 0.1071
+   },
+   "ar/kind:text": {
+    "n": 1643,
+    "exact": 0.5959,
+    "cer": 0.0528,
+    "word_acc": 0.7946
+   },
+   "ar/font:ScheherazadeNew-700.ttf": {
+    "n": 837,
+    "exact": 0.5102,
+    "cer": 0.1375,
+    "word_acc": 0.6457,
+    "indic_n": 172,
+    "indic_exact": 0.1337
+   },
+   "ar/memo": {
+    "n": 1480,
+    "exact": 0.423,
+    "cer": 0.1297,
+    "word_acc": 0.6861,
+    "indic_n": 246,
+    "indic_exact": 0.0772
+   },
+   "ar/font:NotoKufiArabic-500.ttf": {
+    "n": 807,
+    "exact": 0.5601,
+    "cer": 0.0964,
+    "word_acc": 0.7444,
+    "indic_n": 170,
+    "indic_exact": 0.1529
+   },
+   "ar/statement": {
+    "n": 1509,
+    "exact": 0.6395,
+    "cer": 0.1492,
+    "word_acc": 0.6938,
+    "indic_n": 392,
+    "indic_exact": 0.1862
+   },
+   "ar/kind:date": {
+    "n": 375,
+    "exact": 0.616,
+    "cer": 0.1418,
+    "word_acc": 0.6394,
+    "indic_n": 122,
+    "indic_exact": 0.1885
+   },
+   "en": {
+    "n": 7167,
+    "exact": 0.9142,
+    "cer": 0.0112,
+    "word_acc": 0.9451
+   },
+   "en/invoice": {
+    "n": 1539,
+    "exact": 0.9077,
+    "cer": 0.0137,
+    "word_acc": 0.9072
+   },
+   "en/kind:field": {
+    "n": 964,
+    "exact": 0.8662,
+    "cer": 0.0144,
+    "word_acc": 0.9
+   },
+   "en/font:Tinos-700.ttf": {
+    "n": 1053,
+    "exact": 0.9383,
+    "cer": 0.0056,
+    "word_acc": 0.9628
+   },
+   "en/font:Tinos-400.ttf": {
+    "n": 1064,
+    "exact": 0.9182,
+    "cer": 0.0126,
+    "word_acc": 0.9468
+   },
+   "en/kind:text": {
+    "n": 1737,
+    "exact": 0.9252,
+    "cer": 0.0095,
+    "word_acc": 0.9547
+   },
+   "en/letter": {
+    "n": 1486,
+    "exact": 0.8937,
+    "cer": 0.0116,
+    "word_acc": 0.9511
+   },
+   "en/font:SourceCodePro-400.ttf": {
+    "n": 1147,
+    "exact": 0.8963,
+    "cer": 0.0102,
+    "word_acc": 0.9333
+   },
+   "en/font:LibreBaskerville-400.ttf": {
+    "n": 1084,
+    "exact": 0.9124,
+    "cer": 0.0086,
+    "word_acc": 0.9441
+   },
+   "en/memo": {
+    "n": 1467,
+    "exact": 0.9175,
+    "cer": 0.0099,
+    "word_acc": 0.9523
+   },
+   "en/kind:mixed": {
+    "n": 782,
+    "exact": 0.9054,
+    "cer": 0.0095,
+    "word_acc": 0.9701
+   },
+   "en/font:IBMPlexSansCondensed-400.ttf": {
+    "n": 1096,
+    "exact": 0.9279,
+    "cer": 0.0097,
+    "word_acc": 0.9517
+   },
+   "en/statement": {
+    "n": 1480,
+    "exact": 0.9405,
+    "cer": 0.0113,
+    "word_acc": 0.944
+   },
+   "en/kind:amount": {
+    "n": 1140,
+    "exact": 0.9289,
+    "cer": 0.0139,
+    "word_acc": 0.9238
+   },
+   "en/kind:serial": {
+    "n": 630,
+    "exact": 0.973,
+    "cer": 0.0142,
+    "word_acc": 0.973
+   },
+   "ar/font:IBMPlexSansArabic-300.ttf": {
+    "n": 799,
+    "exact": 0.4981,
+    "cer": 0.1285,
+    "word_acc": 0.7149,
+    "indic_n": 166,
+    "indic_exact": 0.0723
+   },
+   "ar/kind:mixed": {
+    "n": 903,
+    "exact": 0.2602,
+    "cer": 0.157,
+    "word_acc": 0.6874,
+    "indic_n": 150,
+    "indic_exact": 0.04
+   },
+   "en/font:Carlito-400.ttf": {
+    "n": 1105,
+    "exact": 0.895,
+    "cer": 0.0174,
+    "word_acc": 0.9322
+   },
+   "en/kind:ref": {
+    "n": 326,
+    "exact": 0.8282,
+    "cer": 0.0226,
+    "word_acc": 0.7347
+   },
+   "en/font:IBMPlexSansArabic-400.ttf": {
+    "n": 63,
+    "exact": 0.8889,
+    "cer": 0.0163,
+    "word_acc": 0.911
+   },
+   "en/font:IBMPlexSansArabic-300.ttf": {
+    "n": 66,
+    "exact": 0.8939,
+    "cer": 0.0167,
+    "word_acc": 0.943
+   },
+   "en/kind:date": {
+    "n": 393,
+    "exact": 0.944,
+    "cer": 0.0142,
+    "word_acc": 0.9262
+   },
+   "en/font:MarkaziText-400.ttf": {
+    "n": 69,
+    "exact": 0.9275,
+    "cer": 0.0525,
+    "word_acc": 0.9333
+   },
+   "en/font:Almarai-700.ttf": {
+    "n": 64,
+    "exact": 0.9375,
+    "cer": 0.0048,
+    "word_acc": 0.9497
+   },
+   "en/font:ScheherazadeNew-700.ttf": {
+    "n": 73,
+    "exact": 0.9589,
+    "cer": 0.0057,
+    "word_acc": 0.9769
+   },
+   "en/font:NotoKufiArabic-500.ttf": {
+    "n": 65,
+    "exact": 0.9385,
+    "cer": 0.0033,
+    "word_acc": 0.9778
+   },
+   "en/font:ScheherazadeNew-400.ttf": {
+    "n": 71,
+    "exact": 0.831,
+    "cer": 0.0281,
+    "word_acc": 0.8889
+   },
+   "en/font:IBMPlexSansArabic-700.ttf": {
+    "n": 66,
+    "exact": 0.9697,
+    "cer": 0.0037,
+    "word_acc": 0.9796
+   },
+   "en/font:Almarai-400.ttf": {
+    "n": 81,
+    "exact": 0.8765,
+    "cer": 0.0153,
+    "word_acc": 0.9381
+   },
+   "ar/vocab_heldout": {
+    "n": 1205,
+    "exact": 0.7112,
+    "cer": 0.0441,
+    "word_acc": 0.8482
+   },
+   "ar/kind:pseudo_word": {
+    "n": 612,
+    "exact": 0.6013,
+    "cer": 0.06,
+    "word_acc": 0.7571
+   },
+   "ar/kind:unseen_word": {
+    "n": 593,
+    "exact": 0.8246,
+    "cer": 0.028,
+    "word_acc": 0.9175
+   },
+   "en/vocab_heldout": {
+    "n": 1195,
+    "exact": 0.9113,
+    "cer": 0.0104,
+    "word_acc": 0.9512
+   },
+   "en/kind:pseudo_word": {
+    "n": 589,
+    "exact": 0.8879,
+    "cer": 0.0147,
+    "word_acc": 0.9321
+   },
+   "en/kind:unseen_word": {
+    "n": 606,
+    "exact": 0.934,
+    "cer": 0.0073,
+    "word_acc": 0.965
+   }
+  },
+  "silent_p090": {
+   "ar": 399,
+   "ar/kind:field": 175,
+   "ar/memo": 143,
+   "en": 102,
+   "en/kind:text": 21,
+   "en/memo": 21,
+   "ar/invoice": 67,
+   "ar/kind:text": 101,
+   "ar/letter": 110,
+   "ar/kind:serial": 29,
+   "ar/kind:mixed": 43,
+   "ar/statement": 61,
+   "en/kind:serial": 1,
+   "en/invoice": 37,
+   "en/kind:amount": 25,
+   "en/statement": 19,
+   "en/kind:date": 3,
+   "ar/kind:amount": 18,
+   "en/kind:ref": 23,
+   "ar/kind:ref": 7,
+   "ar/kind:date": 8,
+   "en/kind:mixed": 6,
+   "en/letter": 12,
+   "en/kind:field": 10,
+   "en/kind:pseudo_word": 7,
+   "en/vocab_heldout": 13,
+   "ar/kind:unseen_word": 8,
+   "ar/vocab_heldout": 18,
+   "ar/kind:pseudo_word": 10,
+   "en/kind:unseen_word": 6
+  },
+  "report": {
+   "punct_recall": {
+    "ar:/": 0.7071,
+    "ar:,": 0.8134,
+    "ar:.": 0.7436,
+    "ar::": 0.1051,
+    "en::": 0.9782,
+    "en:.": 0.9864,
+    "en:/": 0.9768,
+    "en:,": 0.9658,
+    "ar:،": 0.6494
+   },
+   "edge": {
+    "ar": {
+     "first": 0.8409,
+     "last": 0.8749
+    },
+    "en": {
+     "first": 0.9929,
+     "last": 0.9893
+    }
+   },
+   "errors_by_severity": {
+    "ar": {
+     "S1_letter_or_word": 2522,
+     "S2_space_or_punct_only": 922
+    },
+    "en": {
+     "S1_letter_or_word": 308,
+     "S2_space_or_punct_only": 307
+    }
+   }
+  }
+ },
+ "r1w07": {
+  "metrics": {
+   "ar": {
+    "n": 7233,
+    "exact": 0.756,
+    "cer": 0.0462,
+    "word_acc": 0.8602,
+    "indic_n": 1433,
+    "indic_exact": 0.5932
+   },
+   "ar/invoice": {
+    "n": 1504,
+    "exact": 0.8152,
+    "cer": 0.0692,
+    "word_acc": 0.8109,
+    "indic_n": 531,
+    "indic_exact": 0.6478
+   },
+   "ar/kind:ref": {
+    "n": 307,
+    "exact": 0.8795,
+    "cer": 0.0338,
+    "word_acc": 0.8931,
+    "indic_n": 118,
+    "indic_exact": 0.7881
+   },
+   "ar/font:ScheherazadeNew-400.ttf": {
+    "n": 836,
+    "exact": 0.7177,
+    "cer": 0.0627,
+    "word_acc": 0.823,
+    "indic_n": 169,
+    "indic_exact": 0.5858
+   },
+   "ar/font:Almarai-400.ttf": {
+    "n": 788,
+    "exact": 0.7449,
+    "cer": 0.0461,
+    "word_acc": 0.8675,
+    "indic_n": 131,
+    "indic_exact": 0.5496
+   },
+   "ar/kind:amount": {
+    "n": 1148,
+    "exact": 0.8101,
+    "cer": 0.0802,
+    "word_acc": 0.7973,
+    "indic_n": 393,
+    "indic_exact": 0.5674
+   },
+   "ar/font:IBMPlexSansArabic-700.ttf": {
+    "n": 783,
+    "exact": 0.7944,
+    "cer": 0.0371,
+    "word_acc": 0.9035,
+    "indic_n": 163,
+    "indic_exact": 0.6196
+   },
+   "ar/kind:serial": {
+    "n": 686,
+    "exact": 0.9636,
+    "cer": 0.027,
+    "word_acc": 0.9636,
+    "indic_n": 231,
+    "indic_exact": 0.9654
+   },
+   "ar/font:IBMPlexSansArabic-400.ttf": {
+    "n": 789,
+    "exact": 0.7376,
+    "cer": 0.0444,
+    "word_acc": 0.8576,
+    "indic_n": 154,
+    "indic_exact": 0.5
+   },
+   "ar/letter": {
+    "n": 1535,
+    "exact": 0.641,
+    "cer": 0.0425,
+    "word_acc": 0.862,
+    "indic_n": 264,
+    "indic_exact": 0.4735
+   },
+   "ar/kind:field": {
+    "n": 966,
+    "exact": 0.5331,
+    "cer": 0.0873,
+    "word_acc": 0.7011,
+    "indic_n": 419,
+    "indic_exact": 0.4654
+   },
+   "ar/font:MarkaziText-400.ttf": {
+    "n": 774,
+    "exact": 0.7649,
+    "cer": 0.0408,
+    "word_acc": 0.8827,
+    "indic_n": 140,
+    "indic_exact": 0.6429
+   },
+   "ar/font:Almarai-700.ttf": {
+    "n": 820,
+    "exact": 0.8,
+    "cer": 0.0352,
+    "word_acc": 0.8931,
+    "indic_n": 168,
+    "indic_exact": 0.6548
+   },
+   "ar/kind:text": {
+    "n": 1643,
+    "exact": 0.8211,
+    "cer": 0.0259,
+    "word_acc": 0.8891
+   },
+   "ar/font:ScheherazadeNew-700.ttf": {
+    "n": 837,
+    "exact": 0.7682,
+    "cer": 0.0462,
+    "word_acc": 0.8556,
+    "indic_n": 172,
+    "indic_exact": 0.6395
+   },
+   "ar/memo": {
+    "n": 1480,
+    "exact": 0.7203,
+    "cer": 0.0455,
+    "word_acc": 0.8663,
+    "indic_n": 246,
+    "indic_exact": 0.4878
+   },
+   "ar/font:NotoKufiArabic-500.ttf": {
+    "n": 807,
+    "exact": 0.7584,
+    "cer": 0.0466,
+    "word_acc": 0.8236,
+    "indic_n": 170,
+    "indic_exact": 0.6118
+   },
+   "ar/statement": {
+    "n": 1509,
+    "exact": 0.8449,
+    "cer": 0.0516,
+    "word_acc": 0.8732,
+    "indic_n": 392,
+    "indic_exact": 0.6658
+   },
+   "ar/kind:date": {
+    "n": 375,
+    "exact": 0.856,
+    "cer": 0.0623,
+    "word_acc": 0.8645,
+    "indic_n": 122,
+    "indic_exact": 0.6393
+   },
+   "en": {
+    "n": 7167,
+    "exact": 0.9139,
+    "cer": 0.0111,
+    "word_acc": 0.945
+   },
+   "en/invoice": {
+    "n": 1539,
+    "exact": 0.9077,
+    "cer": 0.0136,
+    "word_acc": 0.9072
+   },
+   "en/kind:field": {
+    "n": 964,
+    "exact": 0.8662,
+    "cer": 0.0139,
+    "word_acc": 0.9
+   },
+   "en/font:Tinos-700.ttf": {
+    "n": 1053,
+    "exact": 0.9383,
+    "cer": 0.0056,
+    "word_acc": 0.9628
+   },
+   "en/font:Tinos-400.ttf": {
+    "n": 1064,
+    "exact": 0.9182,
+    "cer": 0.012,
+    "word_acc": 0.9468
+   },
+   "en/kind:text": {
+    "n": 1737,
+    "exact": 0.9252,
+    "cer": 0.0095,
+    "word_acc": 0.9547
+   },
+   "en/letter": {
+    "n": 1486,
+    "exact": 0.8937,
+    "cer": 0.0114,
+    "word_acc": 0.9511
+   },
+   "en/font:SourceCodePro-400.ttf": {
+    "n": 1147,
+    "exact": 0.8954,
+    "cer": 0.0103,
+    "word_acc": 0.9329
+   },
+   "en/font:LibreBaskerville-400.ttf": {
+    "n": 1084,
+    "exact": 0.9124,
+    "cer": 0.0086,
+    "word_acc": 0.9441
+   },
+   "en/memo": {
+    "n": 1467,
+    "exact": 0.9175,
+    "cer": 0.0098,
+    "word_acc": 0.9523
+   },
+   "en/kind:mixed": {
+    "n": 782,
+    "exact": 0.9054,
+    "cer": 0.0094,
+    "word_acc": 0.9701
+   },
+   "en/font:IBMPlexSansCondensed-400.ttf": {
+    "n": 1096,
+    "exact": 0.927,
+    "cer": 0.0099,
+    "word_acc": 0.9513
+   },
+   "en/statement": {
+    "n": 1480,
+    "exact": 0.9412,
+    "cer": 0.011,
+    "word_acc": 0.9444
+   },
+   "en/kind:amount": {
+    "n": 1140,
+    "exact": 0.9289,
+    "cer": 0.0137,
+    "word_acc": 0.9238
+   },
+   "en/kind:serial": {
+    "n": 630,
+    "exact": 0.9746,
+    "cer": 0.0134,
+    "word_acc": 0.9746
+   },
+   "ar/font:IBMPlexSansArabic-300.ttf": {
+    "n": 799,
+    "exact": 0.7184,
+    "cer": 0.0557,
+    "word_acc": 0.8367,
+    "indic_n": 166,
+    "indic_exact": 0.5241
+   },
+   "ar/kind:mixed": {
+    "n": 903,
+    "exact": 0.5592,
+    "cer": 0.0379,
+    "word_acc": 0.8937,
+    "indic_n": 150,
+    "indic_exact": 0.2533
+   },
+   "en/font:Carlito-400.ttf": {
+    "n": 1105,
+    "exact": 0.895,
+    "cer": 0.0171,
+    "word_acc": 0.9322
+   },
+   "en/kind:ref": {
+    "n": 326,
+    "exact": 0.8282,
+    "cer": 0.0223,
+    "word_acc": 0.7347
+   },
+   "en/font:IBMPlexSansArabic-400.ttf": {
+    "n": 63,
+    "exact": 0.8889,
+    "cer": 0.0163,
+    "word_acc": 0.911
+   },
+   "en/font:IBMPlexSansArabic-300.ttf": {
+    "n": 66,
+    "exact": 0.8939,
+    "cer": 0.0167,
+    "word_acc": 0.943
+   },
+   "en/kind:date": {
+    "n": 393,
+    "exact": 0.944,
+    "cer": 0.0132,
+    "word_acc": 0.9262
+   },
+   "en/font:MarkaziText-400.ttf": {
+    "n": 69,
+    "exact": 0.9275,
+    "cer": 0.0484,
+    "word_acc": 0.9333
+   },
+   "en/font:Almarai-700.ttf": {
+    "n": 64,
+    "exact": 0.9375,
+    "cer": 0.0048,
+    "word_acc": 0.9497
+   },
+   "en/font:ScheherazadeNew-700.ttf": {
+    "n": 73,
+    "exact": 0.9589,
+    "cer": 0.0057,
+    "word_acc": 0.9769
+   },
+   "en/font:NotoKufiArabic-500.ttf": {
+    "n": 65,
+    "exact": 0.9385,
+    "cer": 0.0033,
+    "word_acc": 0.9778
+   },
+   "en/font:ScheherazadeNew-400.ttf": {
+    "n": 71,
+    "exact": 0.831,
+    "cer": 0.0272,
+    "word_acc": 0.8889
+   },
+   "en/font:IBMPlexSansArabic-700.ttf": {
+    "n": 66,
+    "exact": 0.9697,
+    "cer": 0.0037,
+    "word_acc": 0.9796
+   },
+   "en/font:Almarai-400.ttf": {
+    "n": 81,
+    "exact": 0.8765,
+    "cer": 0.0153,
+    "word_acc": 0.9381
+   },
+   "ar/vocab_heldout": {
+    "n": 1205,
+    "exact": 0.761,
+    "cer": 0.0331,
+    "word_acc": 0.8715
+   },
+   "ar/kind:pseudo_word": {
+    "n": 612,
+    "exact": 0.6127,
+    "cer": 0.0536,
+    "word_acc": 0.7545
+   },
+   "ar/kind:unseen_word": {
+    "n": 593,
+    "exact": 0.914,
+    "cer": 0.0124,
+    "word_acc": 0.9604
+   },
+   "en/vocab_heldout": {
+    "n": 1195,
+    "exact": 0.9088,
+    "cer": 0.0106,
+    "word_acc": 0.9503
+   },
+   "en/kind:pseudo_word": {
+    "n": 589,
+    "exact": 0.8829,
+    "cer": 0.0152,
+    "word_acc": 0.9302
+   },
+   "en/kind:unseen_word": {
+    "n": 606,
+    "exact": 0.934,
+    "cer": 0.0073,
+    "word_acc": 0.965
+   }
+  },
+  "silent_p090": {
+   "ar": 670,
+   "ar/kind:field": 256,
+   "ar/letter": 261,
+   "en": 102,
+   "en/kind:text": 21,
+   "en/memo": 21,
+   "ar/kind:text": 130,
+   "ar/memo": 187,
+   "ar/kind:ref": 4,
+   "ar/invoice": 88,
+   "ar/kind:date": 23,
+   "ar/statement": 87,
+   "ar/kind:serial": 2,
+   "ar/kind:mixed": 143,
+   "ar/kind:amount": 65,
+   "en/kind:serial": 1,
+   "en/invoice": 37,
+   "en/kind:amount": 25,
+   "en/statement": 19,
+   "en/kind:date": 3,
+   "en/kind:ref": 23,
+   "en/kind:mixed": 6,
+   "en/letter": 12,
+   "en/kind:field": 10,
+   "en/kind:pseudo_word": 7,
+   "en/vocab_heldout": 13,
+   "ar/kind:pseudo_word": 38,
+   "ar/vocab_heldout": 47,
+   "ar/kind:unseen_word": 9,
+   "en/kind:unseen_word": 6
+  },
+  "report": {
+   "punct_recall": {
+    "ar:/": 0.9761,
+    "ar:,": 0.9256,
+    "ar:.": 0.9425,
+    "ar::": 0.9589,
+    "en::": 0.9789,
+    "en:.": 0.987,
+    "en:/": 0.9768,
+    "en:,": 0.9658,
+    "ar:،": 0.8961
+   },
+   "edge": {
+    "ar": {
+     "first": 0.9418,
+     "last": 0.9457
+    },
+    "en": {
+     "first": 0.9932,
+     "last": 0.9894
+    }
+   },
+   "errors_by_severity": {
+    "ar": {
+     "S1_letter_or_word": 1432,
+     "S2_space_or_punct_only": 333
+    },
+    "en": {
+     "S1_letter_or_word": 310,
+     "S2_space_or_punct_only": 307
+    }
+   }
+  }
+ },
+ "r6w06": {
+  "metrics": {
+   "ar": {
+    "n": 7233,
+    "exact": 0.7842,
+    "cer": 0.0429,
+    "word_acc": 0.8759,
+    "indic_n": 1433,
+    "indic_exact": 0.6141
+   },
+   "ar/invoice": {
+    "n": 1504,
+    "exact": 0.8305,
+    "cer": 0.0645,
+    "word_acc": 0.8255,
+    "indic_n": 531,
+    "indic_exact": 0.6893
+   },
+   "ar/kind:ref": {
+    "n": 307,
+    "exact": 0.899,
+    "cer": 0.0338,
+    "word_acc": 0.8957,
+    "indic_n": 118,
+    "indic_exact": 0.822
+   },
+   "ar/font:ScheherazadeNew-400.ttf": {
+    "n": 836,
+    "exact": 0.7536,
+    "cer": 0.0579,
+    "word_acc": 0.8388,
+    "indic_n": 169,
+    "indic_exact": 0.6095
+   },
+   "ar/font:Almarai-400.ttf": {
+    "n": 788,
+    "exact": 0.7766,
+    "cer": 0.0446,
+    "word_acc": 0.8816,
+    "indic_n": 131,
+    "indic_exact": 0.5725
+   },
+   "ar/kind:amount": {
+    "n": 1148,
+    "exact": 0.8057,
+    "cer": 0.086,
+    "word_acc": 0.7918,
+    "indic_n": 393,
+    "indic_exact": 0.5496
+   },
+   "ar/font:IBMPlexSansArabic-700.ttf": {
+    "n": 783,
+    "exact": 0.8365,
+    "cer": 0.0296,
+    "word_acc": 0.9287,
+    "indic_n": 163,
+    "indic_exact": 0.6626
+   },
+   "ar/kind:serial": {
+    "n": 686,
+    "exact": 0.9636,
+    "cer": 0.0263,
+    "word_acc": 0.9636,
+    "indic_n": 231,
+    "indic_exact": 0.9654
+   },
+   "ar/font:IBMPlexSansArabic-400.ttf": {
+    "n": 789,
+    "exact": 0.7681,
+    "cer": 0.0421,
+    "word_acc": 0.8679,
+    "indic_n": 154,
+    "indic_exact": 0.5325
+   },
+   "ar/letter": {
+    "n": 1535,
+    "exact": 0.6515,
+    "cer": 0.0405,
+    "word_acc": 0.8668,
+    "indic_n": 264,
+    "indic_exact": 0.4924
+   },
+   "ar/kind:field": {
+    "n": 966,
+    "exact": 0.5631,
+    "cer": 0.0814,
+    "word_acc": 0.7188,
+    "indic_n": 419,
+    "indic_exact": 0.5107
+   },
+   "ar/font:MarkaziText-400.ttf": {
+    "n": 774,
+    "exact": 0.7817,
+    "cer": 0.0375,
+    "word_acc": 0.8951,
+    "indic_n": 140,
+    "indic_exact": 0.6071
+   },
+   "ar/font:Almarai-700.ttf": {
+    "n": 820,
+    "exact": 0.828,
+    "cer": 0.0358,
+    "word_acc": 0.9073,
+    "indic_n": 168,
+    "indic_exact": 0.6786
+   },
+   "ar/kind:text": {
+    "n": 1643,
+    "exact": 0.832,
+    "cer": 0.024,
+    "word_acc": 0.8954
+   },
+   "ar/font:ScheherazadeNew-700.ttf": {
+    "n": 837,
+    "exact": 0.7921,
+    "cer": 0.0427,
+    "word_acc": 0.8769,
+    "indic_n": 172,
+    "indic_exact": 0.657
+   },
+   "ar/memo": {
+    "n": 1480,
+    "exact": 0.7351,
+    "cer": 0.0444,
+    "word_acc": 0.8726,
+    "indic_n": 246,
+    "indic_exact": 0.5081
+   },
+   "ar/font:NotoKufiArabic-500.ttf": {
+    "n": 807,
+    "exact": 0.777,
+    "cer": 0.0448,
+    "word_acc": 0.8315,
+    "indic_n": 170,
+    "indic_exact": 0.6294
+   },
+   "ar/statement": {
+    "n": 1509,
+    "exact": 0.8509,
+    "cer": 0.0524,
+    "word_acc": 0.8783,
+    "indic_n": 392,
+    "indic_exact": 0.6607
+   },
+   "ar/kind:date": {
+    "n": 375,
+    "exact": 0.872,
+    "cer": 0.0592,
+    "word_acc": 0.8825,
+    "indic_n": 122,
+    "indic_exact": 0.6885
+   },
+   "en": {
+    "n": 7167,
+    "exact": 0.9143,
+    "cer": 0.011,
+    "word_acc": 0.9451
+   },
+   "en/invoice": {
+    "n": 1539,
+    "exact": 0.9077,
+    "cer": 0.0136,
+    "word_acc": 0.9072
+   },
+   "en/kind:field": {
+    "n": 964,
+    "exact": 0.8662,
+    "cer": 0.0139,
+    "word_acc": 0.9
+   },
+   "en/font:Tinos-700.ttf": {
+    "n": 1053,
+    "exact": 0.9383,
+    "cer": 0.0056,
+    "word_acc": 0.9628
+   },
+   "en/font:Tinos-400.ttf": {
+    "n": 1064,
+    "exact": 0.9182,
+    "cer": 0.012,
+    "word_acc": 0.9468
+   },
+   "en/kind:text": {
+    "n": 1737,
+    "exact": 0.9252,
+    "cer": 0.0095,
+    "word_acc": 0.9547
+   },
+   "en/letter": {
+    "n": 1486,
+    "exact": 0.8937,
+    "cer": 0.0114,
+    "word_acc": 0.9511
+   },
+   "en/font:SourceCodePro-400.ttf": {
+    "n": 1147,
+    "exact": 0.8971,
+    "cer": 0.0101,
+    "word_acc": 0.9336
+   },
+   "en/font:LibreBaskerville-400.ttf": {
+    "n": 1084,
+    "exact": 0.9124,
+    "cer": 0.0086,
+    "word_acc": 0.9441
+   },
+   "en/memo": {
+    "n": 1467,
+    "exact": 0.9175,
+    "cer": 0.0098,
+    "word_acc": 0.9523
+   },
+   "en/kind:mixed": {
+    "n": 782,
+    "exact": 0.9054,
+    "cer": 0.0094,
+    "word_acc": 0.9701
+   },
+   "en/font:IBMPlexSansCondensed-400.ttf": {
+    "n": 1096,
+    "exact": 0.9279,
+    "cer": 0.0097,
+    "word_acc": 0.9517
+   },
+   "en/statement": {
+    "n": 1480,
+    "exact": 0.9412,
+    "cer": 0.0111,
+    "word_acc": 0.9444
+   },
+   "en/kind:amount": {
+    "n": 1140,
+    "exact": 0.9289,
+    "cer": 0.0137,
+    "word_acc": 0.9238
+   },
+   "en/kind:serial": {
+    "n": 630,
+    "exact": 0.9746,
+    "cer": 0.0142,
+    "word_acc": 0.9746
+   },
+   "ar/font:IBMPlexSansArabic-300.ttf": {
+    "n": 799,
+    "exact": 0.7447,
+    "cer": 0.0502,
+    "word_acc": 0.8562,
+    "indic_n": 166,
+    "indic_exact": 0.5602
+   },
+   "ar/kind:mixed": {
+    "n": 903,
+    "exact": 0.577,
+    "cer": 0.0365,
+    "word_acc": 0.8989,
+    "indic_n": 150,
+    "indic_exact": 0.3067
+   },
+   "en/font:Carlito-400.ttf": {
+    "n": 1105,
+    "exact": 0.895,
+    "cer": 0.0171,
+    "word_acc": 0.9322
+   },
+   "en/kind:ref": {
+    "n": 326,
+    "exact": 0.8282,
+    "cer": 0.0223,
+    "word_acc": 0.7347
+   },
+   "en/font:IBMPlexSansArabic-400.ttf": {
+    "n": 63,
+    "exact": 0.8889,
+    "cer": 0.0163,
+    "word_acc": 0.911
+   },
+   "en/font:IBMPlexSansArabic-300.ttf": {
+    "n": 66,
+    "exact": 0.8939,
+    "cer": 0.0167,
+    "word_acc": 0.943
+   },
+   "en/kind:date": {
+    "n": 393,
+    "exact": 0.944,
+    "cer": 0.0132,
+    "word_acc": 0.9262
+   },
+   "en/font:MarkaziText-400.ttf": {
+    "n": 69,
+    "exact": 0.9275,
+    "cer": 0.0492,
+    "word_acc": 0.9333
+   },
+   "en/font:Almarai-700.ttf": {
+    "n": 64,
+    "exact": 0.9375,
+    "cer": 0.0048,
+    "word_acc": 0.9497
+   },
+   "en/font:ScheherazadeNew-700.ttf": {
+    "n": 73,
+    "exact": 0.9589,
+    "cer": 0.0057,
+    "word_acc": 0.9769
+   },
+   "en/font:NotoKufiArabic-500.ttf": {
+    "n": 65,
+    "exact": 0.9385,
+    "cer": 0.0033,
+    "word_acc": 0.9778
+   },
+   "en/font:ScheherazadeNew-400.ttf": {
+    "n": 71,
+    "exact": 0.831,
+    "cer": 0.0272,
+    "word_acc": 0.8889
+   },
+   "en/font:IBMPlexSansArabic-700.ttf": {
+    "n": 66,
+    "exact": 0.9697,
+    "cer": 0.0037,
+    "word_acc": 0.9796
+   },
+   "en/font:Almarai-400.ttf": {
+    "n": 81,
+    "exact": 0.8765,
+    "cer": 0.0153,
+    "word_acc": 0.9381
+   },
+   "ar/vocab_heldout": {
+    "n": 1205,
+    "exact": 0.8722,
+    "cer": 0.0202,
+    "word_acc": 0.9331
+   },
+   "ar/kind:pseudo_word": {
+    "n": 612,
+    "exact": 0.817,
+    "cer": 0.0289,
+    "word_acc": 0.8914
+   },
+   "ar/kind:unseen_word": {
+    "n": 593,
+    "exact": 0.9292,
+    "cer": 0.0114,
+    "word_acc": 0.9648
+   },
+   "en/vocab_heldout": {
+    "n": 1195,
+    "exact": 0.9113,
+    "cer": 0.0102,
+    "word_acc": 0.9512
+   },
+   "en/kind:pseudo_word": {
+    "n": 589,
+    "exact": 0.8879,
+    "cer": 0.0143,
+    "word_acc": 0.9321
+   },
+   "en/kind:unseen_word": {
+    "n": 606,
+    "exact": 0.934,
+    "cer": 0.0073,
+    "word_acc": 0.965
+   }
+  },
+  "silent_p090": {
+   "ar": 634,
+   "ar/kind:field": 254,
+   "ar/letter": 260,
+   "ar/kind:text": 124,
+   "ar/memo": 191,
+   "en": 102,
+   "en/kind:text": 21,
+   "en/memo": 21,
+   "ar/kind:ref": 4,
+   "ar/invoice": 78,
+   "ar/kind:date": 20,
+   "ar/statement": 81,
+   "ar/kind:serial": 2,
+   "ar/kind:mixed": 142,
+   "ar/kind:amount": 64,
+   "en/kind:serial": 1,
+   "en/invoice": 37,
+   "en/kind:amount": 25,
+   "en/statement": 19,
+   "en/kind:date": 3,
+   "en/kind:ref": 23,
+   "en/kind:mixed": 6,
+   "en/letter": 12,
+   "en/kind:field": 10,
+   "en/kind:pseudo_word": 7,
+   "en/vocab_heldout": 13,
+   "ar/kind:pseudo_word": 19,
+   "ar/vocab_heldout": 24,
+   "ar/kind:unseen_word": 5,
+   "en/kind:unseen_word": 6
+  },
+  "report": {
+   "punct_recall": {
+    "ar:/": 0.9857,
+    "ar:,": 0.9369,
+    "ar:.": 0.9537,
+    "ar::": 0.9794,
+    "en::": 0.9796,
+    "en:.": 0.987,
+    "en:/": 0.9768,
+    "en:,": 0.9658,
+    "ar:،": 0.8961
+   },
+   "edge": {
+    "ar": {
+     "first": 0.9475,
+     "last": 0.9465
+    },
+    "en": {
+     "first": 0.9932,
+     "last": 0.9895
+    }
+   },
+   "errors_by_severity": {
+    "ar": {
+     "S1_letter_or_word": 1272,
+     "S2_space_or_punct_only": 289
+    },
+    "en": {
+     "S1_letter_or_word": 307,
+     "S2_space_or_punct_only": 307
+    }
+   }
+  }
+ }
+}
