@@ -78,6 +78,31 @@ def items(doc):
     return [x for x in out if x[0].strip()]
 
 
+def augment(arr, rng, rate):
+    """Train-only document-condition augmentations (council plan T7): tight-to-ink crop (+3 px),
+    1-bit fax, white-on-dark header, grey cell shading. Labels are unchanged."""
+    if rate <= 0:
+        return arr
+    a = arr.astype(np.float32)
+    g = a.mean(axis=2) if a.ndim == 3 else a
+    if rng.random() < 0.5 * rate:  # tight to the ink + 3 px (layout::tight_ink)
+        ink = np.where(g < 128)
+        if ink[0].size:
+            y0, y1 = max(0, ink[0].min() - 3), min(g.shape[0], ink[0].max() + 4)
+            x0, x1 = max(0, ink[1].min() - 3), min(g.shape[1], ink[1].max() + 4)
+            a, g = a[y0:y1, x0:x1], g[y0:y1, x0:x1]
+    r = rng.random()
+    if r < 0.10 * rate:  # 1-bit fax
+        a = np.where(g[..., None] < rng.uniform(110, 170), 0.0, 255.0).repeat(3, axis=2) if a.ndim == 3 else np.where(g < 140, 0.0, 255.0)
+    elif r < 0.15 * rate:  # white on a dark header band
+        a = 255.0 - a
+        a = a * rng.uniform(0.75, 1.0) + rng.uniform(0, 40)
+    elif r < 0.20 * rate:  # grey cell shading
+        shade = rng.uniform(200, 235)
+        a = np.minimum(a, shade) if rng.random() < 0.5 else a * (shade / 255.0)
+    return np.clip(a, 0, 255).astype(np.uint8)
+
+
 def fit(text, fpath, rng):
     """Trim long lines at a word boundary so width/height <= MAX_RATIO."""
     f = get_font(fpath, 40)
@@ -151,7 +176,9 @@ def check_heldout_disjoint():
 
 
 def job(args):
-    split, start, n, phase, out, boost, rand, kinds = args
+    split, start, n, phase, out, boost, rand, kinds, aug, max_ratio = args
+    global MAX_RATIO
+    MAX_RATIO = max_ratio
     pool = F.load(FONT_POOL.get(split, split))
     tmpl = sorted(k for k, m in TEMPLATES.items() if m.PHASE <= phase)
     rows, i = [], start
@@ -183,6 +210,8 @@ def job(args):
             if not F.covering([fo], shown, lang):
                 shown = text
             arr, meta = render_line(shown, fo["path"], rng, lang, hard=rng.choice([0.3, 0.6, 1.0, 1.0]))
+            if aug and split == "train":
+                arr = augment(arr, rng, aug)
             h, w = arr.shape[:2]
             nw = max(8, min(int(round(w * H / h)), H * MAX_RATIO))
             img = Image.fromarray(arr).resize((nw, H), Image.BILINEAR)
@@ -203,18 +232,20 @@ def main():
     ap.add_argument("out"); ap.add_argument("split", choices=list(SEED_BASE)); ap.add_argument("n", type=int)
     ap.add_argument("--phase", type=int, default=1); ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--start", type=int, default=0, help="first sample index (fresh seeds for an added batch)")
+    ap.add_argument("--aug", type=float, default=0.0, help="train: document-condition augmentation rate (0..1)")
+    ap.add_argument("--max-ratio", type=int, default=20, help="max crop width/height; 33 = the app's MAX_W 1600 px at h 48")
     ap.add_argument("--kinds", default="", help="keep only these kinds, e.g. amount,date,serial (numeric sets)")
     ap.add_argument("--random", type=float, default=0.0, help="train: share of documents made of random letters/numbers")
     ap.add_argument("--boost", default="", help="hard-example mining by slice, e.g. field=4,mixed=3,indic=2 (a kind, or a TAGS name)")
     a = ap.parse_args()
     boost = {k: float(v) for k, v in (x.split("=") for x in a.boost.split(",") if x)}
-    if a.split != "train" and (a.start or a.random):
+    if a.split != "train" and (a.start or a.random or a.aug or a.max_ratio != 20):
         raise SystemExit("--start/--random are for train data only")
     check_heldout_disjoint()
     out = pathlib.Path(a.out) / a.split
     (out / "img").mkdir(parents=True, exist_ok=True)
     chunk = 500
-    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random, set(filter(None, a.kinds.split(",")))) for s in range(a.start, a.start + a.n, chunk)]
+    jobs = [(a.split, s, min(chunk, a.start + a.n - s), a.phase, str(out), boost, a.random, set(filter(None, a.kinds.split(","))), a.aug, a.max_ratio) for s in range(a.start, a.start + a.n, chunk)]
     from multiprocessing import Pool
     with Pool(a.workers) as p, open(out / "labels.jsonl", "a" if a.start else "w") as fo:
         for rows in p.imap(job, jobs):
