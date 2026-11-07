@@ -53,14 +53,17 @@ def evaluate(model, d, deployed_jsonl, cache, threads):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("base"); ap.add_argument("ft"); ap.add_argument("data"); ap.add_argument("out")
-    ap.add_argument("--base-devf-deployed", required=True)
+    ap.add_argument("--base-devf-deployed", required=True, help="deployed devf run of the BASELINE model")
+    ap.add_argument("--baseline", help="model the conditions compare to (default: BASE, the blend anchor)")
     ap.add_argument("--threads", type=int, default=3); ap.add_argument("--cache", default="/home/user/ic-models/reads")
     ap.add_argument("--alphas", default=",".join(map(str, ALPHAS)))
     a = ap.parse_args()
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     alphas = [float(x) for x in a.alphas.split(",")]
-    base = evaluate(a.base, a.data, a.base_devf_deployed, a.cache, a.threads)
-    res = {"base": {"sha256": V.sha_file(a.base)}, "ft": {"sha256": V.sha_file(a.ft)}, "alphas": {},
+    baseline = a.baseline or a.base
+    base = evaluate(baseline, a.data, a.base_devf_deployed, a.cache, a.threads)
+    res = {"anchor": {"sha256": V.sha_file(a.base)}, "baseline": {"sha256": V.sha_file(baseline)},
+           "ft": {"sha256": V.sha_file(a.ft)}, "alphas": {},
            "devf_manifest": V.SM.manifest_sha(a.data, "devf")}
     ok = {}
     for al in alphas:
