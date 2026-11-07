@@ -163,6 +163,7 @@ def main():
     ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
     ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
     ap.add_argument("--lp-epochs", type=int, default=0, help="LP-FT: first N epochs train only the neck + CTC head")
+    ap.add_argument("--ctc-cpu-over", type=int, default=120, help="frames above which the CTC loss runs on the CPU")
     ap.add_argument("--occ-weight", type=float, default=1.0, help="loss weight of crops with a stamp/signature over the text")
     ap.add_argument("--conf-penalty", type=float, default=0.0, help="beta: subtract beta * mean frame entropy (keeps probabilities honest)")
     ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
@@ -306,10 +307,15 @@ def main():
             lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
             tg = torch.tensor(sum((targets[i] for i in b), []))
             tl = torch.tensor([len(targets[i]) for i in b])
-            per = ctc(lp.float().cpu() if dev.type == "cpu" else lp, tg.to(dev),
-                      torch.full((len(b),), lp.shape[0], dtype=torch.long).to(dev), tl.to(dev))
+            # long sequences (crops up to 1600 px): CUDA ctc_loss hit an illegal memory access in r8,
+            # so wide batches compute the loss on the CPU (gradients flow back to the GPU)
+            on_cpu = dev.type == "cpu" or lp.shape[0] > a.ctc_cpu_over
+            ldev = torch.device("cpu") if on_cpu else dev
+            per = ctc(lp.float().cpu() if on_cpu else lp, tg.to(ldev),
+                      torch.full((len(b),), lp.shape[0], dtype=torch.long).to(ldev), tl.to(ldev))
             w = wts[b].to(per.device)
-            loss = (per / tl.to(per.device).clamp(min=1) * w).sum() / w.sum()  # = CTCLoss 'mean' when all weights are 1
+            per = per.to(dev) if not on_cpu else per
+            loss = ((per / tl.to(per.device).clamp(min=1) * w).sum() / w.sum()).to(dev)  # = CTCLoss 'mean' when all weights are 1
             if a.conf_penalty:
                 loss = loss - a.conf_penalty * (-(lp.exp() * lp).sum(-1)).mean()
             if a.l2sp:
