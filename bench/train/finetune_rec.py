@@ -83,7 +83,7 @@ def loader(fn, batches, workers):
     class DS(tud.Dataset):
         def __len__(self): return len(batches)
         def __getitem__(self, k): return fn(batches[k])
-    return tud.DataLoader(DS(), batch_size=None, shuffle=False, num_workers=workers, pin_memory=True,
+    return tud.DataLoader(DS(), batch_size=None, shuffle=False, num_workers=workers, pin_memory=False,  # r8: CUDA illegal address raised from the pin-memory thread
                           persistent_workers=False, prefetch_factor=4 if workers else None)
 
 
@@ -251,7 +251,7 @@ def main():
     def stream(bl):
         if a.full:
             for b, x in zip(bl, loader(crops, bl, a.workers)):
-                yield b, x.to(dev, non_blocking=True)
+                yield b, x.to(dev)
         else:
             for b in bl:
                 yield b, batch(b)
