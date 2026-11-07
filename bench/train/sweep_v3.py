@@ -3,9 +3,8 @@
 For each alpha in {0.3, 0.4, ..., 0.8}: blend base and fine-tune (blend_onnx.py), then on devf:
   - single reads (onnxruntime) of all devf lines;
   - deployed numeric reads (Rust harness, NumB = blend, NumA/Indic reused from the base run);
-  - tau_class(single) fitted on calibB_s20k (the first 20,000 calibB crops; the final gate fits on all
-    of calibB); tau_class(deployed) = the rule-3 fallback (the candidate's single tau). Both are
-    declared here because a full calibB deployed run per alpha costs ~2 h of CPU.
+  - tau_class(single) and tau_class(deployed) fitted on calibB_s20k (the first 20,000 calibB crops; the
+    final gate fits on all of calibB), the deployed one from a deployed harness run (sweep v2).
 Keep alphas where, per language, devf deployed silent <= the baseline's and the devf false-alarm rate
 <= cap - 1 pp, and both neighbours (in the grid) meet the same conditions (so 0.3 and 0.8 are never chosen). Choose the highest Arabic
 exact on devf (single-configuration text); within 0.5 pp choose the lower alpha.
@@ -37,13 +36,16 @@ def calib_subset(d, n=20000):
     return "calibB_s20k"
 
 
-def evaluate(model, d, deployed_jsonl, cache, threads):
+def evaluate(model, d, deployed_jsonl, cache, threads, deployed_calib=None):
     cal = calib_subset(d)
     rows_c, rows_d = V.load_rows(d, cal), V.load_rows(d, "devf")
     tau_s = V.fit_tau(V.numeric_items_single(rows_c, V.reads_single(model, d, cal, threads, cache)))
     rd = V.reads_single(model, d, "devf", threads, cache)
     items_d = V.numeric_items_deployed(rows_d, deployed_jsonl)
-    tau_d = V.fit_tau([], fallback=tau_s)
+    # sweep v2: tau_class(deployed) fitted on calibB_s20k IN the deployed configuration (rule 3), as the
+    # gate does on all of calibB; v1 used only the rule-3 fallback (the single tau), which inverted the
+    # false-alarm comparison (devf showed the r1 blend raising false alarms; gateB voting showed it lowering them)
+    tau_d = V.fit_tau(V.numeric_items_deployed(rows_c, deployed_calib), fallback=tau_s) if deployed_calib else V.fit_tau([], fallback=tau_s)
     md, _ = V.numeric_metrics(items_d, tau_d)
     ms, _ = V.numeric_metrics(V.numeric_items_single(rows_d, rd), tau_s)
     tm, _ = V.text_metrics(rows_d, rd)
@@ -54,6 +56,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("base"); ap.add_argument("ft"); ap.add_argument("data"); ap.add_argument("out")
     ap.add_argument("--base-devf-deployed", required=True, help="deployed devf run of the BASELINE model")
+    ap.add_argument("--base-calib-deployed", default="/home/user/ic-models/deployed/runs/base_calibB.jsonl",
+                    help="deployed calibB run of the BASELINE model")
     ap.add_argument("--baseline", help="model the conditions compare to (default: BASE, the blend anchor)")
     ap.add_argument("--threads", type=int, default=3); ap.add_argument("--cache", default="/home/user/ic-models/reads")
     ap.add_argument("--alphas", default=",".join(map(str, ALPHAS)))
@@ -61,7 +65,15 @@ def main():
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     alphas = [float(x) for x in a.alphas.split(",")]
     baseline = a.baseline or a.base
-    base = evaluate(baseline, a.data, a.base_devf_deployed, a.cache, a.threads)
+    cal = calib_subset(a.data)
+    keep = {json.loads(l)["id"] for l in open(f"{a.data}/{cal}/labels.jsonl", encoding="utf-8")}
+    base_cal = out / "baseline.calibB_s20k.deployed.jsonl"
+    if not base_cal.exists():  # the baseline's deployed calibB run, restricted to the subset (same order)
+        with open(base_cal, "w", encoding="utf-8") as fo:
+            for line in open(a.base_calib_deployed, encoding="utf-8"):
+                if json.loads(line)["id"] in keep:
+                    fo.write(line)
+    base = evaluate(baseline, a.data, a.base_devf_deployed, a.cache, a.threads, str(base_cal))
     res = {"anchor": {"sha256": V.sha_file(a.base)}, "baseline": {"sha256": V.sha_file(baseline)},
            "ft": {"sha256": V.sha_file(a.ft)}, "alphas": {},
            "devf_manifest": V.SM.manifest_sha(a.data, "devf")}
@@ -76,7 +88,14 @@ def main():
                             "--numb", str(m), "--reuse", a.base_devf_deployed, "--out", str(part), "--threads", str(a.threads)],
                            check=True, stdout=subprocess.DEVNULL)
             part.replace(dj)
-        e = evaluate(str(m), a.data, str(dj), a.cache, a.threads)
+        dc = out / f"blend_a{al}.calibB_s20k.deployed.jsonl"
+        if not dc.exists():
+            part = dc.with_suffix(".part")
+            subprocess.run([HARNESS, "--labels", f"{a.data}/{cal}/labels.jsonl", "--kinds", "amount,date,serial",
+                            "--numb", str(m), "--reuse", str(base_cal), "--out", str(part), "--threads", str(a.threads)],
+                           check=True, stdout=subprocess.DEVNULL)
+            part.replace(dc)
+        e = evaluate(str(m), a.data, str(dj), a.cache, a.threads, str(dc))
         row = {"sha256": V.sha_file(m)}
         conds = True
         for L in ("ar", "en"):
