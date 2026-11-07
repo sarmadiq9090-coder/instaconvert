@@ -1,0 +1,128 @@
+{
+ "base": {
+  "ar": {
+   "app_0.90": {
+    "tau": 0.9,
+    "gate_silent": 399,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.5505
+   },
+   "tau_match_base": {
+    "tau": 0.89977,
+    "gate_silent": 400,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.5504
+   },
+   "tau_zero_devf": {
+    "tau": 0.9999,
+    "gate_silent": 0,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.8988
+   }
+  },
+  "en": {
+   "app_0.90": {
+    "tau": 0.9,
+    "gate_silent": 102,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.1546
+   },
+   "tau_match_base": {
+    "tau": 0.89821,
+    "gate_silent": 105,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.1528
+   },
+   "tau_zero_devf": {
+    "tau": 0.99868,
+    "gate_silent": 11,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.564
+   }
+  }
+ },
+ "r1w07": {
+  "ar": {
+   "app_0.90": {
+    "tau": 0.9,
+    "gate_silent": 670,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.2364
+   },
+   "tau_match_base": {
+    "tau": 0.9536,
+    "gate_silent": 550,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.2959
+   },
+   "tau_zero_devf": {
+    "tau": 0.99994,
+    "gate_silent": 22,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.8848
+   }
+  },
+  "en": {
+   "app_0.90": {
+    "tau": 0.9,
+    "gate_silent": 102,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.1549
+   },
+   "tau_match_base": {
+    "tau": 0.89821,
+    "gate_silent": 105,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.1531
+   },
+   "tau_zero_devf": {
+    "tau": 0.99868,
+    "gate_silent": 11,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.5641
+   }
+  }
+ },
+ "r6w06": {
+  "ar": {
+   "app_0.90": {
+    "tau": 0.9,
+    "gate_silent": 634,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.203
+   },
+   "tau_match_base": {
+    "tau": 0.95649,
+    "gate_silent": 527,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.2581
+   },
+   "tau_zero_devf": {
+    "tau": 0.99996,
+    "gate_silent": 24,
+    "gate_n": 7233,
+    "gate_flag_rate": 0.8919
+   }
+  },
+  "en": {
+   "app_0.90": {
+    "tau": 0.9,
+    "gate_silent": 102,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.1546
+   },
+   "tau_match_base": {
+    "tau": 0.90119,
+    "gate_silent": 100,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.1557
+   },
+   "tau_zero_devf": {
+    "tau": 0.99868,
+    "gate_silent": 11,
+    "gate_n": 7167,
+    "gate_flag_rate": 0.564
+   }
+  }
+ }
+}
