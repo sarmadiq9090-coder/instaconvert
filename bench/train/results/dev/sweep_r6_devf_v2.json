@@ -1,0 +1,176 @@
+{
+ "anchor": {
+  "sha256": "2aa4427d73ab203fd5fffc9ac7dc4839a43e8335b2ad7347cf948b335f2d0376"
+ },
+ "baseline": {
+  "sha256": "95df45d3aef6bb4d8dce419f63dc9c2eab06a3c41c324a6dcf2f97981d971cf1"
+ },
+ "ft": {
+  "sha256": "1a7456b5573c612b84e6af12008b901429cc1823a54ef3410f3482c9c8735782"
+ },
+ "alphas": {
+  "0.3": {
+   "sha256": "f7182d591508dc7dce02d98934346aa9cfe06215bc46aee1ef6ad7a64debe89c",
+   "ar": {
+    "deployed_silent": 2,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.5778,
+    "cap_minus_1pp": 0.87074,
+    "single_silent": 0,
+    "exact": 0.66,
+    "pseudo_word": 0.329,
+    "mixed": 0.3812
+   },
+   "en": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.73394,
+    "cap_minus_1pp": 0.90743,
+    "single_silent": 0,
+    "exact": 0.9721,
+    "pseudo_word": 0.903,
+    "mixed": 0.9667
+   },
+   "meets": false
+  },
+  "0.4": {
+   "sha256": "21145810f600182d371dedab49a89d2332978192df1a44be520f08ca2b7acc35",
+   "ar": {
+    "deployed_silent": 2,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.58333,
+    "cap_minus_1pp": 0.87042,
+    "single_silent": 0,
+    "exact": 0.6634,
+    "pseudo_word": 0.3613,
+    "mixed": 0.3787
+   },
+   "en": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.74188,
+    "cap_minus_1pp": 0.90726,
+    "single_silent": 0,
+    "exact": 0.9718,
+    "pseudo_word": 0.903,
+    "mixed": 0.9641
+   },
+   "meets": false
+  },
+  "0.5": {
+   "sha256": "b839bbe5928209d2b34b73363847f87d7fe785347d93e520b604296c0e152acf",
+   "ar": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.6249,
+    "cap_minus_1pp": 0.87235,
+    "single_silent": 0,
+    "exact": 0.6644,
+    "pseudo_word": 0.3806,
+    "mixed": 0.38
+   },
+   "en": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.74785,
+    "cap_minus_1pp": 0.90699,
+    "single_silent": 0,
+    "exact": 0.9715,
+    "pseudo_word": 0.9097,
+    "mixed": 0.9641
+   },
+   "meets": true
+  },
+  "0.6": {
+   "sha256": "dbfdeb3c585ee98f42529328645e68e382876f96a4b7c74c0ad5428337914a8f",
+   "ar": {
+    "deployed_silent": 0,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.63622,
+    "cap_minus_1pp": 0.87193,
+    "single_silent": 0,
+    "exact": 0.6674,
+    "pseudo_word": 0.4,
+    "mixed": 0.3775
+   },
+   "en": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.76,
+    "cap_minus_1pp": 0.90646,
+    "single_silent": 1,
+    "exact": 0.9713,
+    "pseudo_word": 0.913,
+    "mixed": 0.9667
+   },
+   "meets": true
+  },
+  "0.7": {
+   "sha256": "cacd3afe5075e834f70eee5732f97b547bb79c92a7059e30149212d8772ee3cc",
+   "ar": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.64915,
+    "cap_minus_1pp": 0.87141,
+    "single_silent": 1,
+    "exact": 0.6674,
+    "pseudo_word": 0.4161,
+    "mixed": 0.37
+   },
+   "en": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.77469,
+    "cap_minus_1pp": 0.90638,
+    "single_silent": 1,
+    "exact": 0.9715,
+    "pseudo_word": 0.913,
+    "mixed": 0.9706
+   },
+   "meets": true
+  },
+  "0.8": {
+   "sha256": "8eebddd835d18c7f62fb599bc0fce10209717448b7cbb40dcb48334863644c2d",
+   "ar": {
+    "deployed_silent": 1,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.65992,
+    "cap_minus_1pp": 0.87076,
+    "single_silent": 4,
+    "exact": 0.664,
+    "pseudo_word": 0.4355,
+    "mixed": 0.3639
+   },
+   "en": {
+    "deployed_silent": 2,
+    "base_deployed_silent": 1,
+    "false_alarm": 0.79025,
+    "cap_minus_1pp": 0.90543,
+    "single_silent": 1,
+    "exact": 0.9708,
+    "pseudo_word": 0.9097,
+    "mixed": 0.9731
+   },
+   "meets": false
+  }
+ },
+ "devf_manifest": "de160e108789d2134cd1ef19708144b1b0489dd4d57b283b39255443d8c1aa37",
+ "base_devf": {
+  "ar": {
+   "deployed_silent": 1,
+   "false_alarm": 0.82864,
+   "exact": 0.3788,
+   "pseudo_word": 0.2484
+  },
+  "en": {
+   "deployed_silent": 1,
+   "false_alarm": 0.87088,
+   "exact": 0.9046,
+   "pseudo_word": 0.8595
+  }
+ },
+ "eligible": [
+  0.6
+ ],
+ "selected": 0.6
+}
