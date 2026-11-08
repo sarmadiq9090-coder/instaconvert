@@ -268,6 +268,9 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
     let mut assumed = false;
     for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
         let rules = CurrencyRules::for_code(col.cur.as_deref());
+        // No minor unit (JPY), or one not used in practice (IQD fils): one separator before
+        // exactly three digits can only group thousands.
+        let whole = rules.decimals == 0 || CurrencyRules::whole_units_in_practice(col.cur.as_deref());
         let conv = convention(doc, t, col);
         let cells: Vec<_> = t
             .rows
@@ -285,14 +288,14 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
                 scales.push((i, a.money.scale));
                 continue;
             };
-            // The parser read ',' as grouping and '.' as decimal. A currency with no
-            // decimals makes "." grouping whatever the convention ("1.000" IQD ≠ 1).
+            // The parser read ',' as grouping and '.' as decimal. A currency written in
+            // whole units makes "." grouping whatever the convention ("1.000" IQD ≠ 1).
             let other_reading = match conv {
-                _ if rules.decimals == 0 && sep == '.' => true,
+                _ if whole && sep == '.' => true,
                 Convention::English => false,
                 Convention::Assumed => {
-                    // In a no-decimals currency (IQD) "," can only group: nothing assumed.
-                    assumed |= rules.decimals > 0;
+                    // In a whole-unit currency (IQD) "," can only group: nothing assumed.
+                    assumed |= !whole;
                     false
                 }
                 Convention::European => true,
@@ -643,7 +646,7 @@ mod tests {
     fn iraqi_whole_thousands_are_not_flagged() {
         let amounts = ["25,000", "1,500", "250,000", "75,000", "3,000", "12,000"];
         let note = vec![("t0".to_string(), "num_sep_default".to_string())];
-        // IQD has no decimals: "," can only group, nothing was assumed.
+        // IQD is written in whole dinars (fils are not in use): "," can only group, nothing was assumed.
         assert!(col(&amounts, Some("IQD")).is_empty());
         // Otherwise: no cell flag, one info note for the table (never open).
         assert_eq!(col(&amounts, None), note, "no currency: same default");
@@ -653,8 +656,12 @@ mod tests {
         let f = Numbers.run(&doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr)]));
         assert!(f.iter().all(|x| x.severity == model::Severity::Info && !x.is_open()));
         assert!(col(&["1,234", "35.13", "1,250,000"], Some("USD")).is_empty());
-        // "1.000" in a no-decimals currency is never one dinar.
+        // "1.000" in a whole-unit currency is never one dinar without a flag.
         assert_eq!(col(&["1.000"], Some("IQD")), vec![("t0/r0/a".into(), "num_sep_convention".into())]);
+        // ISO 4217 gives IQD 3 minor digits: fils written in full are clean, not flagged.
+        assert!(col(&["1,250,000.250", "12,500.000", "750"], Some("IQD")).is_empty());
+        // KWD really uses its fils: "1.500" reads both ways, so the table gets the info note.
+        assert_eq!(col(&["1.500"], Some("KWD")), note);
     }
 
     #[test]
