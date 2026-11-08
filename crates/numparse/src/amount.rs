@@ -2,7 +2,10 @@
 
 use model::Money;
 
+use model::Role;
+
 use crate::script::{DigitScript, digit_value, is_bidi_mark};
+use crate::side::{Side, SideMark, Sides, strip_mark};
 
 /// Same space set as tafket (NOT `char::is_whitespace`).
 const SPACES: [char; 7] = [' ', '\u{00A0}', '\u{2009}', '\u{202F}', '\t', '\r', '\n'];
@@ -17,8 +20,16 @@ pub enum Issue {
     AmbiguousSeparator,
     /// LRM/RLM/ALM or other invisible direction marks were removed.
     BidiMarks,
-    /// Sign given as trailing `-`, parentheses or Cr/Dr: read correctly, but worth a look.
+    /// Sign given as trailing `-` or parentheses: read correctly, but worth a look.
     UnusualSign,
+    /// A Dr/Cr (مدين/دائن) marker together with a minus sign or parentheses: which is meant?
+    SignConflict,
+    /// The other side's marker in a debit or credit column ("500 Cr" under Debit).
+    WrongSide,
+    /// A marker in a column where it has no meaning (or no column known).
+    SideUnknown,
+    /// A single-letter marker (`C`, `D`, «م», «د») that the column does not confirm.
+    UnconfirmedLetter,
     /// More fraction digits than the currency allows (IQD has none).
     TooManyDecimals,
 }
@@ -36,6 +47,8 @@ pub struct Amount {
     pub money: Money,
     pub script: DigitScript,
     pub issues: Vec<Issue>,
+    /// The debit/credit marker printed beside the amount, if any.
+    pub side: Option<SideMark>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +72,25 @@ impl CurrencyRules {
 /// Currency words and symbols that may sit beside an amount.
 const CURRENCY_TOKENS: &[&str] = &["IQD", "USD", "SAR", "AED", "KWD", "EUR", "د.ع", "دينار", "$", "€", "ر.س"];
 
+/// [`parse_amount_in`] with no column known: a Dr/Cr marker is read the signed way
+/// (Dr negative) and always reported ([`Issue::SideUnknown`]).
 pub fn parse_amount(raw: &str, rules: CurrencyRules) -> Result<Amount, AmountError> {
+    parse_amount_in(raw, rules, Sides::UNKNOWN)
+}
+
+fn strip_currency(s: &mut String) {
+    for t in CURRENCY_TOKENS {
+        if let Some(r) = s.strip_suffix(t) {
+            *s = r.to_string();
+        } else if let Some(r) = s.strip_prefix(t) {
+            *s = r.to_string();
+        }
+    }
+}
+
+/// An amount in a column: Dr/Cr, Debit/Credit, مدين/دائن (leading or trailing) and, when the
+/// column confirms them, `D`/`C`, «م»/«د», mapped by the column's role (see [`crate::side`]).
+pub fn parse_amount_in(raw: &str, rules: CurrencyRules, sides: Sides) -> Result<Amount, AmountError> {
     let mut issues = Vec::new();
     let mut s: String = String::with_capacity(raw.len());
     for c in raw.chars() {
@@ -75,31 +106,31 @@ pub fn parse_amount(raw: &str, rules: CurrencyRules) -> Result<Amount, AmountErr
     if s.is_empty() {
         return Err(AmountError::Empty);
     }
-    for t in CURRENCY_TOKENS {
-        if let Some(r) = s.strip_suffix(t) {
-            s = r.to_string();
-        } else if let Some(r) = s.strip_prefix(t) {
-            s = r.to_string();
-        }
+    strip_currency(&mut s);
+    // Side marker ("1,250.00Cr", "Dr500", "٣٤٥٫٥٠مدين"), then a currency on its other side.
+    let side = strip_mark(&s).map(|(rest, m)| {
+        s = rest;
+        m
+    });
+    if side.is_some() {
+        strip_currency(&mut s);
     }
     // Sign.
     let mut neg = false;
-    let upper = s.to_ascii_uppercase();
-    if upper.ends_with("DR") || upper.ends_with("CR") {
-        neg = upper.ends_with("DR");
-        s.truncate(s.len() - 2);
-        push(&mut issues, Issue::UnusualSign);
-    }
+    let mut explicit = false;
     if let Some(inner) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         neg = true;
+        explicit = true;
         s = inner.to_string();
         push(&mut issues, Issue::UnusualSign);
     }
     if let Some(r) = s.strip_prefix(['-', '\u{2212}']) {
         neg = !neg;
+        explicit = true;
         s = r.to_string();
     } else if let Some(r) = s.strip_suffix(['-', '\u{2212}']) {
         neg = !neg;
+        explicit = true;
         s = r.to_string();
         push(&mut issues, Issue::UnusualSign);
     } else if let Some(r) = s.strip_prefix('+') {
@@ -231,10 +262,30 @@ pub fn parse_amount(raw: &str, rules: CurrencyRules) -> Result<Amount, AmountErr
     for d in int_digits.iter().chain(frac_digits) {
         minor = minor * 10 + i128::from(*d);
     }
+    if let Some(m) = side {
+        if explicit {
+            push(&mut issues, Issue::SignConflict);
+        }
+        if m.letter && !sides.letters {
+            push(&mut issues, Issue::UnconfirmedLetter);
+        }
+        match (sides.role, m.side) {
+            // Debit and credit columns hold positive amounts: the marker only names the side.
+            (Some(Role::Debit), Side::Debit) | (Some(Role::Credit), Side::Credit) => {}
+            (Some(Role::Debit | Role::Credit), _) => push(&mut issues, Issue::WrongSide),
+            // balance = previous + credit − debit.
+            (Some(Role::Balance | Role::Amount), s) => neg ^= s == Side::Debit,
+            // No meaning here: read the signed way, and say so.
+            (_, s) => {
+                neg ^= s == Side::Debit;
+                push(&mut issues, Issue::SideUnknown);
+            }
+        }
+    }
     if neg {
         minor = -minor;
     }
-    Ok(Amount { money: Money::new(minor, frac_digits.len() as u8), script, issues })
+    Ok(Amount { money: Money::new(minor, frac_digits.len() as u8), script, issues, side })
 }
 
 /// A plain non-negative integer (serial numbers): digits only, one script.

@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use linkme::distributed_slice;
 use model::walk::{CellView, cells_with, display_text};
 use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
-use numparse::{AmountError, CurrencyRules, Issue, SepUse, parse_amount, separator_use};
+use numparse::{AmountError, ColumnMarks, CurrencyRules, Issue, SepUse, parse_amount, parse_amount_in, separator_use};
 
 pub struct Numbers;
 
@@ -192,8 +192,26 @@ static REASONS: &[Reason] = &[
     },
     Reason {
         key: "num_unusual_sign",
-        ar: "إشارة سالبة بصيغة غير معتادة (أقواس أو - في النهاية أو Cr/Dr)",
-        en: "Negative sign in an unusual form (parentheses, trailing -, or Cr/Dr)",
+        ar: "إشارة سالبة بصيغة غير معتادة (أقواس أو - في النهاية)",
+        en: "Negative sign in an unusual form (parentheses or a trailing -)",
+    },
+    Reason {
+        key: "num_sign_conflict",
+        ar: "في الخلية إشارة سالبة وعلامة مدين/دائن معًا؛ أيهما المقصود؟",
+        en: "The cell has both a minus sign and a Dr/Cr marker; which one is meant?",
+    },
+    Reason {
+        key: "num_wrong_side",
+        ar: "علامة الطرف الآخر في هذا العمود (دائن في عمود المدين أو العكس)؛ لم تُغيَّر الإشارة",
+        en: "The other side's marker in this column (Cr under Debit, or the reverse); the sign was not changed",
+    },
+    Reason {
+        key: "num_side_unknown", ar: "علامة مدين/دائن في عمود لا معنى لها فيه", en: "A Dr/Cr marker in a column where it has no meaning"
+    },
+    Reason {
+        key: "num_unconfirmed_letter",
+        ar: "حرف مفرد بجانب الرقم قد يعني مدين أو دائن، ولا يؤكد ذلك عنوان العمود ولا بقية خلاياه",
+        en: "A single letter beside the number may mean debit or credit, but neither the header nor the other cells confirm it",
     },
     Reason { key: "num_too_many_decimals", ar: "كسور عشرية لا تستعملها هذه العملة", en: "Decimals this currency does not use" },
     Reason {
@@ -356,6 +374,8 @@ impl Check for Numbers {
         let mut out = Vec::new();
         let roles = [Role::Amount, Role::Debit, Role::Credit, Role::Balance];
         let mut sparse: BTreeMap<(&str, &str), (usize, usize, String)> = BTreeMap::new();
+        // Dr/Cr markers per column: its header and cells confirm single letters (D/C, م/د).
+        let mut marks: BTreeMap<(&str, &str), ColumnMarks> = BTreeMap::new();
         for v in cells_with(&doc.tables, &roles) {
             let raw = v.cell.raw.trim();
             let f = |reason: &str| Flag::new("numbers", reason).at(&v.cref()).crop(v.cell.crop_ref.as_ref()).arg("raw", &v.cell.raw);
@@ -375,7 +395,11 @@ impl Check for Numbers {
                 }
                 continue;
             }
-            match parse_amount(raw, CurrencyRules::for_code(v.column.cur.as_deref())) {
+            let cm = marks.entry((v.table.id.as_str(), v.column.key.as_str())).or_insert_with(|| {
+                let raws = v.table.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&v.column.key)).map(|c| c.raw.as_str());
+                ColumnMarks::scan(v.column.header.as_deref(), raws)
+            });
+            match parse_amount_in(raw, CurrencyRules::for_code(v.column.cur.as_deref()), cm.sides(v.column.role, raw)) {
                 Err(AmountError::TooLarge) => out.push(f("num_too_large")),
                 Err(_) => out.push(f("num_unparsed")),
                 Ok(a) => {
@@ -388,6 +412,10 @@ impl Check for Numbers {
                             Issue::AmbiguousSeparator => "num_ambiguous_sep",
                             Issue::BidiMarks => "num_bidi_marks",
                             Issue::UnusualSign => "num_unusual_sign",
+                            Issue::SignConflict => "num_sign_conflict",
+                            Issue::WrongSide => "num_wrong_side",
+                            Issue::SideUnknown => "num_side_unknown",
+                            Issue::UnconfirmedLetter => "num_unconfirmed_letter",
                             Issue::TooManyDecimals => "num_too_many_decimals",
                         };
                         out.push(f(key));
@@ -689,5 +717,44 @@ mod tests {
         assert_eq!(more.severity, model::Severity::Warn, "an extra digit is a warning");
         // Mixed columns without a clear majority are left alone.
         assert!(col(&["12.50", "34.1", "7.25", "1.0"], None).iter().all(|x| x.1 != "num_decimals_differ"));
+    }
+
+    /// Cell flags of one money column, as (reason, row).
+    fn marker_flags(role: Role, header: Option<&str>, rows: &[&'static str]) -> Vec<(String, String)> {
+        let rr: Vec<[&str; 1]> = rows.iter().map(|r| [*r]).collect();
+        let rr: Vec<&[&str]> = rr.iter().map(|r| &r[..]).collect();
+        let mut t = table("t0", Shape::NoTotal, &[("c", role)], &rr);
+        t.columns[0].header = header.map(String::from);
+        Numbers
+            .run(&doc(vec![t]))
+            .into_iter()
+            .filter(|f| f.cell.as_deref().is_some_and(|c| c.contains("/r")))
+            .map(|f| (f.reason, f.cell.unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn dr_cr_markers_are_parsed_not_flagged() {
+        assert!(marker_flags(Role::Balance, None, &["1,250.00 Cr", "300.00 Dr", "Cr 75.00", "\u{200F}٣٤٥٫٥٠ مدين"]).iter().all(|f| f.0 == "num_bidi_marks"));
+        assert!(marker_flags(Role::Debit, None, &["500 Dr", "Dr 20", "٥٠٠ مدين"]).is_empty());
+        assert!(marker_flags(Role::Credit, Some("Credit"), &["500", "٥٠٠ دائن", "1,000.00 CR"]).is_empty());
+    }
+
+    #[test]
+    fn dr_cr_questions_are_flagged() {
+        assert_eq!(marker_flags(Role::Debit, None, &["500 Dr", "300 Cr"]), vec![("num_wrong_side".into(), "t0/r1/c".into())]);
+        assert_eq!(marker_flags(Role::Balance, None, &["-500 Cr", "300"]), vec![("num_sign_conflict".into(), "t0/r0/c".into())]);
+    }
+
+    #[test]
+    fn single_letters_need_the_column_to_confirm_them() {
+        // A stray letter in a column of plain amounts.
+        assert_eq!(marker_flags(Role::Balance, None, &["100", "200", "300 C", "400"]), vec![("num_unconfirmed_letter".into(), "t0/r2/c".into())]);
+        // A D/C column, a header naming the family, Arabic letters beside an Arabic word marker.
+        assert!(marker_flags(Role::Balance, None, &["100 C", "50 D", "300 C"]).is_empty());
+        assert!(marker_flags(Role::Balance, Some("Balance (Dr/Cr)"), &["100", "200", "300 C"]).is_empty());
+        assert!(marker_flags(Role::Balance, None, &["١٠٠ دائن", "٢٠٠ م", "٣٠٠"]).is_empty());
+        // The other family does not confirm.
+        assert_eq!(marker_flags(Role::Balance, Some("الرصيد (مدين/دائن)"), &["100", "200", "300 C"]).len(), 1);
     }
 }
