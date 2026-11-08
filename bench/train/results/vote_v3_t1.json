@@ -1,0 +1,279 @@
+{
+ "rules": "v3",
+ "sets": {
+  "calibB": "d97c8f97f05c2fb017db9e7b3f332eaa25f74ed902e2eee284be69d4cc9fcff3",
+  "gateB_num": "64776fe68671cfc21998e56f0489a0de633574f79241211687ae5ff2587b6d6f"
+ },
+ "groups": {
+  "G1_r1w": {
+   "tau": {
+    "ar-Indic": 0.9784343109855652,
+    "en-Western": 0.999917672706604,
+    "ar-Western": 0.9999373422393799,
+    "en-Indic": 0.9683399663696289
+   },
+   "voters": [],
+   "files": [
+    "/home/user/ic-models/deployed/runs/r1w07_calibB.jsonl",
+    "/home/user/ic-models/deployed/runs/r1w07_gateB_num.jsonl"
+   ],
+   "ar": {
+    "n": 20189,
+    "accuracy": 0.61504,
+    "flag_rate": 0.83892,
+    "false_alarm_rate": 0.7381,
+    "silent": 0,
+    "silent_cp_upper": 0.0001484,
+    "pass": true
+   },
+   "en": {
+    "n": 20411,
+    "accuracy": 0.79369,
+    "flag_rate": 0.72069,
+    "false_alarm_rate": 0.64809,
+    "silent": 0,
+    "silent_cp_upper": 0.0001468,
+    "pass": true
+   },
+   "accept": true,
+   "silent_items": []
+  },
+  "G4_r1w+t1": {
+   "tau": {
+    "en-Western": 0.990357,
+    "ar-Indic": 0.800001011920929,
+    "en-Indic": 0.7786270000000001,
+    "ar-Western": 0.9025269017944336
+   },
+   "voters": [
+    "/home/user/ic-models/out_t1/ar5_t1.onnx"
+   ],
+   "files": [
+    "/home/user/ic-models/deployed/runs/r1w07_calibB.jsonl",
+    "/home/user/ic-models/deployed/runs/r1w07_gateB_num.jsonl"
+   ],
+   "ar": {
+    "n": 20189,
+    "accuracy": 0.61504,
+    "flag_rate": 0.58943,
+    "false_alarm_rate": 0.33277,
+    "silent": 4,
+    "silent_cp_upper": 0.0004533,
+    "pass": false
+   },
+   "en": {
+    "n": 20411,
+    "accuracy": 0.79369,
+    "flag_rate": 0.61408,
+    "false_alarm_rate": 0.51377,
+    "silent": 0,
+    "silent_cp_upper": 0.0001468,
+    "pass": true
+   },
+   "accept": false,
+   "silent_items": [
+    {
+     "id": "gateB_num-0009883",
+     "sha": "18978e19f5da14c0090d1d38585ee34cf7b3f63f04e1265b25da6d204ad49c25",
+     "lang": "ar",
+     "kind": "serial",
+     "truth": "4",
+     "read": "1",
+     "conf": 0.9921829104423523,
+     "cls": "ar-Western",
+     "voters": {
+      "num_a": "1",
+      "num_b": "1",
+      "ar5_t1": "1"
+     }
+    },
+    {
+     "id": "gateB_num-0021090",
+     "sha": "205224cd064ebc9eec86835386b12b16e088e5acfa9885c4a4d3c68f635f2b34",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "٣٫١٠٧",
+     "read": "٣٬١٠٧",
+     "conf": 0.9408071041107178,
+     "cls": "ar-Indic",
+     "voters": {
+      "indic_a": "٣٬١٠٧",
+      "indic_b": "٣٬١٠٧",
+      "ar5_t1": "٣,١٠٧"
+     }
+    },
+    {
+     "id": "gateB_num-0029003",
+     "sha": "ee65d42b3f85ba7cae1a75096eb7947f01bbdca72c699540f180e0d0d7a2beed",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "٧٬٠١٤٫٧٢٥",
+     "read": "٧٬٠١٤٬٧٢٥",
+     "conf": 0.8660964965820312,
+     "cls": "ar-Indic",
+     "voters": {
+      "indic_a": "٧٬٠١٤٬٧٢٥",
+      "indic_b": "٧٬٠١٤٬٧٢٥",
+      "ar5_t1": "٧,٠١٤,٧٢٥"
+     }
+    },
+    {
+     "id": "gateB_num-0033667",
+     "sha": "646cdb1b386a11efe6405aea6bb7225c9aa3fa90ed715029c4d03e7068e32bc9",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "٨.٤٣",
+     "read": "٨٠٤٣",
+     "conf": 0.8366004824638367,
+     "cls": "ar-Indic",
+     "voters": {
+      "indic_a": "٨٠٤٣",
+      "indic_b": "٨٠٤٣",
+      "ar5_t1": "٨٠٤٣"
+     }
+    }
+   ]
+  },
+  "G5_base+t1": {
+   "tau": {
+    "ar-Western": 0.530365,
+    "en-Western": 0.990357,
+    "ar-Indic": 0.800001011920929,
+    "en-Indic": 0.7786270000000001
+   },
+   "voters": [
+    "/home/user/ic-models/out_t1/ar5_t1.onnx"
+   ],
+   "files": [
+    "/home/user/ic-models/deployed/runs/base_calibB.jsonl",
+    "/home/user/ic-models/deployed/runs/base_gateB_num.jsonl"
+   ],
+   "ar": {
+    "n": 20189,
+    "accuracy": 0.59849,
+    "flag_rate": 0.52747,
+    "false_alarm_rate": 0.21104,
+    "silent": 7,
+    "silent_cp_upper": 0.0006512,
+    "pass": false
+   },
+   "en": {
+    "n": 20411,
+    "accuracy": 0.75543,
+    "flag_rate": 0.67836,
+    "false_alarm_rate": 0.57423,
+    "silent": 0,
+    "silent_cp_upper": 0.0001468,
+    "pass": true
+   },
+   "accept": false,
+   "silent_items": [
+    {
+     "id": "gateB_num-0007617",
+     "sha": "48bf136a54a9cf3828dc3f7e8ccc276e9441753b67f7f7241d436e06d29af861",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "50,447",
+     "read": "50.447",
+     "conf": 0.9027169346809387,
+     "cls": "ar-Western",
+     "voters": {
+      "num_a": "50.447",
+      "num_b": "50.447",
+      "ar5_t1": "50.447"
+     }
+    },
+    {
+     "id": "gateB_num-0009883",
+     "sha": "18978e19f5da14c0090d1d38585ee34cf7b3f63f04e1265b25da6d204ad49c25",
+     "lang": "ar",
+     "kind": "serial",
+     "truth": "4",
+     "read": "1",
+     "conf": 0.9905170798301697,
+     "cls": "ar-Western",
+     "voters": {
+      "num_a": "1",
+      "num_b": "1",
+      "ar5_t1": "1"
+     }
+    },
+    {
+     "id": "gateB_num-0021090",
+     "sha": "205224cd064ebc9eec86835386b12b16e088e5acfa9885c4a4d3c68f635f2b34",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "٣٫١٠٧",
+     "read": "٣٬١٠٧",
+     "conf": 0.9408071041107178,
+     "cls": "ar-Indic",
+     "voters": {
+      "indic_a": "٣٬١٠٧",
+      "indic_b": "٣٬١٠٧",
+      "ar5_t1": "٣,١٠٧"
+     }
+    },
+    {
+     "id": "gateB_num-0021862",
+     "sha": "bb3df5ee22eec5fc16ce1494f0dfe0b44c226077b4e25ea00e53643021309156",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "53,867",
+     "read": "53.867",
+     "conf": 0.541752,
+     "cls": "ar-Western",
+     "voters": {
+      "num_a": "53.867",
+      "num_b": "53.867",
+      "ar5_t1": "53.867"
+     }
+    },
+    {
+     "id": "gateB_num-0029003",
+     "sha": "ee65d42b3f85ba7cae1a75096eb7947f01bbdca72c699540f180e0d0d7a2beed",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "٧٬٠١٤٫٧٢٥",
+     "read": "٧٬٠١٤٬٧٢٥",
+     "conf": 0.8660964965820312,
+     "cls": "ar-Indic",
+     "voters": {
+      "indic_a": "٧٬٠١٤٬٧٢٥",
+      "indic_b": "٧٬٠١٤٬٧٢٥",
+      "ar5_t1": "٧,٠١٤,٧٢٥"
+     }
+    },
+    {
+     "id": "gateB_num-0029549",
+     "sha": "808531b4fe4ec66b95985353366248aa8d0fcb693850a6af3de401665de265a8",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "2,681",
+     "read": "2.681",
+     "conf": 0.9486748576164246,
+     "cls": "ar-Western",
+     "voters": {
+      "num_a": "2.681",
+      "num_b": "2.681",
+      "ar5_t1": "2.681"
+     }
+    },
+    {
+     "id": "gateB_num-0033667",
+     "sha": "646cdb1b386a11efe6405aea6bb7225c9aa3fa90ed715029c4d03e7068e32bc9",
+     "lang": "ar",
+     "kind": "amount",
+     "truth": "٨.٤٣",
+     "read": "٨٠٤٣",
+     "conf": 0.8366004824638367,
+     "cls": "ar-Indic",
+     "voters": {
+      "indic_a": "٨٠٤٣",
+      "indic_b": "٨٠٤٣",
+      "ar5_t1": "٨٠٤٣"
+     }
+    }
+   ]
+  }
+ }
+}
