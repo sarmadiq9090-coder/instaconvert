@@ -205,7 +205,7 @@ fn a_fixed_word_is_shaded_in_the_text() {
         exporter_docx::Docx.export(&d, &ExportOpts { lang: Lang::Ar, review, images: None }, &mut out).unwrap();
         let s = part(&out, "word/document.xml");
         let (body, rev) = s.split_once(&model::walk::t("exp_review", Lang::Ar)).unwrap();
-        assert!(body.contains(">150 <"), "the other 150 stays: {body}");
+        assert!(body.contains(">150<"), "the other 150 stays, a run of its own: {body}");
         assert!(body.contains(r#"w:fill="D9F2EF"/></w:rPr><w:t xml:space="preserve">160<"#), "{body}");
         assert!(rev.contains(">150<") && rev.contains(">160<"), "{rev}");
         assert!(rev.contains("كلمة في الصفحة "), "the digit is a run of its own: {rev}");
