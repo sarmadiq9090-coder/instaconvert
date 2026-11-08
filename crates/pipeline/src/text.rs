@@ -26,18 +26,8 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use model::TextChar;
+use ocr_common::bidi::{is_mark, is_rtl_char, logical};
 use unicode_normalization::UnicodeNormalization;
-
-fn is_rtl_char(c: char) -> bool {
-    matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
-        && !matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' | '\u{066A}'..='\u{066C}' | '\u{060C}' | '\u{0600}'..='\u{0605}')
-        && !is_mark(c)
-}
-
-/// Arabic combining marks (harakat, shadda, sukun, superscript alef, Quranic marks).
-fn is_mark(c: char) -> bool {
-    matches!(c, '\u{0610}'..='\u{061A}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06DC}' | '\u{06DF}'..='\u{06E4}' | '\u{06E7}' | '\u{06E8}' | '\u{06EA}'..='\u{06ED}' | '\u{08D3}'..='\u{08FF}')
-}
 
 /// Characters stored as shapes or ligatures that are folded to what they stand for.
 fn is_presentation_form(c: char) -> bool {
@@ -54,42 +44,6 @@ fn unshape(c: char, out: &mut String) {
         out.extend(c.to_string().nfkc().filter(|ch| *ch != ' '));
     } else {
         out.push(c);
-    }
-}
-
-/// Bidirectional character types (UAX #9), only those a text line needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Bidi {
-    /// Strong right-to-left (Arabic letters: R and AL).
-    R,
-    /// Strong left-to-right.
-    L,
-    /// European (Western) digits.
-    En,
-    /// Arabic-Indic digits and the Arabic decimal and thousands separators.
-    An,
-    /// Separators inside a number: , . / : and the Arabic comma.
-    Cs,
-    /// Plus and minus.
-    Es,
-    /// Percent, currency and other number terminators.
-    Et,
-    Ws,
-    /// Other neutrals (brackets, quotes, punctuation).
-    On,
-}
-
-fn bidi(c: char) -> Bidi {
-    match c {
-        '0'..='9' | '\u{06F0}'..='\u{06F9}' => Bidi::En,
-        '\u{0660}'..='\u{0669}' | '\u{066B}' | '\u{066C}' | '\u{0600}'..='\u{0605}' => Bidi::An,
-        ',' | '.' | '/' | ':' | '\u{060C}' | '\u{00A0}' | '\u{202F}' => Bidi::Cs,
-        '+' | '-' | '\u{2212}' => Bidi::Es,
-        '#' | '$' | '%' | '\u{00A2}'..='\u{00A5}' | '\u{00B0}' | '\u{00B1}' | '\u{066A}' | '\u{2030}' | '\u{2031}' | '\u{20A0}'..='\u{20CF}' => Bidi::Et,
-        c if c.is_whitespace() => Bidi::Ws,
-        c if is_rtl_char(c) => Bidi::R,
-        c if c.is_alphabetic() => Bidi::L,
-        _ => Bidi::On,
     }
 }
 
@@ -266,99 +220,6 @@ fn line_text(l: &[&TextChar]) -> String {
         seq.pop();
     }
     logical(seq).concat()
-}
-
-/// The first character's type of a unit (a unit is one glyph: its characters share a type).
-fn unit_type(u: &str) -> Bidi {
-    u.chars().next().map_or(Bidi::On, bidi)
-}
-
-/// Units in visual order → logical order. Left-to-right lines are returned as they are.
-fn logical(mut seq: Vec<String>) -> Vec<String> {
-    let mut t: Vec<Bidi> = seq.iter().map(|u| unit_type(u)).collect();
-    if !t.contains(&Bidi::R) {
-        return seq;
-    }
-    let n = t.len();
-    let strong = |t: &[Bidi], i: usize, step: isize| -> Option<Bidi> {
-        let mut k = i as isize + step;
-        while k >= 0 && (k as usize) < t.len() {
-            if matches!(t[k as usize], Bidi::R | Bidi::L) {
-                return Some(t[k as usize]);
-            }
-            k += step;
-        }
-        None
-    };
-    // W2: a number after Arabic text is an Arabic number. In visual order a number inside a
-    // Latin run has that run on its left; otherwise the text before it is on its right.
-    let base = t.clone();
-    for i in 0..n {
-        if t[i] == Bidi::En && strong(&base, i, -1) != Some(Bidi::L) && strong(&base, i, 1) == Some(Bidi::R) {
-            t[i] = Bidi::An;
-        }
-    }
-    // W4: one separator between two numbers of the same kind joins them.
-    for i in 1..n.saturating_sub(1) {
-        let (a, b) = (t[i - 1], t[i + 1]);
-        if a == b && ((t[i] == Bidi::Cs && matches!(a, Bidi::En | Bidi::An)) || (t[i] == Bidi::Es && a == Bidi::En)) {
-            t[i] = a;
-        }
-    }
-    // W5: terminators next to European digits belong to the number.
-    for i in 0..n {
-        if t[i] != Bidi::Et {
-            continue;
-        }
-        let j = (i..n).find(|&k| t[k] != Bidi::Et).unwrap_or(n);
-        let touches = (i > 0 && t[i - 1] == Bidi::En) || (j < n && t[j] == Bidi::En);
-        if touches {
-            t[i..j].fill(Bidi::En);
-        }
-    }
-    // W6: separators left over are neutral. W7: European digits inside a Latin run are Latin.
-    for i in 0..n {
-        if matches!(t[i], Bidi::Cs | Bidi::Es | Bidi::Et) {
-            t[i] = Bidi::On;
-        }
-    }
-    let after_w6 = t.clone();
-    for i in 0..n {
-        if t[i] == Bidi::En && strong(&after_w6, i, -1) == Some(Bidi::L) {
-            t[i] = Bidi::L;
-        }
-    }
-    // N1/N2: neutrals between two Latin units are Latin; any other neutral takes the paragraph's
-    // direction. Numbers count as right-to-left here, and so do both ends of the line.
-    let dir = |b: Bidi| if b == Bidi::L { Bidi::L } else { Bidi::R };
-    let mut i = 0;
-    while i < n {
-        if !matches!(t[i], Bidi::Ws | Bidi::On) {
-            i += 1;
-            continue;
-        }
-        let j = (i..n).find(|&k| !matches!(t[k], Bidi::Ws | Bidi::On)).unwrap_or(n);
-        let left = if i > 0 { dir(t[i - 1]) } else { Bidi::R };
-        let right = if j < n { dir(t[j]) } else { Bidi::R };
-        let d = if left == Bidi::L && right == Bidi::L { Bidi::L } else { Bidi::R };
-        t[i..j].fill(d);
-        i = j;
-    }
-    // Levels: right-to-left 1, everything else 2. Reverse the runs at level 2, then the whole
-    // line (L2): that turns visual order back into logical.
-    let level2: Vec<bool> = t.iter().map(|b| *b != Bidi::R).collect();
-    let mut i = 0;
-    while i < n {
-        if !level2[i] {
-            i += 1;
-            continue;
-        }
-        let j = (i..n).find(|&k| !level2[k]).unwrap_or(n);
-        seq[i..j].reverse();
-        i = j;
-    }
-    seq.reverse();
-    seq
 }
 
 #[cfg(test)]

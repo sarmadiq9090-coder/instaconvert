@@ -15,8 +15,8 @@ use std::sync::OnceLock;
 use linkme::distributed_slice;
 use model::{CellJob, Digits, ENGINES, Engine, Gray, Hints, PageInput, Placement, Read, ReadSink, Role, Slot};
 use ocr_common::{
-    Crop, DChar, Decoded, Pool, crop, ctc_decode, digit_shaped, fine_spans, ink_count, ink_height, number_tokens, numeric_char, read_together, resize,
-    small_marks, sub_crop, tight_rows, visual_to_logical, word_spans,
+    Crop, DChar, Decoded, Pool, bidi, crop, ctc_decode, digit_shaped, fine_spans, ink_count, ink_height, number_tokens, numeric_char, read_together, resize,
+    small_marks, sub_crop, tight_rows, word_spans,
 };
 use ort::value::TensorRef;
 
@@ -78,6 +78,12 @@ impl Rec {
     /// Also returns the crop pixels per model frame: a character at frame `f` lies at about
     /// x = (f + 0.5) × that.
     fn recognise_located(&self, c: &Crop, allowed: &dyn Fn(char) -> bool) -> Result<(Decoded, f32), String> {
+        let f = self.frames(c)?;
+        Ok((self.decode(&f, allowed)?, f.px_per_frame))
+    }
+
+    /// One model run on a crop: its class scores per frame.
+    fn frames(&self, c: &Crop) -> Result<Frames, String> {
         let dict = self.dict()?;
         let nw = ((c.w as f32 * H as f32 / c.h as f32).ceil() as u32).clamp(8, MAX_W);
         let w = nw.div_ceil(BUCKET) * BUCKET;
@@ -107,10 +113,25 @@ impl Rec {
         }
         // PP-OCR exports end in softmax; normalise only if they do not.
         let needs_softmax = probs.iter().take(cls).any(|v| *v < 0.0) || (probs.iter().take(cls).sum::<f32>() - 1.0).abs() > 0.01;
-        let vocab = |i: usize| dict.get(i).copied().flatten();
         let px_per_frame = w as f32 / t.max(1) as f32 * c.w as f32 / nw as f32;
-        Ok((ctc_decode(&probs, t, cls, 0, &vocab, allowed, needs_softmax), px_per_frame))
+        Ok(Frames { probs, t, cls, needs_softmax, px_per_frame })
     }
+
+    /// Greedy CTC on a run's scores, `allowed` masking the decision.
+    fn decode(&self, f: &Frames, allowed: &dyn Fn(char) -> bool) -> Result<Decoded, String> {
+        let dict = self.dict()?;
+        let vocab = |i: usize| dict.get(i).copied().flatten();
+        Ok(ctc_decode(&f.probs, f.t, f.cls, 0, &vocab, allowed, f.needs_softmax))
+    }
+}
+
+/// A model's scores on one crop (`t` frames × `cls` classes).
+struct Frames {
+    probs: Vec<f32>,
+    t: usize,
+    cls: usize,
+    needs_softmax: bool,
+    px_per_frame: f32,
 }
 
 pub static V6_SMALL: Rec = Rec::new("ppocr-v6-small-rec", "ppocr-v6s@rapidocr-3.10.0");
@@ -154,21 +175,101 @@ fn read_one(rec: &Rec, usage: Use, c: Option<Crop>) -> Read {
     if matches!(usage, Use::Text) && rec.tag == V5_AR.tag {
         return read_v5_text(&c);
     }
-    let r = match usage {
-        Use::Number => rec.recognise(&c, &numeric_char),
-        Use::Date => rec.recognise(&c, &date_char),
-        Use::Text => rec.recognise(&c, &|_| true),
+    let Ok(f) = rec.frames(&c) else {
+        return Read { reader: rec.tag.into(), raw: String::new(), p_min: 0.0, alts: vec![] };
     };
-    match r {
-        Ok(d) => {
-            let (raw, alts) = match usage {
-                Use::Number | Use::Date => (d.text().trim().to_string(), d.alts(K_ALTS).into_iter().map(|s| s.trim().to_string()).collect()),
-                Use::Text => (visual_to_logical(&d.text()), vec![]),
-            };
-            Read { reader: rec.tag.into(), raw, p_min: d.p_min, alts }
+    let decode = |allowed: &dyn Fn(char) -> bool| rec.decode(&f, allowed);
+    let r = match usage {
+        Use::Number => decode(&numeric_char).and_then(|strict| Ok(number_read(rec.tag, &strict, &decode(&number_or_letter)?))),
+        Use::Date => decode(&date_char).map(|d| Read {
+            reader: rec.tag.into(),
+            raw: d.text().trim().to_string(),
+            p_min: d.p_min,
+            alts: d.alts(K_ALTS).into_iter().map(|s| s.trim().to_string()).collect(),
+        }),
+        Use::Text => decode(&|_| true).map(|d| text_read(rec.tag, &d)),
+    };
+    r.unwrap_or_else(|_| Read { reader: rec.tag.into(), raw: String::new(), p_min: 0.0, alts: vec![] })
+}
+
+/// A line or cell as the recogniser emitted it (left to right) → its text read.
+fn text_read(reader: &str, d: &Decoded) -> Read {
+    ordered_read(reader.into(), &d.text(), d.p_min, vec![])
+}
+
+/// A line as read (visual order) → a read in logical order. A line the drawing does not settle
+/// (more than one typed text draws it, or none does) is in doubt, below `pipeline::TAU_TEXT`,
+/// with the other typed texts as alternatives: which one was typed is not guessed.
+fn ordered_read(reader: String, visual: &str, p_min: f32, mut alts: Vec<String>) -> Read {
+    let o = bidi::ocr_logical(visual);
+    let p_min = if o.settled { p_min } else { p_min.min(WORD_UNSETTLED) };
+    for other in o.others {
+        if other != o.text && !alts.contains(&other) {
+            alts.push(other);
         }
-        Err(_) => Read { reader: rec.tag.into(), raw: String::new(), p_min: 0.0, alts: vec![] },
     }
+    Read { reader, raw: o.text, p_min, alts }
+}
+
+/// Sign markers printed beside an amount: Dr/Cr (Dr = negative, `numparse`) and مدين/دائن.
+const MARKERS: [&str; 8] = ["Dr", "DR", "dr", "Cr", "CR", "cr", "مدين", "دائن"];
+
+/// Currency words printed beside an amount: they do not change it, and a number read leaves them out.
+const CURRENCIES: [&str; 18] =
+    ["IQD", "USD", "EUR", "GBP", "SAR", "AED", "KWD", "BHD", "OMR", "QAR", "JOD", "EGP", "TRY", "د.ع", "دينار", "ر.س", "درهم", "ريال"];
+
+/// A number read's mask with any letter.
+fn number_or_letter(c: char) -> bool {
+    numeric_char(c) || c.is_alphabetic()
+}
+
+/// `s` without currency words at its ends.
+fn strip_currencies(s: &str) -> &str {
+    let mut s = s.trim();
+    loop {
+        let before = s;
+        for c in CURRENCIES {
+            s = s.strip_prefix(c).unwrap_or(s).trim();
+            s = s.strip_suffix(c).unwrap_or(s).trim();
+        }
+        if s == before {
+            return s;
+        }
+    }
+}
+
+/// A number read: digits and separators (`strict`), unless the read that may also emit letters
+/// (`lettered`) has one whole sign marker at one end of the number (currency words apart): the
+/// marker decides the sign, so it is kept, and that read is the number, in logical order.
+/// Currency words alone leave the strict read as it is. Other letters are not kept, but the strict
+/// read is in doubt by as much as they were likely: a mask must not hide what is printed.
+fn number_read(reader: &str, strict: &Decoded, lettered: &Decoded) -> Read {
+    let trimmed = |v: Vec<String>| v.into_iter().map(|s| s.trim().to_string()).collect::<Vec<_>>();
+    let read = Read { reader: reader.into(), raw: strict.text().trim().to_string(), p_min: strict.p_min, alts: trimmed(strict.alts(K_ALTS)) };
+    if !lettered.chars.iter().any(|d| d.ch.is_alphabetic()) {
+        return read;
+    }
+    let o = bidi::ocr_logical(&lettered.text());
+    let bare = |s: &str| !s.chars().any(char::is_alphabetic) && s.chars().any(ocr_common::is_digit);
+    let number = strip_currencies(&o.text);
+    let marker =
+        MARKERS.iter().any(|m| number.strip_suffix(m).is_some_and(|r| bare(r.trim_end())) || number.strip_prefix(m).is_some_and(|r| bare(r.trim_start())));
+    if marker {
+        let mut alts: Vec<String> = Vec::new();
+        for a in lettered.alts(K_ALTS) {
+            let a = bidi::ocr_logical(&a).text;
+            if a != o.text && !alts.contains(&a) {
+                alts.push(a);
+            }
+        }
+        // A typed text the drawing does not settle is a doubt about the number (`ordered_read`).
+        return ordered_read(reader.into(), &lettered.text(), lettered.p_min, alts);
+    }
+    if bare(number) {
+        return read;
+    }
+    let likely = lettered.chars.iter().filter(|d| d.ch.is_alphabetic()).map(|d| d.p).fold(0.0f32, f32::max);
+    Read { p_min: read.p_min.min(1.0 - likely), ..read }
 }
 
 /// The Text reader on one line or cell: v5-ar reads it whole; what it has not really read in an
@@ -178,9 +279,13 @@ fn read_v5_text(c: &Crop) -> Read {
     let Ok((d, px_per_frame)) = V5_AR.recognise_located(c, &|_| true) else {
         return Read { reader: V5_AR.tag.into(), raw: String::new(), p_min: 0.0, alts: vec![] };
     };
-    let read = Read { reader: V5_AR.tag.into(), raw: visual_to_logical(&d.text()), p_min: d.p_min, alts: vec![] };
+    let read = text_read(V5_AR.tag, &d);
     if has_arabic_letter(&read.raw) {
-        return splice_spans(c, &d, px_per_frame).unwrap_or_else(|| Read { p_min: kept_confidence(c, &d, px_per_frame, &[]), ..read });
+        let unsettled = read.p_min < d.p_min;
+        return splice_spans(c, &d, px_per_frame).unwrap_or_else(|| {
+            let p = kept_confidence(c, &d, px_per_frame, &[]);
+            Read { p_min: if unsettled { p.min(WORD_UNSETTLED) } else { p }, ..read }
+        });
     }
     if !has_arabic_script(&read.raw) && V6_SMALL.available() {
         let latin = read_one(&V6_SMALL, Use::Text, Some(c.clone()));
@@ -453,27 +558,78 @@ fn splice_spans(c: &Crop, line: &Decoded, px_per_frame: f32) -> Option<Read> {
         }
         i += 1;
     }
-    let reads: Vec<Option<SpanRead>> = spans.iter().zip(reads).map(|(s, r)| r.map(|r| count_the_ink(c, s, r))).collect();
-    let replaced: Vec<(&Span, &SpanRead)> = spans.iter().zip(&reads).filter_map(|(s, r)| r.as_ref().map(|r| (s, r))).collect();
-    if replaced.is_empty() {
+    let read: Vec<SpanText> = spans
+        .iter()
+        .zip(reads)
+        .filter_map(|(s, r)| r.map(|r| SpanText { x0: s.x0, x1: s.x1, part: s.part, doubted: s.doubted, read: count_the_ink(c, s, r) }))
+        .collect();
+    let chars: Vec<(f32, char)> = line.chars.iter().map(|d| (x_of(d.frame), d.ch)).collect();
+    splice(&chars, &read, &|taken| kept_confidence(c, line, px_per_frame, taken))
+}
+
+/// A span read alone, to be put in the line.
+struct SpanText {
+    x0: u32,
+    x1: u32,
+    part: bool,
+    doubted: bool,
+    read: SpanRead,
+}
+
+/// The line as read whole (`chars`: each character at its x, left to right) with the spans read
+/// alone put in. `p_kept(taken)`: confidence in what is kept of the line, the `taken` columns
+/// being the spans'.
+///
+/// - A piece of a word (`part`) stands for a number the line lost: where the line read anything,
+///   it lost nothing, and the piece is not put in (it would add a character the line already
+///   has, such as an alef read alone as ١).
+/// - A word the line read as Arabic letters that fill its ink (not `doubted`) is re-read only for
+///   the shape of its ink: the line's reading, the stronger one for Arabic, stays. So it does when
+///   the line read Arabic letters in a span and the read alone has none ("2024/ح/3092" read alone
+///   as "2024/2/3092" by both readers). When the read alone differs, which one is printed is not
+///   guessed: the line is in doubt and the read alone is its alternative.
+/// - Other spans replace what the line read there, with a space on each side.
+fn splice(chars: &[(f32, char)], spans: &[SpanText], p_kept: &dyn Fn(&[(u32, u32)]) -> f32) -> Option<Read> {
+    let in_span = |x: f32, s: &SpanText| x >= s.x0 as f32 && x < s.x1 as f32;
+    let line_text = |s: &SpanText| chars.iter().filter(|(x, ch)| *ch != ' ' && in_span(*x, s)).map(|(_, ch)| *ch).collect::<String>();
+    let mut replaced: Vec<&SpanText> = Vec::new();
+    let mut unsettled: Vec<&SpanText> = Vec::new();
+    for s in spans {
+        let there = line_text(s);
+        if s.part {
+            if there.is_empty() {
+                replaced.push(s);
+            }
+        } else if has_arabic_letter(&there) && (!s.doubted || !has_arabic_letter(&s.read.0)) {
+            if s.read.0.chars().filter(|c| *c != ' ').collect::<String>() != there {
+                unsettled.push(s);
+            }
+        } else {
+            replaced.push(s);
+        }
+    }
+    if replaced.is_empty() && unsettled.is_empty() {
         return None;
     }
-    let inside = |x: f32| replaced.iter().any(|(s, _)| x >= s.x0 as f32 && x < s.x1 as f32);
     // Visual order, left to right: kept characters and spans by their position.
     let compose = |second: bool| -> String {
-        let mut items: Vec<(f32, String)> = line.chars.iter().filter(|d| !inside(x_of(d.frame))).map(|d| (x_of(d.frame), d.ch.to_string())).collect();
-        for (s, (text, _, other)) in &replaced {
+        let taken = |x: f32| replaced.iter().any(|s| in_span(x, s)) || (second && unsettled.iter().any(|s| in_span(x, s)));
+        let mut items: Vec<(f32, String)> = chars.iter().filter(|(x, _)| !taken(*x)).map(|(x, ch)| (*x, ch.to_string())).collect();
+        for s in replaced.iter().chain(if second { &unsettled[..] } else { &[] }) {
+            let (text, _, other) = &s.read;
             let t = if second { other.as_ref().unwrap_or(text) } else { text };
             items.push((s.x0 as f32, format!(" {t} ")));
         }
         items.sort_by(|a, b| a.0.total_cmp(&b.0));
         items.into_iter().map(|i| i.1).collect()
     };
-    let raw = visual_to_logical(&compose(false));
-    let taken: Vec<(u32, u32)> = replaced.iter().map(|(s, _)| (s.x0, s.x1)).collect();
-    let p_min = replaced.iter().map(|(_, r)| r.1).fold(kept_confidence(c, line, px_per_frame, &taken), f32::min);
-    let alts = if replaced.iter().any(|(_, r)| r.2.is_some()) { vec![visual_to_logical(&compose(true))] } else { vec![] };
-    Some(Read { reader: format!("{}+{}", V5_AR.tag, V6_SMALL.tag), raw, p_min, alts })
+    let taken: Vec<(u32, u32)> = replaced.iter().map(|s| (s.x0, s.x1)).collect();
+    let mut p_min = replaced.iter().map(|s| s.read.1).fold(p_kept(&taken), f32::min);
+    if !unsettled.is_empty() {
+        p_min = p_min.min(WORD_UNSETTLED);
+    }
+    let second = if !unsettled.is_empty() || replaced.iter().any(|s| s.read.2.is_some()) { vec![bidi::ocr_logical(&compose(true)).text] } else { vec![] };
+    Some(ordered_read(format!("{}+{}", V5_AR.tag, V6_SMALL.tag), &compose(false), p_min, second))
 }
 
 impl Engine for PpEngine {
@@ -548,9 +704,7 @@ fn read_text_batch(img: &model::Gray<'_>, cells: &[model::CellJob]) -> Vec<(usiz
             }
             let c = crop(img, j.bbox);
             match c.as_ref().map(|c| V6_SMALL.recognise(c, &|_| true)) {
-                Some(Ok(d)) if !d.text().trim().is_empty() && d.p_min >= LATIN_MIN_P => {
-                    (j.idx, Read { reader: V6_SMALL.tag.into(), raw: visual_to_logical(&d.text()), p_min: d.p_min, alts: vec![] })
-                }
+                Some(Ok(d)) if !d.text().trim().is_empty() && d.p_min >= LATIN_MIN_P => (j.idx, text_read(V6_SMALL.tag, &d)),
                 _ => full(j),
             }
         })
@@ -580,6 +734,158 @@ pub fn read_text(c: Option<Crop>) -> Read {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recogniser's output: characters in the order the CTC decoder emits them (left to right on
+    /// the image), one frame each, all with confidence `p`.
+    fn emitted(visual: &str, p: f32) -> Decoded {
+        let chars = visual.chars().enumerate().map(|(i, ch)| ocr_common::DChar { ch, p, frame: i, alt: None }).collect();
+        Decoded { chars, p_min: p, drops: vec![] }
+    }
+
+    fn text(visual: &str) -> Read {
+        text_read("t", &emitted(visual, 0.99))
+    }
+
+    /// A read the drawing settles: in logical order, as sure as the recogniser, no alternative.
+    fn settled(visual: &str, typed: &str) {
+        let r = text(visual);
+        assert_eq!((r.raw.as_str(), r.p_min, r.alts.is_empty()), (typed, 0.99, true), "{visual}");
+    }
+
+    #[test]
+    fn arabic_words_with_al_keep_their_letters() {
+        settled("مسالا", "الاسم");
+        settled("ديصرلا", "الرصيد");
+        settled("هللا دبع ىفطصم", "مصطفى عبد الله");
+        settled("ريدقتلاو مارتحالا قئاف عم", "مع فائق الاحترام والتقدير");
+    }
+
+    #[test]
+    fn a_leading_minus_stays_in_front() {
+        settled("500- بحس", "سحب -500");
+        settled("١٢٥- بحس", "سحب -١٢٥");
+        settled("٥٠٠-", "-٥٠٠");
+        settled("رانيد ٥٠٠- ديصرلا", "الرصيد -٥٠٠ دينار");
+        // A minus drawn on the left of Arabic-Indic digits was typed after them (the sign is the same).
+        settled("-١٢٬٥٠٠٫٧٥", "١٢٬٥٠٠٫٧٥-");
+        // Without Arabic a line is left to right: as read.
+        settled("-1,250.00", "-1,250.00");
+    }
+
+    #[test]
+    fn date_groups_keep_their_order() {
+        settled("2026/11/08 خيراتلا", "التاريخ 2026/11/08");
+        settled("08/11/2026 خيراتلا", "التاريخ 08/11/2026");
+        settled("٠٨/١١/٢٠٢٦ خيراتلا", "التاريخ ٠٨/١١/٢٠٢٦");
+        settled("٢٠٢٦/١١/٠٨", "٢٠٢٦/١١/٠٨");
+        // Hyphens do not join numbers after Arabic text: the groups are drawn last first.
+        settled("08-11-2026 خيرات", "تاريخ 2026-11-08");
+        settled("٠٨-١١-٢٠٢٦ خيرات", "تاريخ ٢٠٢٦-١١-٠٨");
+        settled("2024/ح/3092 :ددعلا", "العدد: 3092/ح/2024");
+        settled("08-11-2026", "08-11-2026");
+    }
+
+    #[test]
+    fn mixed_arabic_and_english() {
+        settled("UPS ةيراطب", "بطارية UPS");
+        settled("4471 مقر ACME Ltd نم ةلاوح", "حوالة من ACME Ltd رقم 4471");
+        settled("(ةمدخ) موسر", "رسوم (خدمة)");
+        settled("Transfer fee 2.50 USD", "Transfer fee 2.50 USD");
+        // "اشتراك Microsoft 365" and "اشتراك 365 Microsoft" are drawn the same: not guessed.
+        let r = text("Microsoft 365 كارتشا");
+        assert_eq!(r.raw, "اشتراك Microsoft 365");
+        assert_eq!(r.alts, vec!["اشتراك 365 Microsoft".to_string()]);
+        assert!(r.p_min < 0.9, "{}", r.p_min);
+    }
+
+    #[test]
+    fn a_line_no_typed_text_draws_is_in_doubt() {
+        // Brackets as this line has them are drawn by no typed text: in doubt, and its characters
+        // are all kept (the brackets of the right-to-left run turned back).
+        let r = text("(SAR (830.38 :غلبملا");
+        assert_eq!(r.raw, "المبلغ: 830.38) SAR)");
+        assert!(r.p_min < 0.9, "{r:?}");
+    }
+
+    fn number(strict: &str, lettered: &str) -> Read {
+        number_read("n", &emitted(strict, 0.98), &emitted(lettered, 0.97))
+    }
+
+    #[test]
+    fn sign_markers_stay_in_number_reads() {
+        assert_eq!(number("1,250.00 ", "1,250.00 Dr").raw, "1,250.00 Dr");
+        assert_eq!(number("845,000", "845,000Cr").raw, "845,000Cr");
+        assert_eq!(number(" 12", "DR 12").raw, "DR 12");
+        // Arabic markers: drawn right to left, kept in logical order.
+        assert_eq!(number("1,250.00", "نيدم 1,250.00").raw, "1,250.00 مدين");
+        assert_eq!(number("1,250.00-", "نئاد 1,250.00-").raw, "-1,250.00 دائن");
+        // The marker read is the read: its confidence.
+        assert_eq!(number("1,250.00 ", "1,250.00 Dr").p_min, 0.97);
+        // A marker beside a currency word.
+        assert_eq!(number("706  ", "706 DR IQD").raw, "706 DR IQD");
+    }
+
+    #[test]
+    fn other_letters_in_a_number_read_are_doubt_not_dropped_silently() {
+        // Currency words do not change the amount: the digits are read as before.
+        let r = number("1,250 ", "1,250 IQD");
+        assert_eq!((r.raw.as_str(), r.p_min), ("1,250", 0.98));
+        // A letter where a digit should be: the strict read, in doubt.
+        let r = number_read("n", &emitted("100", 0.98), &Decoded { chars: vec![], p_min: 0.0, drops: vec![] });
+        assert_eq!((r.raw.as_str(), r.p_min), ("100", 0.98));
+        let mut lettered = emitted("1O0", 0.97);
+        lettered.chars[1].p = 0.7;
+        let r = number_read("n", &emitted("100", 0.98), &lettered);
+        assert_eq!(r.raw, "100");
+        assert!(r.p_min <= 0.3 + 1e-6, "{}", r.p_min);
+        // "Dr" inside the number is no marker.
+        let r = number("1250", "12Dr50");
+        assert!(r.raw == "1250" && r.p_min < 0.1, "{r:?}");
+    }
+
+    /// The line's characters at x = 10 × i + 5 (one per 10 px), left to right.
+    fn line_at(visual: &str) -> Vec<(f32, char)> {
+        visual.chars().enumerate().map(|(i, ch)| (10.0 * i as f32 + 5.0, ch)).collect()
+    }
+
+    fn span(x0: u32, x1: u32, part: bool, doubted: bool, text: &str, p: f32, other: Option<&str>) -> SpanText {
+        SpanText { x0, x1, part, doubted, read: (text.into(), p, other.map(String::from)) }
+    }
+
+    #[test]
+    fn a_piece_the_line_read_adds_nothing() {
+        // "الاسم" read whole ("مسالا"); the alef of ال, read alone, is ١: the line read it already.
+        let line = line_at("مسالا");
+        assert!(splice(&line, &[span(36, 50, true, false, "١", 0.95, None)], &|_| 0.99).is_none());
+        // A number the line lost, glued to a word: put in.
+        let line: Vec<(f32, char)> = line_at("....مقر").into_iter().skip(4).collect();
+        let r = splice(&line, &[span(0, 40, true, false, "123", 0.95, None)], &|_| 0.99).unwrap();
+        assert_eq!((r.raw.as_str(), r.p_min), ("رقم 123", 0.95));
+    }
+
+    #[test]
+    fn arabic_the_line_read_is_kept_and_another_reading_is_doubt() {
+        // "الله" read whole; v6 reads the span alone as "aUI": the line's reading stays, in doubt.
+        let line = line_at("هللا مسب");
+        let r = splice(&line, &[span(0, 40, false, false, "aUI", 0.95, None)], &|_| 0.99).unwrap();
+        assert_eq!(r.raw, "بسم الله");
+        assert!(r.p_min < 0.9 && r.alts == vec!["بسم aUI".to_string()], "{r:?}");
+        // Read alone the same letters: nothing to say.
+        assert!(splice(&line, &[span(0, 40, false, false, "هللا", 0.95, None)], &|_| 0.99).is_none());
+        // The line read digits and ح, both readers alone only digits: the ح is not dropped.
+        let line = line_at("2024/ح/3092 :ددعلا");
+        let r = splice(&line, &[span(0, 110, false, true, "2024/2/3092", 0.99, None)], &|_| 0.99).unwrap();
+        assert_eq!(r.raw, "العدد: 3092/ح/2024");
+        assert!(r.p_min < 0.9 && r.alts == vec!["العدد: 2024/2/3092".to_string()], "{r:?}");
+    }
+
+    #[test]
+    fn a_number_the_line_misread_is_replaced() {
+        let line = line_at("2O26 خيرات");
+        let r = splice(&line, &[span(0, 40, false, true, "2026", 0.96, Some("2028"))], &|_| 0.99).unwrap();
+        assert_eq!((r.raw.as_str(), r.p_min), ("تاريخ 2026", 0.96));
+        assert_eq!(r.alts, vec!["تاريخ 2028".to_string()]);
+    }
 
     #[test]
     fn letters_that_differ_by_their_dots() {
