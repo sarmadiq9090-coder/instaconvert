@@ -34,8 +34,9 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       release: ${{ steps.v.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 2
       - id: v
         env:
@@ -51,8 +52,10 @@ jobs:
     if: needs.check.outputs.release == 'yes' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
       - run: cargo test --workspace
         env:
@@ -63,6 +66,8 @@ jobs:
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
       - run: cargo build --release -p app -p worker-bin
       - shell: pwsh
+        env:
+          V: ${{ needs.check.outputs.version }}
         run: |
           Copy-Item "${{ runner.temp }}/pdfium/pdfium.dll" target/release/
           # The release exe is a GUI-subsystem app: PowerShell does not record its exit code
@@ -72,20 +77,22 @@ jobs:
           $p = Start-Process -FilePath ./target/release/instaconvert.exe -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow -RedirectStandardOutput selftest.txt
           Get-Content selftest.txt
           if ($p.ExitCode -ne 0) { exit 1 }
-          ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist -Version "${{ needs.check.outputs.version }}"
+          ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist -Version "$env:V"
       - name: manifest (unsigned) and flat app-file assets
         shell: pwsh
+        env:
+          V: ${{ needs.check.outputs.version }}
         run: |
-          $v = "${{ needs.check.outputs.version }}"
+          $v = $env:V
           $folder = "dist/InstaConvert-$v-portable-x64"
-          python -I packaging/manifest.py --version $v --dir $folder --base-url "https://github.com/${{ github.repository }}/releases/download/v$v" --models packaging/models.json --out dist/instaconvert-manifest.json
+          python -I packaging/manifest.py --version $v --dir $folder --base-url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$v" --models packaging/models.json --out dist/instaconvert-manifest.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory -Force dist/files | Out-Null
           $root = (Resolve-Path $folder).Path
           Get-ChildItem $folder -Recurse -File | Where-Object { $_.FullName -notlike "*\models\*" } | ForEach-Object {
             Copy-Item $_.FullName ("dist/files/" + ($_.FullName.Substring($root.Length + 1) -replace '\\', '--'))
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release
           path: |
@@ -104,8 +111,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: dist
@@ -141,19 +150,20 @@ jobs:
           if [ "$ok" != yes ]; then echo "::error::the signature does not verify with a committed key and the trusted comment '$tc'"; exit 1; fi
           (cd dist && sha256sum instaconvert-manifest.json files/* | sed 's#files/##' >> SHA256SUMS.txt)
           echo "signed=yes" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v2  # TODO(pin): SHA unknown offline, see docs/ci-pins-todo.md
         with:
           subject-path: dist/*.zip
       - env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ needs.check.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
         run: |
           pre=""
           case "$V" in 0.*|*-*) pre="--prerelease" ;; esac
           notes="docs/release-notes/v$V.md"
           [ -f "$notes" ] || notes=/dev/null
           extra=()
-          if [ "${{ steps.sign.outputs.signed }}" = yes ]; then
+          if [ "$SIGNED" = yes ]; then
             extra=(dist/instaconvert-manifest.json dist/instaconvert-manifest.json.minisig dist/files/*)
           fi
           gh release create "v$V" dist/*.zip dist/SHA256SUMS.txt "${extra[@]}" --target "$GITHUB_SHA" --title "InstaConvert $V" --notes-file "$notes" $pre
