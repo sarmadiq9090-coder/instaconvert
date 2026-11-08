@@ -57,7 +57,7 @@ impl CurrencyRules {
 }
 
 /// Currency words and symbols that may sit beside an amount.
-const CURRENCY_TOKENS: &[&str] = &["IQD", "USD", "SAR", "AED", "KWD", "EUR", "د.ع", "دينار", "$", "€", "ر.س"];
+pub(crate) const CURRENCY_TOKENS: &[&str] = &["IQD", "USD", "SAR", "AED", "KWD", "EUR", "د.ع", "دينار", "$", "€", "ر.س"];
 
 pub fn parse_amount(raw: &str, rules: CurrencyRules) -> Result<Amount, AmountError> {
     let mut issues = Vec::new();

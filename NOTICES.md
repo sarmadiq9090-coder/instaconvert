@@ -19,6 +19,7 @@ components below; each keeps its own licence. The portable package and the MSIX 
 | krilla (PDF writer) and its deps (pdf-writer, rustybuzz, skrifa…) | MIT OR Apache-2.0 | compiled in; https://github.com/LaurenzV/krilla |
 | Fluent UI System Icons | MIT, © Microsoft | `ui/core/icons.js` |
 | option-ext 0.2.0 (via wry → dirs) | MPL-2.0, used unmodified | source: https://crates.io/crates/option-ext, https://github.com/soc/option-ext |
+| Unicode CLDR 49 number symbols (decimal, group, minus, plus, percent; a small generated table) | Unicode-3.0, © Unicode, Inc. | `crates/numparse/src/cldr_symbols.rs`, from npm `cldr-numbers-full` 49.0.0 by `crates/numparse/cldr/gen_symbols.py`; licence in `crates/numparse/cldr/LICENSE-UNICODE` |
 | Other Rust crates | MIT / Apache-2.0 / BSD / ISC / Zlib / Unicode-3.0 (see `cargo deny list`) | compiled in |
 
 Owner-approved licence exceptions (2026-11-04): ISC (`libloading`), Zlib (`zlib-rs`), PDFium's
