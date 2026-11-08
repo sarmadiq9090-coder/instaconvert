@@ -30,7 +30,12 @@ def extract(base, out, ins, outs):
     """onnx.utils.extract_model, minus value_info entries that shape inference left without a shape
     (the opset-17 rewrite of the official PaddleOCR export has some; the checker rejects them)."""
     import onnx, onnx.utils
-    e = onnx.utils.Extractor(onnx.load(base))
+    src = onnx.load(base)
+    known = {v.name for v in list(src.graph.value_info) + list(src.graph.input) + list(src.graph.output)}
+    for name in list(ins) + list(outs):  # tensors shape inference left out (PP-OCRv3 Arabic logits)
+        if name not in known:
+            src.graph.output.append(onnx.helper.make_tensor_value_info(name, onnx.TensorProto.FLOAT, [f"{name}_d{k}" for k in range(RANK.get(name, 4))]))
+    e = onnx.utils.Extractor(src)
     m = e.extract_model(ins, outs)
     keep = [v for v in m.graph.value_info if v.type.tensor_type.HasField("shape")]
     del m.graph.value_info[:]; m.graph.value_info.extend(keep)
@@ -152,6 +157,7 @@ def encode(rows, chars):
 
 
 def main():
+    global LOGITS
     ap = argparse.ArgumentParser()
     ap.add_argument("data"); ap.add_argument("out")
     ap.add_argument("--base", default="/home/user/ic-models/arabic_PP-OCRv5_rec_mobile.onnx")
@@ -161,6 +167,7 @@ def main():
     ap.add_argument("--val", type=int, default=1500); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--full", action="store_true", help="unfreeze the backbone (GPU recommended)")
     ap.add_argument("--workers", type=int, default=0, help="--full: image-decoding worker processes")
+    ap.add_argument("--logits", default=None, help="pre-softmax logits tensor (PP-OCRv3 Arabic: _v_687)")
     ap.add_argument("--hours", type=float, default=0, help="stop after the epoch that passes this wall-clock budget")
     ap.add_argument("--lp-epochs", type=int, default=0, help="LP-FT: first N epochs train only the neck + CTC head")
     ap.add_argument("--ctc-cpu-over", type=int, default=120, help="frames above which the CTC loss runs on the CPU")
@@ -168,6 +175,8 @@ def main():
     ap.add_argument("--conf-penalty", type=float, default=0.0, help="beta: subtract beta * mean frame entropy (keeps probabilities honest)")
     ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
     a = ap.parse_args()
+    if a.logits:  # default: PP-OCRv5 Arabic (p2o.pd_op.add.100.0)
+        RANK[a.logits] = 3; LOGITS = a.logits
     import torch, onnx
     from onnx2torch import convert
     torch.set_num_threads(a.threads); torch.manual_seed(a.seed); random.seed(a.seed)
