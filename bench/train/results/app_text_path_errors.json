@@ -1,0 +1,215 @@
+{
+ "set": "gateB text (synthetic, sealed)",
+ "model": "r6 blend dbfdeb3c (same file as NumB/Text)",
+ "ar_lines": 7233,
+ "ar_lines_read_right_by_model_but_wrong_after_app_text_path": 852,
+ "classes": {
+  "other": 492,
+  "extra characters added": 167,
+  "digit groups reordered (dates/refs)": 119,
+  "minus sign moved to the end": 53,
+  "spaces only": 20,
+  "splice: stray alef/digit inserted before ال": 1
+ },
+ "examples": {
+  "extra characters added": [
+   {
+    "kind": "field",
+    "truth": "العدد: 8166/ح/2027",
+    "app": "ا العدد: 8166/ح/2027",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "ref",
+    "truth": "م ح/١١٨",
+    "app": "م ح/١١٨ ١",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "text",
+    "truth": "تحية طيبة وبعد ...",
+    "app": "تحية طيبة وبعد ... .",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "mixed",
+    "truth": "يعمم على جميع الأقسام 23 أيار",
+    "app": "ي يعمم على جميع الأقسام 23 أيار",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: 16 مارس 2025",
+    "app": "ا التاريخ: 16 مارس 2025",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: ٢٠١٥/٠٤/٠٣",
+    "app": "ا التاريخ: ٢٠١٥/٠٤/٠٣",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   }
+  ],
+  "other": [
+   {
+    "kind": "text",
+    "truth": "الاسم",
+    "app": "ا ١ لاسم",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "text",
+    "truth": "الموضوع: تصليح مكيف نادي رقم السند رقم القيد",
+    "app": "ا ١ لموضوع: تصليح مكيف نادي رقم ا ١ لسند رقم القيد",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "المجموع الفرعي: -٦٬٥٣٤٫٩٣",
+    "app": "المجموع ا الفرعي: ٦٬٥٣٤٫٩٣-",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "mixed",
+    "truth": "رئيس يرجى التفضل بالاطلاع ١٨/٠٤/٢٠٢٦ لغرض إكمال الإجراءات اللازمة",
+    "app": "ر رئيس يرجى التفضل بالاطلاع ١٨/٠٤/٢٠٢٦ لغرض إكمال الإجراءات الازمة",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: 08-02-2023",
+    "app": "ا ١ لتاريخ: 2023-02-08",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "mixed",
+    "truth": "حسب الصلاحيات المخولة لنا ١٨/٥/٢٠١٨ خلال تحية رصيد ختامي مدين هيئة حتى",
+    "app": "حسب الصلاحيات ١ لمخولة لنا ١٨/٥/٢٠١٨ خلال تحية رصيد ختامي مدين هيئة حتى",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   }
+  ],
+  "minus sign moved to the end": [
+   {
+    "kind": "amount",
+    "truth": "-٥,٠٠٣",
+    "app": "٥,٠٠٣-",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "المجموع الفرعي: -٦٬٥٣٤٫٩٣",
+    "app": "المجموع الفرعي: ٦٬٥٣٤٫٩٣-",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "amount",
+    "truth": "-٧٦٤٫٢٠",
+    "app": "٧٦٤٫٢٠-",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   },
+   {
+    "kind": "amount",
+    "truth": "٦٥٫١١٩-",
+    "app": "-٦٥٫١١٩",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   },
+   {
+    "kind": "amount",
+    "truth": "-٤٣٬٤٥٧٫١٠",
+    "app": "٤٣٬٤٥٧٫١٠-",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   },
+   {
+    "kind": "amount",
+    "truth": "-٧٦٬٤٧٩٫٩٠٦",
+    "app": "٧٦٬٤٧٩٫٩٠٦-",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   }
+  ],
+  "digit groups reordered (dates/refs)": [
+   {
+    "kind": "date",
+    "truth": "١١-١-٢٠٢٢",
+    "app": "٢٠٢٢-١-١١",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: 19-3-2015",
+    "app": "التاريخ: 2015-3-19",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: 20-12-2019",
+    "app": "التاريخ: 2019-12-20",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: 2019-01-04",
+    "app": "التاريخ: 04-01-2019",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: 2019-01-04",
+    "app": "التاريخ: 04-01-2019",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "field",
+    "truth": "التاريخ: ٢٢-٠٦-٢٠٢١",
+    "app": "التاريخ: ٢٠٢١-٠٦-٢٢",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   }
+  ],
+  "spaces only": [
+   {
+    "kind": "amount",
+    "truth": "1 838.95",
+    "app": "1838.95",
+    "reader": "ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "mixed",
+    "truth": "ولا مانع لدينا من 42,77 نود إعلامكم.",
+    "app": "ولا مانع لدينا من 42,77 نود إعلا مكم.",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "mixed",
+    "truth": "تحت إشرافكم المباشر شراء طابعة ٢٧/٢/٢٠٢٢ استنادا إلى كتابكم",
+    "app": "تحت إشرافكم المباشر شراءطابعة ٢٧/٢/٢٠٢٢ استنادا إلى كتابكم",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "amount",
+    "truth": "38 182.90",
+    "app": "38182.90",
+    "reader": "ppocr-v6s@rapidocr-3.10.0"
+   },
+   {
+    "kind": "text",
+    "truth": "مذكرة",
+    "app": "مذ كرة",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0"
+   },
+   {
+    "kind": "text",
+    "truth": "بعد التحية ...",
+    "app": "بعد التحية .. .",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   }
+  ],
+  "splice: stray alef/digit inserted before ال": [
+   {
+    "kind": "pseudo_word",
+    "truth": "قلخ االوص داز",
+    "app": "قلخ ا ١ لوص داز",
+    "reader": "ppocr-v5ar@rapidocr-3.10.0+ppocr-v6s@rapidocr-3.10.0"
+   }
+  ]
+ },
+ "path": "engines/ppocr read_v5_text: splice_spans with v6/Indic span re-reads, visual_to_logical"
+}

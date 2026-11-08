@@ -1,0 +1,10 @@
+gateB r6w06+ar5_t1.onnx ar N=7233 main_acc=0.7842 voter_acc=0.9045 tau=0.0: silent=45 flag=0.2381
+gateB r6w06+ar5_t1.onnx ar N=7233 main_acc=0.7842 voter_acc=0.9045 tau=0.9: silent=15 flag=0.3036
+   silent by kind (last tau): {'field': 3, 'mixed': 4, 'text': 3, 'unseen_word': 1, 'pseudo_word': 4}
+gateB r6w06+ar5_t1.onnx en N=7167 main_acc=0.9143 voter_acc=0.9669 tau=0.0: silent=16 flag=0.0950
+gateB r6w06+ar5_t1.onnx en N=7167 main_acc=0.9143 voter_acc=0.9669 tau=0.9: silent=8 flag=0.1751
+   silent by kind (last tau): {'mixed': 1, 'field': 2, 'text': 2, 'amount': 2, 'pseudo_word': 1}
+gateB base+ar5_t1.onnx ar N=7233 main_acc=0.5238 voter_acc=0.9045 tau=0.9: silent=2 flag=0.6083
+   silent by kind (last tau): {'pseudo_word': 2}
+gateB base+ar5_t1.onnx en N=7167 main_acc=0.9142 voter_acc=0.9669 tau=0.9: silent=8 flag=0.1751
+   silent by kind (last tau): {'mixed': 1, 'field': 2, 'text': 2, 'amount': 2, 'pseudo_word': 1}
