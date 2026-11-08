@@ -45,6 +45,8 @@ jobs:
       - run: cargo deny check licenses bans sources
       # The Explorer menu DLL is its own workspace (packaging/shell-ext): same licence rules.
       - run: cargo deny --manifest-path packaging/shell-ext/Cargo.toml check --config "$GITHUB_WORKSPACE/deny.toml" licenses bans sources
+      # THIRD-PARTY-NOTICES.txt (crates, fonts, models, PDFium) must match Cargo.lock and the repo.
+      - run: python3 packaging/make_notices.py --check
 
   linux:
     runs-on: ubuntu-latest
