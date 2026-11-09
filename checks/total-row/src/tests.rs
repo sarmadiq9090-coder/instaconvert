@@ -87,6 +87,21 @@ fn a_label_with_punctuation_is_a_total_label() {
 }
 
 #[test]
+fn a_total_label_outside_the_details_column_is_read() {
+    // «المج» in the serial column, details empty: the label is read and named.
+    let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["المج", "", "", "1,385,750.75"])]));
+    assert_eq!((f[0].reason.as_str(), f[0].args["label"].as_str()), ("trow_sum_as_data", "المج"));
+    // By its label alone, too (the amount misread).
+    let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["المج", "", "", "1,885,750.75"])]));
+    assert_eq!((f.len(), f[0].reason.as_str(), f[0].args["label"].as_str()), (1, "trow_label_as_data", "المج"));
+    // Spread over the serial and date columns: read together.
+    let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["المجموع", "الكلي", "", "1,885,750.75"])]));
+    assert_eq!((f[0].reason.as_str(), f[0].args["label"].as_str()), ("trow_label_as_data", "المجموع الكلي"));
+    // A data row's serial and date are part of its label, never a total's.
+    assert!(run(with_last(&WESTERN, ["5", "15/01/2024", "المجموعة التجارية", "9,000.00"])).is_empty());
+}
+
+#[test]
 fn a_total_row_whose_amount_is_misread_is_flagged_by_its_label() {
     let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["", "", "المجمو", "1,885,750.75"])]));
     assert_eq!(f.len(), 1);

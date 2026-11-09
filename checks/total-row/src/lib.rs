@@ -88,6 +88,21 @@ fn total_like(label: &str) -> bool {
     TOTAL_WORDS.iter().map(|w| fold(w)).any(|w| l == w || l.starts_with(&format!("{w} ")) || (w.starts_with(&l) && core >= 2 && l.chars().count() >= 3))
 }
 
+/// The row's text outside its money columns, as the pipeline reads a row's label: a total's
+/// word may sit in the serial or date column, not only in the details.
+fn label_cells<'a>(t: &'a Table, r: &'a Row) -> impl Iterator<Item = &'a str> {
+    t.columns.iter().filter(|c| !c.role.is_money()).filter_map(|c| r.cell(&c.key)).map(|c| display_text(c).trim()).filter(|s| !s.is_empty())
+}
+
+fn row_label(t: &Table, r: &Row) -> String {
+    label_cells(t, r).collect::<Vec<_>>().join(" ")
+}
+
+/// A total's label in one of the row's non-money cells, or in all of them read together.
+fn labelled(t: &Table, r: &Row) -> bool {
+    label_cells(t, r).any(total_like) || total_like(&row_label(t, r))
+}
+
 /// The same digits (trailing zeros aside): equal, or one separator shift away (×10ᵏ).
 fn same_digits(a: Money, b: Money) -> bool {
     let d = |m: Money| m.minor.unsigned_abs().to_string().trim_end_matches('0').to_string();
@@ -100,22 +115,22 @@ fn total_as_data(t: &Table) -> Option<Flag> {
     if above.len() < MIN_ABOVE {
         return None;
     }
-    // A cell most rows have and the last row has not.
+    // A cell most rows have and the last row has not (blank, or holding the total's word).
     let missing = |role: Role| {
         t.columns.iter().filter(|c| c.role == role).any(|c| {
             let have = above.iter().filter(|r| !is_blank(r, &c.key)).count();
-            is_blank(last, &c.key) && have as f64 >= MOST * above.len() as f64
+            let none = is_blank(last, &c.key) || last.cell(&c.key).is_some_and(|x| total_like(display_text(x)));
+            none && have as f64 >= MOST * above.len() as f64
         })
     };
-    let details = t.columns.iter().find(|c| c.role == Role::Details);
-    let label = details.and_then(|c| last.cell(&c.key)).map_or("", |c| display_text(c).trim());
-    let labelled = total_like(label);
+    let label = row_label(t, last);
+    let labelled = labelled(t, last);
     let no_serial_or_date = missing(Role::Serial) || missing(Role::Date);
     let unlike = labelled || no_serial_or_date || missing(Role::Details);
     if !unlike {
         return None;
     }
-    let flag = |reason: &str, crop| Flag::new("total_row", reason).on_table(&t.id).crop(crop).arg("label", label);
+    let flag = |reason: &str, crop| Flag::new("total_row", reason).on_table(&t.id).crop(crop).arg("label", &label);
     for c in t.columns.iter().filter(|c| matches!(c.role, Role::Amount | Role::Debit | Role::Credit)) {
         let Some(cell) = last.cell(&c.key) else { continue };
         let Some(v) = cell_money(cell, c.cur.as_deref()) else { continue };
