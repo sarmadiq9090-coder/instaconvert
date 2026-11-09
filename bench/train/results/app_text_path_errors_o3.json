@@ -1,0 +1,65 @@
+{
+ "ar|stray ا/١ inserted": {
+  "n": 211,
+  "example": [
+   "العدد: 8166/ح/2027",
+   "ا العدد: 8166/ح/2027"
+  ]
+ },
+ "en|spaces only": {
+  "n": 199,
+  "example": [
+   "INTERNAL MEMO",
+   "INTERNALMEMO"
+  ]
+ },
+ "en|substitution": {
+  "n": 125,
+  "example": [
+   "Subject: accordingly supplier overdue",
+   "Subject: accordimngly supplieroverdue"
+  ]
+ },
+ "ar|extra chars": {
+  "n": 121,
+  "example": [
+   "م ح/١١٨",
+   "م ح/١١٨ ١"
+  ]
+ },
+ "en|missing chars": {
+  "n": 79,
+  "example": [
+   "Salary advance",
+   "Salary/dance"
+  ]
+ },
+ "ar|missing chars": {
+  "n": 40,
+  "example": [
+   "12",
+   "2"
+  ]
+ },
+ "ar|substitution": {
+  "n": 72,
+  "example": [
+   "خدمة طوارئ ثمانية تخصيص والاحترام هاتف وبريد Excel:",
+   "خذمة طوارئ ثمانية تخصيص والاحترام هاتف وبريد Excel:"
+  ]
+ },
+ "en|extra chars": {
+  "n": 16,
+  "example": [
+   "TRX23651348",
+   "TRX236$/1348"
+  ]
+ },
+ "ar|spaces only": {
+  "n": 21,
+  "example": [
+   "1 838.95",
+   "1838.95"
+  ]
+ }
+}
