@@ -106,7 +106,7 @@ pub fn send(msg: &Message, wait: Duration) -> std::io::Result<Reply> {
 }
 
 #[cfg(windows)]
-pub(crate) use win::user_sid_string;
+pub(crate) use win::{sid_string, user_sid_string};
 
 #[cfg(windows)]
 mod win {
@@ -139,10 +139,15 @@ mod win {
 
     pub fn user_sid_string() -> std::io::Result<String> {
         let sid = user_sid()?;
+        sid_string(sid.as_ptr() as PSID).ok_or_else(std::io::Error::last_os_error)
+    }
+
+    /// "S-1-…" for a SID (the sandbox uses it too), `None` if Windows refuses it.
+    pub(crate) fn sid_string(sid: PSID) -> Option<String> {
         unsafe {
             let mut s: windows_sys::core::PWSTR = std::ptr::null_mut();
-            if ConvertSidToStringSidW(sid.as_ptr() as PSID, &mut s) == 0 {
-                return Err(std::io::Error::last_os_error());
+            if ConvertSidToStringSidW(sid, &mut s) == 0 {
+                return None;
             }
             let mut n = 0;
             while *s.add(n) != 0 {
@@ -150,7 +155,7 @@ mod win {
             }
             let out = String::from_utf16_lossy(std::slice::from_raw_parts(s, n));
             LocalFree(s as HLOCAL);
-            Ok(out)
+            Some(out)
         }
     }
 
