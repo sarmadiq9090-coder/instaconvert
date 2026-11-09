@@ -1,356 +1,870 @@
 {
  "schemaVersion": 1,
- "description": "normalizeNumber vectors shared by tafket (TS) and InstaSheet (Rust). Extracted from tafket tests/golden/cases.json and tests/core.test.ts.",
+ "description": "normalizeNumber vectors shared by InstaWords (TS, formerly tafket) and InstaConvert (Rust). All 107 InstaWords golden cases (tests/golden/cases.json, with their id and unit) and the normalization cases of tests/core.test.ts.",
  "cases": [
   {
+   "id": "G01",
    "input": "0",
    "cleaned": "0",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G02",
    "input": "1",
    "cleaned": "1",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G03",
    "input": "2",
    "cleaned": "2",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G04",
    "input": "3",
    "cleaned": "3",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G05",
    "input": "10",
    "cleaned": "10",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G06",
    "input": "11",
    "cleaned": "11",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G07",
    "input": "12",
    "cleaned": "12",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G08",
    "input": "13",
    "cleaned": "13",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G09",
    "input": "19",
    "cleaned": "19",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G10",
    "input": "20",
    "cleaned": "20",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G11",
    "input": "21",
    "cleaned": "21",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G12",
    "input": "100",
    "cleaned": "100",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G13",
    "input": "101",
    "cleaned": "101",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G14",
    "input": "200",
    "cleaned": "200",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G15",
    "input": "1000",
    "cleaned": "1000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G16",
    "input": "2000",
    "cleaned": "2000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G17",
    "input": "3000",
    "cleaned": "3000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G18",
    "input": "11000",
    "cleaned": "11000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G19",
    "input": "1000000",
    "cleaned": "1000000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G20",
    "input": "1001000",
    "cleaned": "1001000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G21",
+   "input": "1",
+   "cleaned": "1",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G22",
+   "input": "2",
+   "cleaned": "2",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G23",
+   "input": "3",
+   "cleaned": "3",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G24",
    "input": "8",
    "cleaned": "8",
-   "src": "tafket golden"
+   "unit": "lira",
+   "src": "instawords golden"
   },
   {
+   "id": "G25",
+   "input": "11",
+   "cleaned": "11",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G26",
+   "input": "13",
+   "cleaned": "13",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G27",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G28",
    "input": "1001005",
    "cleaned": "1001005",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G29",
    "input": "125",
    "cleaned": "125",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G30",
    "input": "200000",
    "cleaned": "200000",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G31",
+   "input": "11000",
+   "cleaned": "11000",
+   "unit": "none",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G32",
    "input": "1250.75",
    "cleaned": "1250.75",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G33",
    "input": "0.50",
    "cleaned": "0.5",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G34",
    "input": "15.00",
    "cleaned": "15",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G35",
    "input": "2.01",
    "cleaned": "2.01",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G36",
    "input": "١٢٣٫٤٥",
    "cleaned": "123.45",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G37",
    "input": "5.250",
    "cleaned": "5.25",
-   "src": "tafket golden"
+   "unit": "KWD",
+   "src": "instawords golden"
   },
   {
+   "id": "G38",
    "input": "1500.125",
    "cleaned": "1500.125",
-   "src": "tafket golden"
+   "unit": "IQD",
+   "src": "instawords golden"
   },
   {
+   "id": "G39",
    "input": "0.003",
    "cleaned": "0.003",
-   "src": "tafket golden"
+   "unit": "OMR",
+   "src": "instawords golden"
   },
   {
+   "id": "G40",
    "input": "2,500",
    "cleaned": "2500",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G41",
    "input": "10.125",
    "cleaned": "10.125",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G42",
    "input": "0.999",
    "cleaned": "0.999",
-   "src": "tafket golden"
+   "unit": "SAR",
+   "src": "instawords golden"
   },
   {
+   "id": "G43",
+   "input": "0",
+   "cleaned": "0",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G44",
+   "input": "1",
+   "cleaned": "1",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G45",
+   "input": "2",
+   "cleaned": "2",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G46",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G47",
    "input": "71",
    "cleaned": "71",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G48",
    "input": "80",
    "cleaned": "80",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G49",
    "input": "81",
    "cleaned": "81",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G50",
    "input": "91",
    "cleaned": "91",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G51",
+   "input": "100",
+   "cleaned": "100",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G52",
+   "input": "200",
+   "cleaned": "200",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G53",
    "input": "201",
    "cleaned": "201",
-   "src": "tafket golden"
+   "unit": "riyal",
+   "src": "instawords golden"
   },
   {
+   "id": "G54",
+   "input": "1000",
+   "cleaned": "1000",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G55",
+   "input": "2000",
+   "cleaned": "2000",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G56",
+   "input": "200000",
+   "cleaned": "200000",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G57",
+   "input": "1000000",
+   "cleaned": "1000000",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G58",
    "input": "2000000",
    "cleaned": "2000000",
-   "src": "tafket golden"
+   "unit": "USD",
+   "src": "instawords golden"
   },
   {
+   "id": "G59",
+   "input": "1001005",
+   "cleaned": "1001005",
+   "unit": "riyal",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G60",
+   "input": "1250.75",
+   "cleaned": "1250.75",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G61",
+   "input": "5.250",
+   "cleaned": "5.25",
+   "unit": "KWD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G62",
    "input": "1.999",
    "cleaned": "1.999",
-   "src": "tafket golden"
+   "unit": "TND",
+   "src": "instawords golden"
   },
   {
+   "id": "G63",
    "input": "10.50",
    "cleaned": "10.5",
-   "src": "tafket golden"
+   "unit": "MAD",
+   "src": "instawords golden"
   },
   {
+   "id": "G64",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "EGP",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G65",
+   "input": "10.125",
+   "cleaned": "10.125",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G66",
+   "input": "0.999",
+   "cleaned": "0.999",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G67",
    "input": "12.05",
    "cleaned": "12.05",
-   "src": "tafket golden"
+   "unit": "none",
+   "src": "instawords golden"
   },
   {
+   "id": "G68",
+   "input": "1",
+   "cleaned": "1",
+   "unit": "km_per_hour",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G69",
+   "input": "2,500",
+   "cleaned": "2500",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G70",
+   "input": "0",
+   "cleaned": "0",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G71",
+   "input": "1",
+   "cleaned": "1",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G72",
+   "input": "2",
+   "cleaned": "2",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G73",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G74",
+   "input": "71",
+   "cleaned": "71",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G75",
+   "input": "80",
+   "cleaned": "80",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G76",
+   "input": "81",
+   "cleaned": "81",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G77",
+   "input": "91",
+   "cleaned": "91",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G78",
+   "input": "100",
+   "cleaned": "100",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G79",
+   "input": "200",
+   "cleaned": "200",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G80",
+   "input": "201",
+   "cleaned": "201",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G81",
+   "input": "1000",
+   "cleaned": "1000",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G82",
+   "input": "2000",
+   "cleaned": "2000",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G83",
+   "input": "200000",
+   "cleaned": "200000",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G84",
+   "input": "1000000",
+   "cleaned": "1000000",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G85",
+   "input": "2000000",
+   "cleaned": "2000000",
+   "unit": "EUR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G86",
+   "input": "1001005",
+   "cleaned": "1001005",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G87",
+   "input": "1250.75",
+   "cleaned": "1250.75",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G88",
+   "input": "1250.75",
+   "cleaned": "1250.75",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G89",
+   "input": "5.250",
+   "cleaned": "5.25",
+   "unit": "KWD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G90",
+   "input": "1.999",
+   "cleaned": "1.999",
+   "unit": "TND",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G91",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "EGP",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G92",
    "input": "1.01",
    "cleaned": "1.01",
-   "src": "tafket golden"
+   "unit": "EGP",
+   "src": "instawords golden"
   },
   {
+   "id": "G93",
+   "input": "81",
+   "cleaned": "81",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G94",
    "input": "21000",
    "cleaned": "21000",
-   "src": "tafket golden"
+   "unit": "EGP",
+   "src": "instawords golden"
   },
   {
+   "id": "G95",
+   "input": "10.125",
+   "cleaned": "10.125",
+   "unit": "SAR",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G96",
+   "input": "12.05",
+   "cleaned": "12.05",
+   "unit": "none",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G97",
    "input": "80000000",
    "cleaned": "80000000",
-   "src": "tafket golden"
+   "unit": "none",
+   "src": "instawords golden"
   },
   {
+   "id": "G98",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "km_per_hour",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G99",
    "input": "1000000.5",
    "cleaned": "1000000.5",
-   "src": "tafket golden"
+   "unit": "EUR",
+   "src": "instawords golden"
   },
   {
+   "id": "G100",
+   "input": "2,500",
+   "cleaned": "2500",
+   "unit": "MAD",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G101",
+   "input": "1",
+   "cleaned": "1",
+   "unit": "MRU",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G102",
+   "input": "21",
+   "cleaned": "21",
+   "unit": "MRU",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G103",
+   "input": "1000000",
+   "cleaned": "1000000",
+   "unit": "MRU",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G104",
    "input": "200.02",
    "cleaned": "200.02",
-   "src": "tafket golden"
+   "unit": "USD",
+   "src": "instawords golden"
   },
   {
+   "id": "G105",
+   "input": "2",
+   "cleaned": "2",
+   "unit": "lira",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G106",
+   "input": "3",
+   "cleaned": "3",
+   "unit": "ton",
+   "src": "instawords golden"
+  },
+  {
+   "id": "G107",
    "input": "2.5",
    "cleaned": "2.5",
-   "src": "tafket golden"
+   "unit": "liter",
+   "src": "instawords golden"
   },
   {
    "input": " 1 500 ",
    "cleaned": "1500",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "١٬٢٣٤٫٥٠",
    "cleaned": "1234.5",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "۱۲۳",
    "cleaned": "123",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "007",
    "cleaned": "7",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "0007.0100",
    "cleaned": "7.01",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": ".5",
    "cleaned": "0.5",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "5.",
    "cleaned": "5",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "+12",
    "cleaned": "12",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "1,000,000",
    "cleaned": "1000000",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": " 1 000",
    "cleaned": "1000",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "0000999999999999999",
    "cleaned": "999999999999999",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "",
    "error": "EMPTY",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "   ",
    "error": "EMPTY",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "abc",
    "error": "INVALID_FORMAT",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "1.2.3",
    "error": "INVALID_FORMAT",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": ".",
    "error": "INVALID_FORMAT",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "1e5",
    "error": "INVALID_FORMAT",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "-5",
    "error": "NEGATIVE",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "−5",
    "error": "NEGATIVE",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
   },
   {
    "input": "1000000000000000",
    "error": "TOO_LARGE",
-   "src": "tafket core.test"
+   "src": "instawords core.test"
+  },
+  {
+   "input": "1500",
+   "cleaned": "1500",
+   "src": "instawords core.test (number input, as text)"
+  },
+  {
+   "input": "12.5",
+   "cleaned": "12.5",
+   "src": "instawords core.test (number input, as text)"
+  },
+  {
+   "input": "123456789012345",
+   "cleaned": "123456789012345",
+   "src": "instawords core.test (number input, as text)"
   }
  ]
 }
