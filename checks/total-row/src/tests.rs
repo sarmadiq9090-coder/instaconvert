@@ -131,6 +131,33 @@ fn a_total_row_followed_by_words_or_a_net_line_is_flagged() {
 }
 
 #[test]
+fn only_one_separator_away_is_the_sum() {
+    let m = |raw: &str| parse_amount(raw, CurrencyRules { decimals: 6 }).unwrap().money;
+    let sum = m("1,385,750.75");
+    for raw in ["1,385,750.75", "1,385,750,75", "1385750.75", "13,857,507.5", "138,575.075"] {
+        assert!(same_digits(m(raw), sum), "{raw}");
+    }
+    // A group mark read as the decimal mark: three digits after it.
+    assert!(same_digits(m("1,385.750"), m("1,385,750.00")));
+    assert!(same_digits(m("1,385.750"), m("1,385,750")));
+    // Trailing zeros are digits: a thousandth, or other digits, are not the sum.
+    for (raw, s) in
+        [("1,000.00", "1,000,000.00"), ("1,000", "1,000,000.00"), ("10.00", "1,000.00"), ("1,385,750.7", "1,385,750.75"), ("1,385.75", "1,385,750.00")]
+    {
+        assert!(!same_digits(m(raw), m(s)), "{raw} vs {s}");
+    }
+    // A row of 1,000.00 after rows that sum to 1,000,000.00 is an ordinary row.
+    let rows = [
+        ["1", "01/03/2024", "أ", "250,000.00"],
+        ["2", "02/03/2024", "ب", "250,000.00"],
+        ["3", "03/03/2024", "ج", "250,000.00"],
+        ["4", "04/03/2024", "د", "250,000.00"],
+        ["", "", "عمولة", "1,000.00"],
+    ];
+    assert!(run(ledger(&rows)).is_empty());
+}
+
+#[test]
 fn a_total_row_whose_amount_is_misread_is_flagged_by_its_label() {
     let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["", "", "المجمو", "1,885,750.75"])]));
     assert_eq!(f.len(), 1);

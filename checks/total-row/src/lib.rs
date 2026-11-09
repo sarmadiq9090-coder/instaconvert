@@ -108,10 +108,13 @@ fn labelled(t: &Table, r: &Row) -> bool {
     label_cells(t, r).any(total_like) || total_like(&row_label(t, r))
 }
 
-/// The same digits (trailing zeros aside): equal, or one separator shift away (×10ᵏ).
+/// The printed amount `a` is the sum `b` but for one separator: equal; the same digits with the
+/// decimal mark misplaced or misread as a group mark («١٬٣٨٥٬٧٥٠٬٧٥» for ١٬٣٨٥٬٧٥٠٫٧٥); or a
+/// group mark misread as the decimal mark, three digits after it ("1,385.750" for 1,385,750).
+/// Trailing zeros are digits: "1,000.00" is not a misread 1,000,000.00.
 fn same_digits(a: Money, b: Money) -> bool {
-    let d = |m: Money| m.minor.unsigned_abs().to_string().trim_end_matches('0').to_string();
-    a.same_value(b) || (a.minor != 0 && d(a) == d(b))
+    let digits = |m: Money| m.minor.unsigned_abs();
+    a.same_value(b) || (a.minor != 0 && digits(a) == digits(b)) || (a.scale == 3 && Money::new(a.minor, 0).same_value(b))
 }
 
 /// The rows at the end of a table, the total first among them: a total may be followed by its
