@@ -142,21 +142,24 @@ const SPACE_LIKE: [char; 5] = [' ', '\u{00A0}', '\u{2009}', '\u{202F}', '\u{2007
 /// Spaces around a number and its currency (the parser's set).
 const SPACES: [char; 7] = [' ', '\u{00A0}', '\u{2009}', '\u{202F}', '\t', '\r', '\n'];
 
-/// The cell without the currency words the parser takes and a trailing Cr/Dr, trimmed.
+/// The cell without the currency words the parser takes and one side marker (Dr/Cr,
+/// Debit/Credit, «مدين»/«دائن», or a single letter) at its end or start, trimmed. The parser
+/// reads that marker as the amount's side (`side`), never as part of the number; whether the
+/// column confirms it is the numbers check's question (`num_unconfirmed_letter`, `num_wrong_side`).
 fn core(raw: &str) -> Vec<char> {
     let mut s = raw.to_string();
     for t in CURRENCY_TOKENS {
         s = s.replace(t, " ");
     }
-    let mut cs: Vec<char> = s.trim_matches(&SPACES[..]).chars().collect();
-    if cs.len() >= 2 {
-        let tail: String = cs[cs.len() - 2..].iter().collect::<String>().to_ascii_uppercase();
-        if tail == "CR" || tail == "DR" {
-            cs.truncate(cs.len() - 2);
-        }
-    }
-    let s: String = cs.into_iter().collect();
-    s.trim_matches(&SPACES[..]).chars().collect()
+    let t = s.trim_matches(&SPACES[..]);
+    let t = if let Some(n) = crate::side::mark_at_end(t) {
+        &t[..t.len() - n]
+    } else if let Some(n) = crate::side::mark_at_start(t) {
+        &t[n..]
+    } else {
+        t
+    };
+    t.trim_matches(&SPACES[..]).chars().collect()
 }
 
 /// (foreign, stray marks) of `cs` against one locale's symbols.
@@ -284,6 +287,21 @@ mod tests {
         // Shown with code points.
         assert_eq!(check("1 000'5", None).foreign_text(), "U+0020, ' U+0027");
         assert_eq!(check("١,٥", None).label(), "ar ٠–٩");
+    }
+
+    /// The side markers the parser reads (numparse::side) are not characters of the number.
+    #[test]
+    fn side_markers_are_not_foreign() {
+        for raw in ["200 Dr", "200 CR", "1,250.00 Cr.", "Dr 200", "DEBIT 1,000", "1,000 credit", "200Dr", "500 C", "D 500"] {
+            assert!(check(raw, None).foreign.is_empty(), "{raw}");
+        }
+        for raw in ["٢٠٠ مدين", "مدين ٢٠٠", "١٬٠٠٠ دائن", "٥٠٠ م", "د ٥٠٠", "٢٠٠ دائن د.ع"] {
+            assert!(check(raw, Some("IQD")).foreign.is_empty(), "{raw}");
+        }
+        // Only one marker, and only a whole word: other letters are still listed.
+        assert_eq!(check("200 Dr x", None).foreign, vec![' ', 'D', 'r', 'x']);
+        assert_eq!(check("200 Drs", None).foreign, vec![' ', 'D', 'r', 's']);
+        assert_eq!(check("1 000 Cr", None).foreign, vec![' ']);
     }
 
     #[test]
