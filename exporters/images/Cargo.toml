@@ -3,7 +3,8 @@ name = "exporter-images"
 description = "Exports page images (PNG or JPG, one per page) in a zip"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

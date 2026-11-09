@@ -3,7 +3,7 @@ name = "xtask"
 description = "Repo tasks: sync (module registration), owners, lint (strings, claims, formula guard, no CSV)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish = false
 
 [lints]

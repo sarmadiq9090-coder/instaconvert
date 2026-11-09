@@ -6,8 +6,9 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 # Owner allowlist: Apache, MIT, BSD for code; Unicode-3.0 for data (unicode tables).
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "Unicode-3.0"]
 confidence-threshold = 0.9
-# Our own crates are Apache-2.0 (workspace.package.license) and are checked like any other
-# (licenses.private.ignore stays at its default, false).
+# Our own crates are proprietary (workspace.package.license-file = LICENSE, publish = false):
+# they are `private` and skipped by the licence check; every third-party crate is still checked.
+# NOTE: crates without `publish = false` must be added to [licenses.private].
 # APPROVED by the owner on 2026-11-04 (via the manager): ISC, Zlib, and pdfium's bundled FreeType/IJG code.
 exceptions = [
   { allow = ["ISC"], crate = "libloading" },   # loads pdfium.dll (pdfium-render)
@@ -16,6 +17,9 @@ exceptions = [
   # `dirs`, which wry needs on Windows); source attribution in NOTICES.md.
   { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
+
+[licenses.private]
+ignore = true
 
 [bans]
 multiple-versions = "allow"

@@ -3,7 +3,8 @@ name = "layout"
 description = "Deskew and ruling-line table grid detection (port of the bake-off detector, no OpenCV)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 image.workspace = true

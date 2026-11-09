@@ -3,7 +3,8 @@ name = "engine-gemini"
 description = "Online reader: Google Gemini generateContent with the user's own key. Labelled not private. Builds requests and parses answers; the parent sends them."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [package.metadata.instaconvert]
 # `cargo xtask sync` links this into the app only, never into the sandboxed worker.
