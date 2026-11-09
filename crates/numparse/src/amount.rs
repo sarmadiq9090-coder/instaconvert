@@ -30,7 +30,7 @@ pub enum Issue {
     SideUnknown,
     /// A single-letter marker (`C`, `D`, «م», «د») that the column does not confirm.
     UnconfirmedLetter,
-    /// More fraction digits than the currency allows (IQD has none).
+    /// More fraction digits than the currency allows (IQD 3, USD 2, JPY none).
     TooManyDecimals,
 }
 
@@ -53,19 +53,61 @@ pub struct Amount {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CurrencyRules {
-    /// Fraction digits the currency uses (IQD 0, USD 2, KWD 3).
+    /// Fraction digits the currency uses: its ISO 4217 minor unit (IQD 3, USD 2, JPY 0).
     pub decimals: u8,
 }
 
+/// ISO 4217 minor units of every active currency whose minor unit is not 2 digits
+/// (list one, 2026). Any other code, and no code, uses 2. Codes with no minor unit
+/// (XAU, XDR, XXX …) are not money on a statement and also fall back to 2.
+pub const ISO_4217_NOT_TWO: &[(&str, u8)] = &[
+    ("BHD", 3),
+    ("BIF", 0),
+    ("CLF", 4),
+    ("CLP", 0),
+    ("DJF", 0),
+    ("GNF", 0),
+    ("IQD", 3),
+    ("ISK", 0),
+    ("JOD", 3),
+    ("JPY", 0),
+    ("KMF", 0),
+    ("KRW", 0),
+    ("KWD", 3),
+    ("LYD", 3),
+    ("OMR", 3),
+    ("PYG", 0),
+    ("RWF", 0),
+    ("TND", 3),
+    ("UGX", 0),
+    ("UYI", 0),
+    ("UYW", 4),
+    ("VND", 0),
+    ("VUV", 0),
+    ("XAF", 0),
+    ("XOF", 0),
+    ("XPF", 0),
+];
+
+/// Currencies whose minor unit exists on paper but is not used in practice, so statements
+/// write whole units (Iraqi fils): one ',' or '.' before exactly three digits groups
+/// thousands, and "1.000" is never read as one unit without a flag.
+const WHOLE_UNITS_IN_PRACTICE: &[&str] = &["IQD"];
+
 impl CurrencyRules {
+    /// `ANY` (not an ISO code) is the parsers' own "any currency": up to 6 fraction digits.
     pub fn for_code(code: Option<&str>) -> Self {
-        let decimals = match code.map(|c| c.to_ascii_uppercase()) {
-            Some(c) if c == "IQD" || c == "JPY" => 0,
-            Some(c) if matches!(c.as_str(), "KWD" | "BHD" | "OMR" | "JOD" | "TND" | "LYD") => 3,
+        let decimals = match code.map(|c| c.trim().to_ascii_uppercase()) {
             Some(c) if c == "ANY" => 6,
-            _ => 2,
+            Some(c) => ISO_4217_NOT_TWO.iter().find(|(k, _)| *k == c).map_or(2, |(_, d)| *d),
+            None => 2,
         };
         Self { decimals }
+    }
+
+    /// True for a currency written in whole units in practice (see `WHOLE_UNITS_IN_PRACTICE`).
+    pub fn whole_units_in_practice(code: Option<&str>) -> bool {
+        code.is_some_and(|c| WHOLE_UNITS_IN_PRACTICE.iter().any(|k| k.eq_ignore_ascii_case(c.trim())))
     }
 }
 
@@ -359,6 +401,37 @@ pub fn separator_use(raw: &str) -> SepUse {
 #[cfg(test)]
 mod sep_tests {
     use super::*;
+
+    #[test]
+    fn iso_4217_minor_units() {
+        let d = |c: &str| CurrencyRules::for_code(Some(c)).decimals;
+        // Iraqi dinar: 1 dinar = 1000 fils.
+        assert_eq!((d("IQD"), d("iqd"), d(" IQD ")), (3, 3, 3));
+        for (c, want) in [("KWD", 3), ("BHD", 3), ("OMR", 3), ("JOD", 3), ("TND", 3), ("LYD", 3), ("JPY", 0), ("KRW", 0), ("CLF", 4)] {
+            assert_eq!(d(c), want, "{c}");
+        }
+        for c in ["USD", "EUR", "SAR", "AED", "QAR", "EGP", "MAD", "GBP", "TRY", "IRR", "SYP", "LBP"] {
+            assert_eq!(d(c), 2, "{c}");
+        }
+        assert_eq!((CurrencyRules::for_code(None).decimals, d("ANY")), (2, 6));
+        let mut codes: Vec<&str> = ISO_4217_NOT_TWO.iter().map(|(c, _)| *c).collect();
+        assert!(codes.is_sorted(), "keep the table sorted");
+        codes.dedup();
+        assert_eq!(codes.len(), ISO_4217_NOT_TWO.len());
+        assert!(ISO_4217_NOT_TWO.iter().all(|(c, d)| c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()) && *d != 2 && *d <= 4));
+    }
+
+    #[test]
+    fn iqd_fils_are_money_not_an_issue() {
+        let iqd = CurrencyRules::for_code(Some("IQD"));
+        let a = parse_amount("1,250,000.250", iqd).unwrap();
+        assert_eq!((a.money, a.issues), (Money::new(1_250_000_250, 3), vec![]));
+        assert_eq!(a.money.minor_string(), "1250000250");
+        assert_eq!(parse_amount("100.50", iqd).unwrap().issues, vec![]);
+        assert_eq!(parse_amount("1.2345", iqd).unwrap().issues, vec![Issue::TooManyDecimals]);
+        assert!(CurrencyRules::whole_units_in_practice(Some("iqd")));
+        assert!(!CurrencyRules::whole_units_in_practice(Some("KWD")) && !CurrencyRules::whole_units_in_practice(None));
+    }
 
     #[test]
     fn separator_use_per_cell() {

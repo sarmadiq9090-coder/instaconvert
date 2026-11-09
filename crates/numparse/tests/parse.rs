@@ -92,7 +92,7 @@ fn flagged_amounts() {
     assert_eq!(ok("1.234,56", 2), (Money::new(123456, 2), vec![Issue::AmbiguousSeparator]));
     assert_eq!(ok("1,5", 2).1, vec![Issue::AmbiguousSeparator, Issue::BadGrouping]);
     assert_eq!(ok("100.50", 0).1, vec![Issue::TooManyDecimals]);
-    assert_eq!(ok("100.00", 0).1, vec![], "IQD .00 is harmless");
+    assert_eq!(ok("100.00", 0).1, vec![], ".00 in a whole-unit currency is harmless");
 }
 
 #[test]
