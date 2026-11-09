@@ -370,13 +370,17 @@ pub enum SepUse {
 
 /// The separator convention one amount's text settles, if any. Read per column by the
 /// numbers check: "1.234" is 1.234 in an English column and 1234 in a European one.
+///
+/// A mark counts only between digits (bidi marks aside): the dot of «د.ع», "Dr." or "Cr." after
+/// an amount is part of a word, not a separator.
 pub fn separator_use(raw: &str) -> SepUse {
     let mut seps: Vec<(char, usize)> = Vec::new();
     let mut n = 0usize;
-    for c in raw.chars() {
+    let cs: Vec<char> = raw.chars().filter(|c| !is_bidi_mark(*c)).collect();
+    for (i, &c) in cs.iter().enumerate() {
         if digit_value(c).is_some() {
             n += 1;
-        } else if matches!(c, ',' | '.') && n > 0 {
+        } else if matches!(c, ',' | '.') && n > 0 && cs.get(i + 1).is_some_and(|d| digit_value(*d).is_some()) {
             seps.push((c, n));
         }
     }
@@ -445,5 +449,21 @@ mod sep_tests {
         assert_eq!(separator_use("(1.234)"), SepUse::Ambiguous('.'));
         assert_eq!(separator_use("١٢٬٥٠٠٫٧٥"), SepUse::Silent);
         assert_eq!(separator_use("845000"), SepUse::Silent);
+    }
+
+    #[test]
+    fn separator_use_ignores_dots_of_words() {
+        // The dot of «د.ع» and of "Dr."/"Cr." is not a separator: "12.500 د.ع" is not European.
+        for raw in ["12.500 د.ع", "د.ع 12.500", "١٢.٥٠٠ د.ع", "12.500 Dr.", "12.500 Cr.", "Dr. 12.500", "12.500\u{200F} د.ع"] {
+            assert_eq!(separator_use(raw), SepUse::Ambiguous('.'), "{raw}");
+        }
+        for raw in ["589,000 د.ع", "589,000 Dr.", "د.ع 589,000"] {
+            assert_eq!(separator_use(raw), SepUse::Ambiguous(','), "{raw}");
+        }
+        assert_eq!(separator_use("1,234,567 د.ع"), SepUse::English);
+        assert_eq!(separator_use("35.13 Cr."), SepUse::English);
+        assert_eq!(separator_use("845000 د.ع"), SepUse::Silent);
+        assert_eq!(separator_use("845000 Dr."), SepUse::Silent);
+        assert_eq!(separator_use("1.234.567 د.ع"), SepUse::European);
     }
 }

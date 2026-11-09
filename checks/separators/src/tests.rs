@@ -170,3 +170,24 @@ fn reasons_have_both_languages() {
         assert!(!r.ar.is_empty() && !r.en.is_empty(), "{}", r.key);
     }
 }
+
+/// The dot of «د.ع» or "Dr." is a word's, not a separator: the column is not skipped as
+/// European, and reads as the same column without the words.
+#[test]
+fn currency_and_side_words_do_not_make_a_column_european() {
+    for vals in [
+        ["3,107", "12.500", "589,000", "125,000"],
+        ["12.500", "7.250", "3,107", "4.000"],
+        ["589,000", "125,000", "74,500", "1,000"],
+        ["12,500", "7,250", "3.107", "40,000"],
+    ] {
+        let plain = run(amounts(Some("IQD"), &vals));
+        for (pre, post) in [("", " د.ع"), ("د.ع ", ""), ("", " Dr.")] {
+            let worded: Vec<String> = vals.iter().map(|v| format!("{pre}{v}{post}")).collect();
+            let worded: Vec<&str> = worded.iter().map(String::as_str).collect();
+            let got: Vec<_> = run(amounts(Some("IQD"), &worded)).into_iter().map(|(r, c, _)| (r, c)).collect();
+            let want: Vec<_> = plain.iter().map(|(r, c, _)| (r.clone(), c.clone())).collect();
+            assert_eq!(got, want, "{worded:?}");
+        }
+    }
+}

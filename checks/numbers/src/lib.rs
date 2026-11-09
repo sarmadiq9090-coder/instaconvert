@@ -293,6 +293,21 @@ fn convention(doc: &Document, t: &Table, col: &model::Column) -> Convention {
         .unwrap_or(Convention::Assumed)
 }
 
+/// `raw` with each `sep` that sits between two digits replaced by `with` (or removed).
+fn swap_between_digits(raw: &str, sep: char, with: Option<char>) -> String {
+    let cs: Vec<char> = raw.chars().collect();
+    let digit = |c: Option<&char>| c.is_some_and(|c| numparse::digit_value(*c).is_some());
+    let mut out = String::with_capacity(raw.len());
+    for (i, &c) in cs.iter().enumerate() {
+        if c == sep && i > 0 && digit(cs.get(i - 1)) && digit(cs.get(i + 1)) {
+            out.extend(with);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
     // One info note per table when the default decided a cell that reads both ways.
     let mut assumed = false;
@@ -336,7 +351,8 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             };
             if other_reading {
                 // ',' as decimal → "1.234"; '.' as grouping → "1234".
-                let text = if sep == ',' { raw.replace(',', ".") } else { raw.replace('.', "") };
+                // Only the mark between digits: the dot of «د.ع» or "Dr." stays.
+                let text = swap_between_digits(raw, sep, if sep == ',' { Some('.') } else { None });
                 let Ok(alt) = parse_amount(&text, CurrencyRules { decimals: 6 }).map(|x| x.money) else { continue };
                 let (ar, en) = if sep == '.' { ("فاصلة آلاف", "groups thousands") } else { ("فاصلة عشرية", "is the decimal mark") };
                 out.push(
@@ -740,6 +756,29 @@ mod tests {
         assert!(col(&["1,250,000.250", "12,500.000", "750"], Some("IQD")).is_empty());
         // KWD really uses its fils: "1.500" reads both ways, so the table gets the info note.
         assert_eq!(col(&["1.500"], Some("KWD")), note);
+    }
+
+    /// The dot of «د.ع» or "Dr." is not a separator: "12.500 د.ع" is not a European column's
+    /// 12.5 read without a question (whole dinars: "." groups, so it is 12500).
+    #[test]
+    fn a_currency_or_side_word_does_not_make_a_column_european() {
+        for raw in ["12.500 د.ع", "د.ع 12.500", "١٢.٥٠٠ د.ع", "12.500 Dr."] {
+            let f = col(&[raw], Some("IQD"));
+            assert!(f.contains(&("t0/r0/a".into(), "num_sep_convention".into())), "{raw}: {f:?}");
+        }
+        for rows in [["589,000 د.ع", "125,000 د.ع", "12.500 د.ع"], ["589,000 Dr.", "125,000 Dr.", "12.500 Dr."]] {
+            let f = col(&rows, Some("IQD"));
+            assert!(f.contains(&("t0/r2/a".into(), "num_sep_convention".into())), "{rows:?}: {f:?}");
+            // "589,000" can only group thousands: no question on the first two rows.
+            assert!(f.iter().all(|x| x.0 == "t0/r2/a"), "{rows:?}: {f:?}");
+        }
+        // The suggestion keeps the word: 12500, not a parse failure.
+        let rr: Vec<&[&str]> = vec![&["12.500 د.ع"]];
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr);
+        t.columns[0].cur = Some("IQD".into());
+        let f = Numbers.run(&doc(vec![t]));
+        let s = f.iter().find(|x| x.reason == "num_sep_convention").unwrap();
+        assert_eq!(s.suggestion.as_deref(), Some("12500"));
     }
 
     #[test]
