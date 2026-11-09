@@ -31,8 +31,8 @@ fn golden(v: &serde_json::Value) -> Vec<(&str, &str, &str, &str)> {
 }
 
 /// Every golden input read as an amount gives exactly its cleaned value, never rounded to the
-/// currency: a fraction finer than the currency has (InstaWords rounds "0.999" SAR to one riyal,
-/// and IQD has no fils here) is kept whole and flagged.
+/// currency: a fraction finer than the currency has (InstaWords rounds "0.999" SAR to one riyal)
+/// is kept whole and flagged. IQD has 3 fils digits (ISO 4217), so "1500.125" IQD is clean.
 #[test]
 fn golden_inputs_as_amounts() {
     let v: serde_json::Value = serde_json::from_str(include_str!("normalize-vectors.json")).unwrap();
@@ -54,8 +54,8 @@ fn golden_inputs_as_amounts() {
             flagged.push(id);
         }
     }
-    // InstaWords rounds these to the currency (or, for IQD, reads fils); here they are flagged.
-    assert_eq!(flagged, ["G38", "G41", "G42", "G65", "G66", "G95"]);
+    // InstaWords rounds these to the currency; here they are flagged.
+    assert_eq!(flagged, ["G41", "G42", "G65", "G66", "G95"]);
 }
 
 fn amt(s: &str, dec: u8) -> Result<Amount, AmountError> {
