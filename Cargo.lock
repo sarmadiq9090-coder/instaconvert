@@ -61,6 +61,7 @@ dependencies = [
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-total-row",
  "check-totals",
  "check-words",
  "engine-azure",
@@ -528,6 +529,16 @@ dependencies = [
 
 [[package]]
 name = "check-text-order"
+version = "0.1.0"
+dependencies = [
+ "check-common",
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
+name = "check-total-row"
 version = "0.1.0"
 dependencies = [
  "check-common",
@@ -2771,6 +2782,7 @@ dependencies = [
  "check-outliers",
  "check-serials",
  "check-subtotals",
+ "check-total-row",
  "check-totals",
  "engine-indic-digits",
  "engine-ppocr",
@@ -4452,6 +4464,7 @@ dependencies = [
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-total-row",
  "check-totals",
  "check-words",
  "engine-indic-digits",

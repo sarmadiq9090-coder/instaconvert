@@ -17,6 +17,7 @@ extern crate check_serials;
 extern crate check_subtotals;
 extern crate check_templates;
 extern crate check_text_order;
+extern crate check_total_row;
 extern crate check_totals;
 extern crate check_words;
 extern crate engine_indic_digits;
