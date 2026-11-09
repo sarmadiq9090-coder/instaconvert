@@ -7,6 +7,14 @@
 //! (prev ± amount = balance), else the header (صرف/مدين/سحب/debit/withdrawal = out,
 //! قبض/دائن/إيداع/credit/deposit = in). Rows that agree both ways (a cash book with a
 //! per-row in/out mark) give ONE table flag, never a flag on every row.
+//!
+//! Order: a statement printed newest first is checked from the bottom up
+//! (`model::newest_first`), so its rows are not all flagged.
+//!
+//! The row before the first break: when that row's own balance was never checked (the first
+//! row with no opening balance, or a row with an unreadable amount), a misread there explains
+//! the break as well as a misread amount does. That row is flagged too, and neither repair is
+//! offered as a one-click suggestion.
 
 use linkme::distributed_slice;
 use model::{CHECKS, Cell, CellRef, Check, Document, Flag, Money, Reason, Role, RowKind, Shape, Table};
@@ -33,6 +41,11 @@ static REASONS: &[Reason] = &[
     },
     Reason {
         key: "bal_no_opening", ar: "لا يوجد رصيد افتتاحي؛ الصف الأول لم يُتحقق منه", en: "No opening balance; the first row could not be checked"
+    },
+    Reason {
+        key: "bal_prev_row",
+        ar: "أول خلل في الرصيد يأتي بعد هذا الصف، ورصيده لم يُتحقق منه: تتّسق الأرصدة إذا كان {alt}",
+        en: "The first break in the balance comes right after this row, whose balance could not be checked: the balances agree if it is {alt}",
     },
 ];
 
@@ -198,6 +211,10 @@ impl Check for Balance {
         let mut out = Vec::new();
         for t in doc.tables.iter().filter(|t| t.shape == Shape::Balance) {
             let mut rows = vals(t);
+            // In time order: the row before is the one printed below in a newest-first statement.
+            if model::newest_first(t) {
+                rows.reverse();
+            }
             let opening = t.opening_balance.as_ref().and_then(|p| Money::from_parts(p.minor.as_deref()?, p.scale).ok());
             if opening.is_none() && !rows.is_empty() {
                 out.push(Flag::new("balance", "bal_no_opening").on_table(&t.id).warn());
@@ -215,13 +232,19 @@ impl Check for Balance {
                     r.delta = r.delta.map(|d| Money::new(-d.minor, d.scale));
                 }
             }
+            // Rows whose balance agrees with the row before it.
+            let mut checked = vec![false; rows.len()];
+            let mut first_break = true;
             for i in 0..rows.len() {
                 let prev = if i == 0 { opening } else { rows[i - 1].bal };
                 let (Some(prev), Some(delta), Some(got)) = (prev, rows[i].delta, rows[i].bal) else { continue };
                 let Some(expected) = add(prev, delta) else { continue };
                 if expected.same_value(got) {
+                    checked[i] = true;
                     continue;
                 }
+                // The balance before the first break was never checked itself: it may be the misread.
+                let unchecked_prev = std::mem::take(&mut first_break) && i > 0 && !checked[i - 1];
                 let Some((bcol, crop)) = rows[i].bal_cell.clone() else { continue };
                 let r = CellRef::new(&t.id, &rows[i].id, &bcol);
                 out.push(
@@ -245,6 +268,14 @@ impl Check for Balance {
                         expected,
                     ));
                 } else if next.is_none() || next_agrees_with(got) {
+                    if unchecked_prev
+                        && let Some((pcol, pcrop)) = rows[i - 1].bal_cell.clone()
+                        && let Ok(alt) = got.checked_sub(delta)
+                    {
+                        let pr = CellRef::new(&t.id, &rows[i - 1].id, &pcol);
+                        let printed = doc.cell(&pr).map_or("", raw_of);
+                        out.push(Flag::new("balance", "bal_prev_row").at(&pr).crop(pcrop.as_ref()).arg("alt", numparse::show_like(printed, alt)));
+                    }
                     // The balance is right; the amount on this row was misread.
                     let Ok(need) = got.checked_sub(prev) else { continue };
                     // In the column's own direction: a subtracting column needs the opposite.
@@ -262,11 +293,9 @@ impl Check for Balance {
                         let cr = CellRef::new(&t.id, &rows[i].id, &k);
                         let crop = doc.cell(&cr).and_then(|c| c.crop_ref.clone());
                         let printed = doc.cell(&cr).map_or("", raw_of);
-                        out.push(suggest(
-                            Flag::new("balance", "bal_fix_amount").at(&cr).crop(crop.as_ref()).arg("alt", numparse::show_like(printed, alt)),
-                            numparse::format_like(printed, alt),
-                            alt,
-                        ));
+                        let f = Flag::new("balance", "bal_fix_amount").at(&cr).crop(crop.as_ref()).arg("alt", numparse::show_like(printed, alt));
+                        // Two repairs explain the break: offer neither as a click.
+                        out.push(if unchecked_prev { f } else { suggest(f, numparse::format_like(printed, alt), alt) });
                     }
                 }
             }
@@ -383,6 +412,52 @@ mod tests {
     fn mixed_directions_are_one_table_flag() {
         let f = cash_book(None, &[&["100", "1100"], &["50", "1050"], &["30", "1080"], &["20", "1060"]], "1000");
         assert_eq!(f, vec![("bal_direction".into(), Some("t0".into()), None)]);
+    }
+
+    #[test]
+    fn newest_first_statement_is_checked_from_the_bottom_up() {
+        assert!(run(&[&["", "50", "850"], &["200", "", "800"], &["", "1000", "1000"]]).is_empty());
+        // A misread balance: the order still shows in the rows that agree.
+        let f = run(&[&["", "10", "860"], &["", "50", "850"], &["200", "", "300"], &["", "1000", "1000"]]);
+        assert!(f.contains(&("bal_fix_balance".into(), Some("t0/r2/bal".into()), Some("800".into()))), "{f:?}");
+        assert!(f.iter().all(|x| x.1.as_deref() != Some("t0/r3/bal")), "the oldest row agrees with the opening: {f:?}");
+    }
+
+    /// No opening balance: the first row is never checked, so when the first break comes
+    /// right after it, its balance may be the misread as much as the amount below it.
+    #[test]
+    fn the_row_before_the_first_break_is_flagged() {
+        let t = table(
+            "t0",
+            Shape::Balance,
+            &[("dr", Role::Debit), ("cr", Role::Credit), ("bal", Role::Balance)],
+            &[&["", "1000", "1100"], &["200", "", "800"], &["", "50", "850"]],
+        );
+        let f = Balance.run(&doc(vec![t]));
+        let got: Vec<_> = f.iter().map(|f| (f.reason.as_str(), f.cell.as_deref(), f.args.get("alt").map(String::as_str), f.suggestion.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("bal_no_opening", Some("t0"), None, None),
+                ("bal_row", Some("t0/r1/bal"), None, None),
+                ("bal_prev_row", Some("t0/r0/bal"), Some("1000"), None),
+                // Two repairs explain the break: neither is a click.
+                ("bal_fix_amount", Some("t0/r1/dr"), Some("300"), None),
+            ]
+        );
+        assert_eq!(f[2].severity, model::Severity::Error);
+        // Newest first: the row before in time is the one printed below.
+        let t = table(
+            "t0",
+            Shape::Balance,
+            &[("dr", Role::Debit), ("cr", Role::Credit), ("bal", Role::Balance)],
+            &[&["", "50", "850"], &["200", "", "800"], &["", "1000", "1100"]],
+        );
+        let f = Balance.run(&doc(vec![t]));
+        assert!(f.iter().any(|f| f.reason == "bal_prev_row" && f.cell.as_deref() == Some("t0/r2/bal")), "{f:?}");
+        // Only the first break: a later one has a checked row before it.
+        let f = run(&[&["", "1000", "1000"], &["200", "", "800"], &["", "50", "900"], &["", "10", "860"]]);
+        assert!(f.iter().all(|x| x.0 != "bal_prev_row"), "{f:?}");
     }
 
     #[test]
