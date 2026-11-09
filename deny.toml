@@ -27,6 +27,16 @@ deny = [
 [advisories]
 version = 2
 yanked = "deny"
+# Vulnerabilities always fail. These three are "unmaintained" notices with no safe upgrade,
+# reviewed 2026-11-08 (claude/ci-hygiene); revisit when krilla moves to harfrust/skrifa.
+ignore = [
+  # gtk-rs build-time macro, Linux only (tao/wry on Linux); not in the Windows binaries.
+  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained, compile-time only, Linux GUI deps" },
+  # krilla (searchable PDF writer) shapes and subsets our two bundled OFL fonts only;
+  # user PDFs are read by pdfium, never by these crates.
+  { id = "RUSTSEC-2026-0206", reason = "rustybuzz: unmaintained, via krilla, bundled fonts only" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained, via krilla, bundled fonts only" },
+]
 
 [sources]
 unknown-registry = "deny"
