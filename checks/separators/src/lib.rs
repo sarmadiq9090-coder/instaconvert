@@ -235,6 +235,9 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
         return; // a European column is the numbers check's question
     }
     let cur_decimals = col.cur.as_deref().map(|c| CurrencyRules::for_code(Some(c)).decimals);
+    // Written in whole units: no minor unit (JPY), or one not used in practice (IQD has 3
+    // fils digits by ISO 4217, but Iraqi amounts are whole dinars). Its '.' and ',' group.
+    let whole = cur_decimals == Some(0) || CurrencyRules::whole_units_in_practice(col.cur.as_deref());
     let mut by_scale = std::collections::BTreeMap::<u8, usize>::new();
     for e in &es {
         *by_scale.entry(e.form.money.scale).or_insert(0) += 1;
@@ -252,7 +255,9 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
         seen.into_iter().max_by_key(|(_, n)| *n).map(|(c, _)| c)
     };
     let decimal_column = n_d >= 2 && n_d * 2 > es.len();
-    let three = (d == 3 && decimal_column) || (cur_decimals == Some(3) && n_d >= 1 && d == 3);
+    // The currency alone makes a 3-decimal column only when its fils are in use (KWD, BHD);
+    // IQD fils need the column's own evidence (most amounts printed with 3 decimals).
+    let three = (d == 3 && decimal_column) || (cur_decimals == Some(3) && !whole && n_d >= 1 && d == 3);
     let grouped = es.iter().filter(|e| e.form.money.scale == 0 && e.form.group.is_some()).count();
     for (i, e) in es.iter().enumerate() {
         let f = &e.form;
@@ -270,7 +275,7 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
         }
         // ١٢٫٥٠٠ in a column of whole, grouped amounts: the mark groups.
         // The only cell with decimals at all.
-        if n_d == 1 && n_plain * 4 >= es.len() * 3 && grouped >= 2 && f.money.scale == 3 && f.seps == 1 && !(cur_decimals == Some(0) && f.dec == Some('.')) {
+        if n_d == 1 && n_plain * 4 >= es.len() * 3 && grouped >= 2 && f.money.scale == 3 && f.seps == 1 && !(whole && f.dec == Some('.')) {
             let g = es.iter().find_map(|x| x.form.group).unwrap_or(',');
             let chars: Vec<char> = e.raw.chars().collect();
             if let Some(idx) = (0..chars.len()).rev().find(|j| Some(chars[*j]) == f.dec) {

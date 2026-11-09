@@ -95,6 +95,21 @@ fn consistent_columns_are_silent() {
     assert!(run(amounts(Some("IQD"), &["589,000", "125,000", "74,500", "1,000"])).is_empty());
 }
 
+/// ISO 4217 gives IQD 3 minor digits, but Iraqi amounts are whole dinars: one "12.500" among
+/// whole grouped thousands does not make the column a fils column (the numbers check owns the
+/// '.'), and the grouped amounts are not decimals misread as group marks.
+#[test]
+fn iqd_is_whole_dinars_in_practice() {
+    let t = amounts(Some("IQD"), &["3,107", "12.500", "589,000", "125,000"]);
+    assert!(run(t).is_empty(), "{:?}", run(amounts(Some("IQD"), &["3,107", "12.500", "589,000", "125,000"])));
+    // A currency that uses its fils still reads the lone '.' as a group mark misread.
+    let t = amounts(Some("KWD"), &["12.500", "7.250", "3,107", "4.000"]);
+    assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "3.107"));
+    // IQD fils printed in full on most rows: the column's own evidence still counts.
+    let t = amounts(Some("IQD"), &["12.500", "7.250", "3,107", "4.000"]);
+    assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "3.107"));
+}
+
 fn totals_table(vals: &[&str], total: &str) -> Table {
     let mut t = amounts(None, vals);
     t.shape = Shape::TotalsOnly;
