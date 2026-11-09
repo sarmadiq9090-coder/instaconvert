@@ -274,7 +274,9 @@ impl Check for Balance {
                     {
                         let pr = CellRef::new(&t.id, &rows[i - 1].id, &pcol);
                         let printed = doc.cell(&pr).map_or("", raw_of);
-                        out.push(Flag::new("balance", "bal_prev_row").at(&pr).crop(pcrop.as_ref()).arg("alt", numparse::show_like_in(printed, alt, Role::Balance)));
+                        out.push(
+                            Flag::new("balance", "bal_prev_row").at(&pr).crop(pcrop.as_ref()).arg("alt", numparse::show_like_in(printed, alt, Role::Balance)),
+                        );
                     }
                     // The balance is right; the amount on this row was misread.
                     let Ok(need) = got.checked_sub(prev) else { continue };
