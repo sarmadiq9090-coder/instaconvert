@@ -234,3 +234,67 @@ fn a_page_flag_is_listed_with_its_page() {
         assert!(strings.contains(">Page 3<"), "{strings}");
     }
 }
+
+fn export_ar(d: &model::Document) -> Vec<u8> {
+    let mut out = Vec::new();
+    exporter_xlsx::Xlsx.export(d, &ExportOpts { lang: Lang::Ar, review: false, images: None }, &mut out).unwrap();
+    out
+}
+
+/// Excel keeps 15 digits of a number: an amount with more (decimals included) is text with a
+/// note, and its column total is the exact sum as text, never a SUM that would skip it.
+#[test]
+fn amounts_past_15_digits_are_text_with_a_note() {
+    // 15 digits fit: 999,999,999,999,999 and 9,999,999,999,999.99 stay numbers.
+    let mut tb = table(
+        "t0",
+        Shape::TotalsOnly,
+        &[("d", Role::Details), ("a", Role::Amount), ("b", Role::Amount)],
+        &[&["x", "1,234,567,890,123,456", "999,999,999,999,999"], &["y", "1,000", "9,999,999,999,999.99"]],
+    );
+    tb.printed_total = Some(total("12,345,678,901,234,567", "a"));
+    let out = export_ar(&doc(vec![tb]));
+    let s1 = part(&out, "xl/worksheets/sheet1.xml");
+    let shared = part(&out, "xl/sharedStrings.xml");
+    assert!(shared.contains("1,234,567,890,123,456"), "the long amount as printed, as text");
+    assert!(!s1.contains("<v>1234567890123456</v>") && !s1.contains("1.234567890123456E"), "{s1}");
+    assert!(s1.contains("<v>999999999999999</v>"), "15 digits stay a number: {s1}");
+    assert!(s1.contains("<v>9999999999999.99</v>"), "{s1}");
+    // Column a: exact sum as text, no formula. Column b: its sum is 16 digits, so text too.
+    assert!(!s1.contains("<f>"), "no SUM over a column Excel cannot hold exactly: {s1}");
+    assert!(shared.contains("1234567890124456"), "exact sum of a: {shared}");
+    assert!(shared.contains("1009999999999998.99"), "exact sum of b: {shared}");
+    // The printed total is text too.
+    assert!(shared.contains("12,345,678,901,234,567"));
+    let notes = part(&out, "xl/comments1.xml");
+    let why = model::walk::t("xlsx_long_number", Lang::Ar);
+    assert!(why.contains("١٥"), "{why}");
+    // The long cell, the two sums and the printed total.
+    assert_eq!(notes.matches(why.as_str()).count(), 4, "{notes}");
+}
+
+#[test]
+fn fifteen_digit_amounts_keep_their_sum_formula() {
+    let tb = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &[&["100,000,000,000,000"], &["899,999,999,999,999"]]);
+    let out = export_ar(&doc(vec![tb]));
+    let s1 = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(s1.contains("<f>SUM(A2:A3)</f><v>999999999999999</v>"), "{s1}");
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&out)).unwrap();
+    assert!(z.by_name("xl/comments1.xml").is_err(), "nothing to explain");
+}
+
+#[test]
+fn a_long_field_value_is_text_with_a_note() {
+    let mut d = doc(vec![]);
+    d.fields = vec![model::Field {
+        key: "total".into(),
+        raw: "1,000,000,000,000,000".into(),
+        value: Some(model::Value::Money { minor: "1000000000000000".into(), scale: 0 }),
+        ..Default::default()
+    }];
+    let out = export_ar(&d);
+    let s1 = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(!s1.contains("<v>1000000000000000</v>"), "{s1}");
+    assert!(part(&out, "xl/sharedStrings.xml").contains("1,000,000,000,000,000"));
+    assert!(part(&out, "xl/comments1.xml").contains(&model::walk::t("xlsx_long_number", Lang::Ar)));
+}
