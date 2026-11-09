@@ -257,7 +257,9 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
     let decimal_column = n_d >= 2 && n_d * 2 > es.len();
     // The currency alone makes a 3-decimal column only when its fils are in use (KWD, BHD);
     // IQD fils need the column's own evidence (most amounts printed with 3 decimals).
-    let three = (d == 3 && decimal_column) || (cur_decimals == Some(3) && !whole && n_d >= 1 && d == 3);
+    // The numbers check reads the column the same way (`CurrencyRules::minor_in_use`).
+    let scales: Vec<u8> = es.iter().map(|e| e.form.money.scale).collect();
+    let three = CurrencyRules { decimals: 3 }.minor_in_use(&scales) || (cur_decimals == Some(3) && !whole && n_d >= 1 && d == 3);
     let grouped = es.iter().filter(|e| e.form.money.scale == 0 && e.form.group.is_some()).count();
     for (i, e) in es.iter().enumerate() {
         let f = &e.form;

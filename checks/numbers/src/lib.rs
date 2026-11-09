@@ -313,9 +313,6 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
     let mut assumed = false;
     for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
         let rules = CurrencyRules::for_code(col.cur.as_deref());
-        // No minor unit (JPY), or one not used in practice (IQD fils): one separator before
-        // exactly three digits can only group thousands.
-        let whole = rules.decimals == 0 || CurrencyRules::whole_units_in_practice(col.cur.as_deref());
         let conv = convention(doc, t, col);
         let cells: Vec<_> = t
             .rows
@@ -324,6 +321,12 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             .filter_map(|r| r.cell(&col.key).map(|c| (r, c)))
             .filter(|(_, c)| !c.raw.trim().is_empty())
             .collect();
+        // No minor unit (JPY), or one not used in practice (IQD fils): one separator before
+        // exactly three digits can only group thousands. Unless the column prints its fils in
+        // full on most rows: then the separators check reads its '.' as the decimal mark (and
+        // asks of a "3,107" among them), and this check does not contradict it.
+        let printed: Vec<u8> = cells.iter().filter_map(|(_, c)| parse_amount(c.raw.trim(), rules).ok()).map(|a| a.money.scale).collect();
+        let whole = rules.decimals == 0 || (CurrencyRules::whole_units_in_practice(col.cur.as_deref()) && !rules.minor_in_use(&printed));
         let mut scales: Vec<(usize, u8)> = Vec::new();
         for (i, (r, c)) in cells.iter().enumerate() {
             let raw = c.raw.trim();
@@ -779,6 +782,20 @@ mod tests {
         let f = Numbers.run(&doc(vec![t]));
         let s = f.iter().find(|x| x.reason == "num_sep_convention").unwrap();
         assert_eq!(s.suggestion.as_deref(), Some("12500"));
+    }
+
+    /// IQD fils printed in full on most rows: the separators check reads "3,107" as 3.107 among
+    /// them, so "12.500" is not also asked as 12500 here (the two checks would contradict).
+    #[test]
+    fn iqd_fils_in_use_by_the_column_are_not_thousands() {
+        let f = col(&["12.500", "7.250", "3,107", "4.000"], Some("IQD"));
+        assert!(f.iter().all(|x| x.1 != "num_sep_convention"), "{f:?}");
+        // One "12.500" among whole thousands is still asked.
+        let f = col(&["589,000", "125,000", "12.500", "74,500"], Some("IQD"));
+        assert_eq!(f.iter().filter(|x| x.1 == "num_sep_convention").map(|x| x.0.as_str()).collect::<Vec<_>>(), ["t0/r2/a"]);
+        // Two of four is no majority: still whole dinars.
+        let f = col(&["12.500", "7.250", "589,000", "125,000"], Some("IQD"));
+        assert_eq!(f.iter().filter(|x| x.1 == "num_sep_convention").count(), 2, "{f:?}");
     }
 
     #[test]

@@ -109,6 +109,15 @@ impl CurrencyRules {
     pub fn whole_units_in_practice(code: Option<&str>) -> bool {
         code.is_some_and(|c| WHOLE_UNITS_IN_PRACTICE.iter().any(|k| k.eq_ignore_ascii_case(c.trim())))
     }
+
+    /// True when a column's own amounts show its minor unit in use: most of them (at least two)
+    /// printed with this many decimals (`scales`, one per amount, as printed). A currency
+    /// written in whole units in practice (IQD) then has its fils written in full in that
+    /// column. The numbers and separators checks both read a column this way, so they agree.
+    pub fn minor_in_use(self, scales: &[u8]) -> bool {
+        let n = scales.iter().filter(|s| **s == self.decimals).count();
+        self.decimals > 0 && n >= 2 && n * 2 > scales.len()
+    }
 }
 
 /// Currency words and symbols that may sit beside an amount.
@@ -435,6 +444,10 @@ mod sep_tests {
         assert_eq!(parse_amount("1.2345", iqd).unwrap().issues, vec![Issue::TooManyDecimals]);
         assert!(CurrencyRules::whole_units_in_practice(Some("iqd")));
         assert!(!CurrencyRules::whole_units_in_practice(Some("KWD")) && !CurrencyRules::whole_units_in_practice(None));
+        // Fils in use: most amounts (at least two) with 3 decimals.
+        assert!(iqd.minor_in_use(&[3, 3, 0, 3]) && iqd.minor_in_use(&[3, 3]));
+        assert!(!iqd.minor_in_use(&[3]) && !iqd.minor_in_use(&[3, 0, 0, 3]) && !iqd.minor_in_use(&[2, 2, 2]));
+        assert!(!CurrencyRules::for_code(Some("JPY")).minor_in_use(&[0, 0, 0]));
     }
 
     #[test]

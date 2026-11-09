@@ -105,8 +105,10 @@ fn iqd_is_whole_dinars_in_practice() {
     // A currency that uses its fils still reads the lone '.' as a group mark misread.
     let t = amounts(Some("KWD"), &["12.500", "7.250", "3,107", "4.000"]);
     assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "3.107"));
-    // IQD fils printed in full on most rows: the column's own evidence still counts.
+    // IQD fils printed in full on most rows: the column's own evidence still counts, and the
+    // numbers check agrees (no «'.' groups thousands» on 12.500, 7.250, 4.000).
     let t = amounts(Some("IQD"), &["12.500", "7.250", "3,107", "4.000"]);
+    // (checks/numbers: `iqd_fils_in_use_by_the_column_are_not_thousands`.)
     assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "3.107"));
 }
 
