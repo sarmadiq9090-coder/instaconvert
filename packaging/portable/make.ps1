@@ -13,7 +13,7 @@ Copy-Item target/release/instaconvert-worker.exe $dir
 Copy-Item (Join-Path $Pdfium "pdfium.dll") $dir
 New-Item -ItemType Directory -Force -Path "$dir/licenses" | Out-Null
 Copy-Item -Recurse (Join-Path $Pdfium "licenses/pdfium") "$dir/licenses/"
-Copy-Item LICENSE, NOTICE, NOTICES.md, TRADEMARKS.md "$dir/licenses/"
+Copy-Item LICENSE, NOTICE, NOTICES.md, THIRD-PARTY-NOTICES.txt, TRADEMARKS.md "$dir/licenses/"
 Copy-Item ui/core/fonts/OFL.txt "$dir/licenses/OFL-fonts.txt"
 if (Test-Path dist-models) { Copy-Item -Recurse dist-models "$dir/models" }
 $zip = Join-Path $Out "$name.zip"
