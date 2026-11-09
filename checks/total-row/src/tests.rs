@@ -102,6 +102,35 @@ fn a_total_label_outside_the_details_column_is_read() {
 }
 
 #[test]
+fn a_total_row_followed_by_words_or_a_net_line_is_flagged() {
+    let words = ["", "", "فقط مليون وثلاثمائة وخمسة وثمانون ألفًا وسبعمائة وخمسون دينارًا لا غير", ""];
+    let net = ["", "", "الصافي", "1,380,750.75"];
+    let total = ["", "", "المج", "1,385,750.75"];
+    let rows = |tail: &[[&str; 4]]| {
+        let mut v = WESTERN.to_vec();
+        v.extend_from_slice(tail);
+        ledger(&v)
+    };
+    // The total, then its amount in words; then a net line; then both.
+    assert_eq!(run(rows(&[total, words])), one("trow_sum_as_data"));
+    assert_eq!(run(rows(&[total, net])), one("trow_sum_as_data"));
+    assert_eq!(run(rows(&[total, net, words])), one("trow_sum_as_data"));
+    let f = TotalRow.run(&doc(vec![rows(&[total, words])]));
+    assert_eq!((f[0].args["label"].as_str(), f[0].args["raw"].as_str()), ("المج", "1,385,750.75"));
+    // Unlabelled, and in Arabic-Indic digits.
+    let mut v = INDIC.to_vec();
+    v.extend([["", "", "", "١٬٣٨٥٬٧٥٠٫٧٥"], ["", "", "فقط لا غير", ""]]);
+    assert_eq!(run(ledger(&v)), one("trow_sum_as_data"));
+    // By its label, the amount misread.
+    assert_eq!(run(rows(&[["", "", "المجموع", "1,885,750.75"], net])), one("trow_label_as_data"));
+    // An ordinary data row after the total-looking one: the rows above it are not passed over.
+    let data = ["5", "13/01/2024", "إيجار المخزن", "40,000.00"];
+    assert!(run(rows(&[["", "", "تسوية", "1,385,750.75"], data])).is_empty());
+    // A words line after ordinary rows is silent.
+    assert!(run(rows(&[words])).is_empty());
+}
+
+#[test]
 fn a_total_row_whose_amount_is_misread_is_flagged_by_its_label() {
     let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["", "", "المجمو", "1,885,750.75"])]));
     assert_eq!(f.len(), 1);

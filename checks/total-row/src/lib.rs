@@ -1,7 +1,7 @@
 //! Total row. A printed total that no check ever sees as a total goes wrong without a flag:
 //!
-//! - `trow_sum_as_data`: the table has no printed total, and its last row is the total read as an
-//!   ordinary row (its label misread, «المج» for «المجموع», so the reader kept it as data). Its
+//! - `trow_sum_as_data`: the table has no printed total, and its last row (or the one before its
+//!   amount in words «فقط … لا غير» or a net line «الصافي») is the total read as an ordinary row (its label misread, «المج» for «المجموع», so the reader kept it as data). Its
 //!   amount has the digits of the sum of the rows above it, and the row is unlike them (no serial
 //!   or date where they have one, no details, or a total's label). Nothing was reconciled.
 //! - `trow_label_as_data`: the same row by its label and its missing serial and date, when its
@@ -26,13 +26,13 @@ static TOTAL_ROW: &dyn Check = &TotalRow;
 static REASONS: &[Reason] = &[
     Reason {
         key: "trow_sum_as_data",
-        ar: "يبدو أن الصف الأخير «{label}» هو مجموع الجدول قُرئ صفًّا عاديًّا: «{raw}» في عمود «{column}» له أرقام مجموع الصفوف التي فوقه ({sum})، فلم يُطابَق الجدول مع مجموعه. قارنه بالأصل",
-        en: "The last row “{label}” looks like the table's total read as an ordinary row: “{raw}” in column “{column}” has the digits of the sum of the rows above it ({sum}), so the table was not reconciled with its total. Compare it with the original",
+        ar: "يبدو أن الصف «{label}» في آخر الجدول هو مجموع الجدول قُرئ صفًّا عاديًّا: «{raw}» في عمود «{column}» له أرقام مجموع الصفوف التي فوقه ({sum})، فلم يُطابَق الجدول مع مجموعه. قارنه بالأصل",
+        en: "The row “{label}” at the end of the table looks like the table's total read as an ordinary row: “{raw}” in column “{column}” has the digits of the sum of the rows above it ({sum}), so the table was not reconciled with its total. Compare it with the original",
     },
     Reason {
         key: "trow_label_as_data",
-        ar: "يبدو أن الصف الأخير «{label}» هو سطر المجموع قُرئ صفًّا عاديًّا (لا تسلسل فيه ولا تاريخ)، فلم يُطابَق الجدول مع مجموعه. قارنه بالأصل",
-        en: "The last row “{label}” looks like the total line read as an ordinary row (no serial and no date), so the table was not reconciled with its total. Compare it with the original",
+        ar: "يبدو أن الصف «{label}» في آخر الجدول هو سطر المجموع قُرئ صفًّا عاديًّا (لا تسلسل فيه ولا تاريخ)، فلم يُطابَق الجدول مع مجموعه. قارنه بالأصل",
+        en: "The row “{label}” at the end of the table looks like the total line read as an ordinary row (no serial and no date), so the table was not reconciled with its total. Compare it with the original",
     },
     Reason {
         key: "trow_total_decimals",
@@ -48,6 +48,11 @@ const TOTAL_WORDS: &[&str] = &["المجموع", "المجموع الكلي", "�
 const MOST: f64 = 0.8;
 /// Rows above the last one needed to say what the table's rows look like.
 const MIN_ABOVE: usize = 3;
+/// Rows at the end of a table tried as its total (the total, its amount in words, a net line).
+const TAIL: usize = 3;
+/// First words of a line that may follow the total: the net or the balance, or the amount in
+/// words («فقط … لا غير», "Only …"). Folded before comparing.
+const AFTER_TOTAL_WORDS: &[&str] = &["الصافي", "صافي", "الرصيد", "رصيد", "فقط", "net", "balance", "only"];
 
 impl Check for TotalRow {
     fn id(&self) -> &'static str {
@@ -109,11 +114,44 @@ fn same_digits(a: Money, b: Money) -> bool {
     a.same_value(b) || (a.minor != 0 && d(a) == d(b))
 }
 
+/// The rows at the end of a table, the total first among them: a total may be followed by its
+/// amount in words («فقط … لا غير») or a net or balance line («الصافي»), so the last few rows
+/// with an amount are tried, each with the rows before it as the rows it sums.
 fn total_as_data(t: &Table) -> Option<Flag> {
     let rows: Vec<&Row> = t.rows.iter().filter(|r| r.kind == RowKind::Data && r.cells.iter().any(|c| !display_text(c).trim().is_empty())).collect();
-    let (last, above) = rows.split_last()?;
+    let mut by_label = None;
+    for i in (rows.len().saturating_sub(TAIL)..rows.len()).rev() {
+        let (row, above) = (rows[i], &rows[..i]);
+        if has_amount(t, row) {
+            let (by_sum, label) = row_as_total(t, row, above);
+            if by_sum.is_some() {
+                return by_sum;
+            }
+            by_label = by_label.or(label);
+        }
+        // Only a line that may follow a total is passed over to try the row above it.
+        if !follows_total(t, row) {
+            break;
+        }
+    }
+    by_label
+}
+
+fn has_amount(t: &Table, r: &Row) -> bool {
+    t.columns.iter().filter(|c| matches!(c.role, Role::Amount | Role::Debit | Role::Credit)).any(|c| !is_blank(r, &c.key))
+}
+
+/// A line that may follow the total: no amount (the amount in words), a total's label, or a
+/// net or balance line.
+fn follows_total(t: &Table, r: &Row) -> bool {
+    let first_word = |s: &str| fold(s.trim_matches(|c: char| c.is_whitespace() || LABEL_PUNCT.contains(&c))).split_whitespace().next().map(String::from);
+    !has_amount(t, r) || labelled(t, r) || label_cells(t, r).filter_map(first_word).any(|w| AFTER_TOTAL_WORDS.iter().any(|a| fold(a) == w))
+}
+
+/// (the row is the total by its amount, the row is the total by its label alone).
+fn row_as_total(t: &Table, last: &Row, above: &[&Row]) -> (Option<Flag>, Option<Flag>) {
     if above.len() < MIN_ABOVE {
-        return None;
+        return (None, None);
     }
     // A cell most rows have and the last row has not (blank, or holding the total's word).
     let missing = |role: Role| {
@@ -128,7 +166,7 @@ fn total_as_data(t: &Table) -> Option<Flag> {
     let no_serial_or_date = missing(Role::Serial) || missing(Role::Date);
     let unlike = labelled || no_serial_or_date || missing(Role::Details);
     if !unlike {
-        return None;
+        return (None, None);
     }
     let flag = |reason: &str, crop| Flag::new("total_row", reason).on_table(&t.id).crop(crop).arg("label", &label);
     for c in t.columns.iter().filter(|c| matches!(c.role, Role::Amount | Role::Debit | Role::Credit)) {
@@ -148,17 +186,16 @@ fn total_as_data(t: &Table) -> Option<Flag> {
             }
         }
         if known && terms >= MIN_ABOVE && !sum.is_zero() && same_digits(v, sum) {
-            return Some(
-                flag("trow_sum_as_data", cell.crop_ref.as_ref())
-                    .arg("raw", display_text(cell).trim())
-                    .arg("column", header(c, Lang::Ar))
-                    .arg("sum", sum)
-                    .impact(v.minor_string()),
-            );
+            let f = flag("trow_sum_as_data", cell.crop_ref.as_ref())
+                .arg("raw", display_text(cell).trim())
+                .arg("column", header(c, Lang::Ar))
+                .arg("sum", sum)
+                .impact(v.minor_string());
+            return (Some(f), None);
         }
     }
     // By its label alone the row is a guess: it also needs the serial and date the rows have.
-    (labelled && no_serial_or_date).then(|| flag("trow_label_as_data", None).warn())
+    (None, (labelled && no_serial_or_date).then(|| flag("trow_label_as_data", None).warn()))
 }
 
 fn total_decimals(t: &Table) -> Option<Flag> {
