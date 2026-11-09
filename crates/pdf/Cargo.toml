@@ -24,3 +24,6 @@ check-agreement = { path = "../../checks/agreement" }
 check-completeness = { path = "../../checks/completeness" }
 check-dates = { path = "../../checks/dates" }
 check-balance = { path = "../../checks/balance" }
+# Synthetic Arabic PDFs for the text-layer tests (same krilla the pdf-ocr exporter uses).
+krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
+unicode-normalization = "0.1.24"
