@@ -41,6 +41,7 @@ check-letter = { path = "../../checks/letter" }
 check-numbers = { path = "../../checks/numbers" }
 check-online = { path = "../../checks/online" }
 check-outliers = { path = "../../checks/outliers" }
+check-separators = { path = "../../checks/separators" }
 check-serials = { path = "../../checks/serials" }
 check-subtotals = { path = "../../checks/subtotals" }
 check-templates = { path = "../../checks/templates" }

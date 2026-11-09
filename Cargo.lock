@@ -56,6 +56,7 @@ dependencies = [
  "check-numbers",
  "check-online",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-templates",
@@ -474,6 +475,16 @@ dependencies = [
 
 [[package]]
 name = "check-outliers"
+version = "0.1.0"
+dependencies = [
+ "check-common",
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
+name = "check-separators"
 version = "0.1.0"
 dependencies = [
  "check-common",
@@ -4436,6 +4447,7 @@ dependencies = [
  "check-numbers",
  "check-online",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-templates",

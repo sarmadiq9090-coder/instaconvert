@@ -12,6 +12,7 @@ extern crate check_letter;
 extern crate check_numbers;
 extern crate check_online;
 extern crate check_outliers;
+extern crate check_separators;
 extern crate check_serials;
 extern crate check_subtotals;
 extern crate check_templates;
