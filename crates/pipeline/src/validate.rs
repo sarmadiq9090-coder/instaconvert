@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use model::{CHECKS, Calendar, CellRef, Document, Flag, FlagStatus, Role, Value, recompute_summary};
-use numparse::{CurrencyRules, parse_amount, parse_date, parse_int};
+use numparse::{CurrencyRules, Sides, parse_amount_in, parse_date, parse_int};
 
 /// Parse `raw` for a column role. `None` = could not parse (the checks flag it).
 pub fn parse_value(role: Role, raw: &str, cur: Option<&str>, dmy: bool) -> Option<Value> {
@@ -12,7 +12,11 @@ pub fn parse_value(role: Role, raw: &str, cur: Option<&str>, dmy: bool) -> Optio
         return None;
     }
     match role {
-        r if r.is_money() => parse_amount(raw, CurrencyRules::for_code(cur)).ok().map(|a| Value::Money { minor: a.money.minor_string(), scale: a.money.scale }),
+        // Dr/Cr markers by the column's role (a debit stays positive). A single letter is read
+        // here too; the numbers check flags it unless the column confirms it.
+        r if r.is_money() => parse_amount_in(raw, CurrencyRules::for_code(cur), Sides::column(r, true))
+            .ok()
+            .map(|a| Value::Money { minor: a.money.minor_string(), scale: a.money.scale }),
         Role::Date => parse_date(raw, dmy).ok().map(|d| Value::Date { iso: d.iso(), cal: d.cal }),
         Role::Serial => parse_int(raw).map(|(v, _)| Value::Int { v: v.to_string() }),
         _ => Some(Value::Text { s: raw.to_string() }),
@@ -41,7 +45,9 @@ pub(crate) fn typed_suggestion(doc: &Document, c: &CellRef, raw: &str) -> Option
     let col = &t.columns[ci];
     let dmy = column_dmy(t.rows.iter().filter_map(|r| r.cells.get(ci)).map(|c| c.raw.as_str()));
     // A reading the number check would itself question (misplaced separators …) is no suggestion.
-    if col.role.is_money() && !parse_amount(raw.trim(), CurrencyRules::for_code(col.cur.as_deref())).is_ok_and(|a| a.issues.is_empty()) {
+    if col.role.is_money()
+        && !parse_amount_in(raw.trim(), CurrencyRules::for_code(col.cur.as_deref()), Sides::column(col.role, false)).is_ok_and(|a| a.issues.is_empty())
+    {
         return None;
     }
     match parse_value(col.role, raw, col.cur.as_deref(), dmy)? {

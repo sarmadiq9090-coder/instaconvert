@@ -8,7 +8,7 @@ use model::{
     Cell, CellJob, Column, CropRef, Digits, Dir, Document, Flag, Mode, Page, PrintedTotal, Read, Role, Row, RowKind, Shape, Slot, Source, SourceKind, Table,
     TextChar, TextOrder,
 };
-use numparse::{CurrencyRules, parse_amount};
+use numparse::{CurrencyRules, Sides, parse_amount, parse_amount_in};
 use rayon::prelude::*;
 
 use crate::read;
@@ -357,7 +357,9 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             let sums_up = || -> bool {
                 let Some(ai) = amount_col else { return false };
                 let ids_empty = cells.iter().zip(&roles).filter(|(_, r)| matches!(r, Role::Serial | Role::Date)).all(|(c, _)| c.raw.trim().is_empty());
-                let parse = |s: &str| parse_amount(s, CurrencyRules { decimals: 6 }).ok().filter(|a| a.issues.is_empty()).map(|a| a.money);
+                let parse = |s: &str| {
+                    parse_amount_in(s, CurrencyRules { decimals: 6 }, Sides::column(roles[ai], false)).ok().filter(|a| a.issues.is_empty()).map(|a| a.money)
+                };
                 let Some(want) = parse(&cells[ai].raw) else { return false };
                 let mut sum = model::Money::default();
                 for (k, c) in &rows[..last] {
@@ -635,7 +637,7 @@ fn text_order_score(t: &[PTable]) -> f32 {
             for (c, role) in cells.iter().zip(&pt.roles) {
                 if role.is_money() && !c.raw.trim().is_empty() {
                     n += 1;
-                    ok += usize::from(parse_amount(&c.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.is_empty()));
+                    ok += usize::from(parse_amount_in(&c.raw, CurrencyRules { decimals: 6 }, Sides::column(*role, true)).is_ok_and(|a| a.issues.is_empty()));
                 }
             }
         }
@@ -1067,8 +1069,10 @@ impl Collected {
             let columns: Vec<Column> =
                 roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
             let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
-            let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
-                let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
+            // A printed total or opening balance is read like its column (Dr/Cr by role).
+            let role_of = |col: &Option<String>| col.as_ref().and_then(|k| keys.iter().position(|x| x == k)).and_then(|i| roles.get(i).copied());
+            let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>, role: Role| -> PrintedTotal {
+                let a = parse_amount_in(&raw, CurrencyRules { decimals: 6 }, Sides::column(role, false)).ok();
                 PrintedTotal {
                     minor: a.as_ref().map(|a| a.money.minor_string()),
                     scale: a.as_ref().map_or(0, |a| a.money.scale),
@@ -1085,13 +1089,15 @@ impl Collected {
             } else {
                 Shape::NoTotal
             };
-            let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone()));
+            let total_role = role_of(&total_col).unwrap_or(Role::Amount);
+            let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone(), total_role));
             if let Some(p) = &printed_total
-                && parse_amount(&p.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| !a.issues.is_empty())
+                && parse_amount_in(&p.raw, CurrencyRules { decimals: 6 }, Sides::column(total_role, false)).is_ok_and(|a| !a.issues.is_empty())
             {
                 flags.push(Flag::new("pipeline", "pipe_total_issue").on_table(&format!("t{ti}")).arg("raw", &p.raw).crop(p.crop_ref.as_ref()));
             }
-            let opening_balance = opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned()));
+            let opening_balance =
+                opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned(), Role::Balance));
             let mut table = Table {
                 id: format!("t{ti}"),
                 shape,
