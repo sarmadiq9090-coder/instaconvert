@@ -73,6 +73,20 @@ fn a_total_row_read_as_data_is_flagged() {
 }
 
 #[test]
+fn a_label_with_punctuation_is_a_total_label() {
+    for label in ["المج:", "المجموع:", "Tot.", "Total:", "- المجموع -", "/المجموع", "الإجمالي."] {
+        assert!(total_like(label), "{label}");
+        assert_eq!(run(with_last(&WESTERN, ["", "", label, "1,385,750.75"])), one("trow_sum_as_data"), "{label}");
+    }
+    // Punctuation alone, or around a short start, is no label.
+    for label in [":", "-", "ال:", "./"] {
+        assert!(!total_like(label), "{label}");
+    }
+    // A label with punctuation and a misread amount: by its label.
+    assert_eq!(run(with_last(&WESTERN, ["", "", "المج:", "1,885,750.75"])), one("trow_label_as_data"));
+}
+
+#[test]
 fn a_total_row_whose_amount_is_misread_is_flagged_by_its_label() {
     let f = TotalRow.run(&doc(vec![with_last(&WESTERN, ["", "", "المجمو", "1,885,750.75"])]));
     assert_eq!(f.len(), 1);

@@ -73,9 +73,12 @@ fn is_blank(r: &Row, key: &str) -> bool {
     r.cell(key).is_none_or(|c| display_text(c).trim().is_empty())
 }
 
+/// Punctuation a label may carry around it: «المج:», "Tot.", «- المجموع -», «/المجموع».
+const LABEL_PUNCT: &[char] = &[':', '.', '-', '/', '،', '؛'];
+
 /// A total's label, or the start of one that a reader cut short («المج», "Tot").
 fn total_like(label: &str) -> bool {
-    let l = fold(label.trim());
+    let l = fold(label.trim_matches(|c: char| c.is_whitespace() || LABEL_PUNCT.contains(&c)));
     let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
     if l.is_empty() {
         return false;
