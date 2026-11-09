@@ -70,7 +70,7 @@ impl CurrencyRules {
 }
 
 /// Currency words and symbols that may sit beside an amount.
-const CURRENCY_TOKENS: &[&str] = &["IQD", "USD", "SAR", "AED", "KWD", "EUR", "د.ع", "دينار", "$", "€", "ر.س"];
+pub(crate) const CURRENCY_TOKENS: &[&str] = &["IQD", "USD", "SAR", "AED", "KWD", "EUR", "د.ع", "دينار", "$", "€", "ر.س"];
 
 /// [`parse_amount_in`] with no column known: a Dr/Cr marker is read the signed way
 /// (Dr negative) and always reported ([`Issue::SideUnknown`]).

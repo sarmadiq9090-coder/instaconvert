@@ -13,13 +13,20 @@
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
 //! - a column of money that no rule above looks at, because it was not read as money: one open
 //!   warning on the column, never one per cell (see [`unread_or_unchecked_columns`]).
+//!
+//! Characters: every amount that parses is checked against the CLDR number symbols of its locale
+//! (`numparse::number_charset`: digit system, then the column's currency, else the market's
+//! locales). A character outside them (a space inside "1 000", "'", "−", "," with ٠–٩ digits …)
+//! is a warning `num_foreign_chars` listing each one: the parser read past it, so it is never
+//! left out silently. Direction marks inside a CLDR symbol (ALM in «؜-», LRM, RLM in Sorani) are
+//! part of the number; any other mark is `num_bidi_marks`, as before.
 
 use std::collections::BTreeMap;
 
 use linkme::distributed_slice;
 use model::walk::{CellView, cells_with, display_text};
 use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
-use numparse::{AmountError, ColumnMarks, CurrencyRules, Issue, SepUse, parse_amount, parse_amount_in, separator_use};
+use numparse::{AmountError, ColumnMarks, CurrencyRules, Issue, SepUse, number_charset, parse_amount, parse_amount_in, separator_use};
 
 pub struct Numbers;
 
@@ -189,6 +196,11 @@ static REASONS: &[Reason] = &[
     },
     Reason {
         key: "num_bidi_marks", ar: "أُزيلت علامات اتجاه خفية من الرقم", en: "Hidden direction marks were removed from the number"
+    },
+    Reason {
+        key: "num_foreign_chars",
+        ar: "في «{raw}» رموز لا تُكتب بها الأرقام في {locale}: {chars}؛ قُرئ الرقم دونها، فقارنه بالأصل",
+        en: "“{raw}” has characters that numbers in {locale} are not written with: {chars}; the number was read without them, so compare it with the original",
     },
     Reason {
         key: "num_unusual_sign",
@@ -405,7 +417,11 @@ impl Check for Numbers {
                 Ok(a) => {
                     // "1.234,56" in a European column is not a question.
                     let settled_eu = separator_use(raw) == SepUse::European && convention(doc, v.table, v.column) == Convention::European;
-                    for i in a.issues.into_iter().filter(|i| !(settled_eu && *i == Issue::AmbiguousSeparator)) {
+                    let chars = number_charset(raw, v.column.cur.as_deref());
+                    // Marks that are all part of the locale's symbols (the Arabic minus «؜-») are not hidden.
+                    let marks_in_symbols = chars.as_ref().is_some_and(|c| c.stray_marks.is_empty());
+                    let skip = |i: &Issue| (settled_eu && *i == Issue::AmbiguousSeparator) || (marks_in_symbols && *i == Issue::BidiMarks);
+                    for i in a.issues.into_iter().filter(|i| !skip(i)) {
                         let key = match i {
                             Issue::MixedScripts => "num_mixed_scripts",
                             Issue::BadGrouping => "num_bad_grouping",
@@ -419,6 +435,9 @@ impl Check for Numbers {
                             Issue::TooManyDecimals => "num_too_many_decimals",
                         };
                         out.push(f(key));
+                    }
+                    if let Some(c) = chars.filter(|c| !c.foreign.is_empty()) {
+                        out.push(f("num_foreign_chars").arg("chars", c.foreign_text()).arg("locale", c.label()).warn());
                     }
                 }
             }
@@ -656,6 +675,37 @@ mod tests {
                 ("t0", "num_sep_default"),
             ]
         );
+    }
+
+    /// CLDR symbols decide which characters a number may have; anything else is listed.
+    #[test]
+    fn characters_outside_the_locale_are_flagged() {
+        let foreign = |rows: &[&str], cur: Option<&str>| {
+            let rr: Vec<Vec<&str>> = rows.iter().map(|r| vec![*r]).collect();
+            let rr: Vec<&[&str]> = rr.iter().map(Vec::as_slice).collect();
+            let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr);
+            t.columns[0].cur = cur.map(String::from);
+            Numbers.run(&doc(vec![t])).into_iter().filter(|f| matches!(f.reason.as_str(), "num_foreign_chars" | "num_bidi_marks")).collect::<Vec<_>>()
+        };
+        // Clean amounts in each market's own symbols: nothing.
+        assert!(foreign(&["25,000", "-1,500", "(300)", "1,000 IQD"], Some("IQD")).is_empty());
+        assert!(foreign(&["٣٤١٬٠٠٠٫٥٠", "\u{061C}-٥٠٠", "١٥"], None).is_empty(), "ALM is part of the Arabic minus");
+        assert!(foreign(&["\u{200F}-١٢٥"], Some("IQD")).is_empty(), "RLM is part of the Sorani minus");
+        assert!(foreign(&["1.234,56", "2.500,00"], Some("EUR")).is_empty());
+        // A space where groups are commas, Western separators with Arabic-Indic digits.
+        let f = foreign(&["1 000 000", "١٢,٥٠٠"], None);
+        let got: Vec<(&str, &str, &str)> = f.iter().map(|f| (f.cell.as_deref().unwrap(), f.args["chars"].as_str(), f.args["locale"].as_str())).collect();
+        assert_eq!(got, [("t0/r0/a", "U+0020", "en 0–9"), ("t0/r1/a", ", U+002C", "ar ٠–٩")]);
+        assert!(f.iter().all(|f| f.reason == "num_foreign_chars" && f.severity == model::Severity::Warn && f.is_open()));
+        for lang in [model::Lang::Ar, model::Lang::En] {
+            let text = model::reason_text(&f[1].reason, &f[1].args, lang);
+            assert!(text.contains("١٢,٥٠٠") && text.contains("U+002C") && !text.contains('{'), "{text}");
+        }
+        // A stray mark stays `num_bidi_marks`.
+        let f = foreign(&["\u{200F}1,000"], None);
+        assert_eq!(f.iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), ["num_bidi_marks"]);
+        // Unparsed cells are already errors; no second flag.
+        assert!(foreign(&["1,0O0"], None).is_empty());
     }
 
     fn col(rows: &[&str], cur: Option<&str>) -> Vec<(String, String)> {

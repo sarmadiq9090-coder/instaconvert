@@ -3,6 +3,8 @@
 //! (the cell stays raw text and is red-flagged).
 
 mod amount;
+mod cldr;
+mod cldr_symbols;
 mod date;
 mod format;
 mod normalize;
@@ -10,6 +12,7 @@ mod script;
 mod side;
 
 pub use amount::{Amount, AmountError, CurrencyRules, Issue, SepUse, parse_amount, parse_amount_in, parse_int, separator_use};
+pub use cldr::{Charset, Symbols, System, locales_for, number_charset, symbols};
 pub use date::{DateError, DateIssue, ParsedDate, parse_date};
 pub use format::{format_like, format_like_in, show_like, show_like_in};
 pub use normalize::{MAX_INTEGER_DIGITS, NormError, Normalized, normalize_number};
