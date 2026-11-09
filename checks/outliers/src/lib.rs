@@ -41,8 +41,12 @@ static REASONS: &[Reason] = &[
 
 const MIN_VALUES: usize = 8;
 /// Each side of a split column, printed with and without decimals. Fewer than this (or a
-/// side under a quarter of the column) is for the towers and `num_decimals_differ`.
+/// side under a quarter of the column) is for the towers and `num_decimals_differ`, except
+/// in a short column (sides of [`MIN_SHORT_SIDE`]) where the evidence is plain.
 const MIN_SIDE: usize = 3;
+/// Two and two in a column of four is still a column half wrong when the evidence is plain:
+/// the column prints ".00", or every whole amount carries cents and is about 10^d × the rest.
+const MIN_SHORT_SIDE: usize = 2;
 /// 1 at the common scale amounts are compared at.
 const COMMON_SCALE: u8 = 6;
 const UNIT: i128 = 10i128.pow(COMMON_SCALE as u32);
@@ -75,7 +79,7 @@ fn upper_median(group: &[(i128, u8)]) -> i128 {
 fn lost_points(vals: &[(i128, u8)]) -> Option<(usize, i128)> {
     let (whole, decimal): (Vec<_>, Vec<_>) = vals.iter().copied().partition(|x| x.1 == 0);
     let side = whole.len().min(decimal.len());
-    if side < MIN_SIDE || side * 4 < vals.len() {
+    if side < MIN_SHORT_SIDE || side * 4 < vals.len() {
         return None;
     }
     let mut counts = std::collections::BTreeMap::<u8, usize>::new();
@@ -89,7 +93,14 @@ fn lost_points(vals: &[(i128, u8)]) -> Option<(usize, i128)> {
         return None;
     }
     let prints_zero_cents = decimal.iter().any(|(a, _)| a % UNIT == 0);
-    let carries_cents = whole.iter().filter(|(a, _)| (a / UNIT) % factor != 0).count() * 2 >= whole.len();
+    let with_cents = whole.iter().filter(|(a, _)| (a / UNIT) % factor != 0).count();
+    let carries_cents = with_cents * 2 >= whole.len();
+    if side < MIN_SIDE {
+        // A short column: no majority to lean on, so only plain evidence. Fees next to a few
+        // large amounts that happen not to be round are far more than 10^d apart.
+        let plain = prints_zero_cents || (with_cents == whole.len() && ratio <= factor * 3);
+        return plain.then_some((whole.len(), ratio));
+    }
     (prints_zero_cents || carries_cents).then_some((whole.len(), ratio))
 }
 
@@ -238,6 +249,9 @@ mod tests {
         assert_lost_points(&["125000", "340.50", "34050", "77.25", "7725", "980.00", "98000", "1250.00", "60025"], "5", "61");
         // Three decimals, and a short column: the printed form is evidence the size alone is not.
         assert_lost_points(&["1.250", "1250", "3.400", "3400", "2.750", "2750"], "3", "1000");
+        // Two of four: the column prints ".00", or both whole amounts carry their lost cents.
+        assert_lost_points(&["1250.00", "125000", "340.50", "34050"], "2", "100");
+        assert_lost_points(&["12.75", "1275", "34.50", "3450"], "2", "100");
     }
 
     #[test]
@@ -282,7 +296,11 @@ mod tests {
                 .all(|x| x.reason != "out_lost_points")
         );
         // Too few to judge.
-        assert!(run(&["1250.00", "125000", "340.50", "34050"]).is_empty());
+        assert!(run(&["1250.00", "125000", "340.50"]).is_empty());
+        // Short columns without plain evidence: round amounts, or far more than 100× apart.
+        assert!(run(&["2500", "12.75", "1000", "34.50"]).is_empty());
+        assert!(run(&["1,275", "3,450", "9.99", "4.50"]).is_empty());
+        assert!(run(&["1250.00", "1500", "340.50", "2000"]).is_empty());
     }
 
     #[test]
