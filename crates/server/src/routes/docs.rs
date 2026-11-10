@@ -320,10 +320,12 @@ async fn page(State(st): State<AppState>, Path((id, n)): Path<(String, String)>)
 async fn crop(State(st): State<AppState>, Path((id, page, x, y, w, h)): Path<(String, u32, u32, u32, u32, u32)>) -> Response {
     use model::Images;
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
-    let e = e.read().await;
-    match e.crop_png(&model::CropRef { page, bbox: [x, y, w.min(4000), h.min(4000)], sha256: None }) {
-        Some(p) => png(p),
-        None => err(StatusCode::NOT_FOUND, "no such crop"),
+    // Decoding a page (up to 12000 px a side) is CPU work: off the async threads.
+    let c = model::CropRef { page, bbox: [x, y, w.min(4000), h.min(4000)], sha256: None };
+    match tokio::task::spawn_blocking(move || e.blocking_read().crop_png(&c)).await {
+        Ok(Some(p)) => png(p),
+        Ok(None) => err(StatusCode::NOT_FOUND, "no such crop"),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }
 }
 
@@ -421,31 +423,36 @@ struct UserEditReq {
     raw: String,
 }
 
+/// Work on one open document off the async threads, holding its write lock: the checks
+/// re-run after every decision, and that is CPU work (a long document takes a while).
+pub(crate) async fn on_blocking<R: Send + 'static>(e: Arc<RwLock<Entry>>, f: impl FnOnce(&mut Entry) -> R + Send + 'static) -> Result<R, Response> {
+    tokio::task::spawn_blocking(move || f(&mut e.blocking_write())).await.map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal"))
+}
+
 /// F2 on an unflagged target: `model::user_edit` records a `user` flag (undo = reopen it).
 /// Answers `{flag, doc}`.
 async fn user_edit(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<UserEditReq>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
-    let mut e = e.write().await;
     let Some(target) = model::Target::parse(&r.target) else { return err(StatusCode::BAD_REQUEST, "bad target") };
-    let value = match parse_for_target(&e.doc, &target, &r.raw) {
-        Ok(v) => v,
-        Err(m) => return err(StatusCode::BAD_REQUEST, m),
-    };
-    match model::user_edit(&mut e.doc, &r.target, r.raw.clone(), value) {
-        Ok(flag) => {
-            recheck(&mut e.doc);
-            Json(json!({ "flag": flag, "doc": e.doc })).into_response()
-        }
-        Err(m) => err(StatusCode::BAD_REQUEST, decision_err(m)),
+    let res = on_blocking(e, move |e| {
+        let value = parse_for_target(&e.doc, &target, &r.raw)?;
+        let flag = model::user_edit(&mut e.doc, &r.target, r.raw.clone(), value).map_err(decision_err)?;
+        recheck(&mut e.doc);
+        Ok::<_, &'static str>(json!({ "flag": flag, "doc": e.doc }))
+    });
+    match res.await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(m)) => err(StatusCode::BAD_REQUEST, m),
+        Err(r) => r,
     }
 }
 
 async fn decide(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<DecideReq>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
-    let mut e = e.write().await;
-    match apply(&mut e.doc, &r) {
-        Ok(()) => Json(e.doc.clone()).into_response(),
-        Err(m) => err(StatusCode::BAD_REQUEST, m),
+    match on_blocking(e, move |e| apply(&mut e.doc, &r).map(|()| json!(e.doc))).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(m)) => err(StatusCode::BAD_REQUEST, m),
+        Err(r) => r,
     }
 }
 
@@ -460,18 +467,24 @@ struct AcceptAll {
 /// really accepted are counted.
 async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<AcceptAll>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
-    let mut e = e.write().await;
-    let ids: Vec<String> = e.doc.flags.iter().filter(|f| f.is_open() && f.check == r.check && f.reason == r.reason && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
-    let mut accepted = Vec::new();
-    let mut skipped = Vec::new();
-    for id in ids {
-        match model::apply_decision(&mut e.doc, &id, Decision::Accept) {
-            Ok(()) => accepted.push(id),
-            Err(m) => skipped.push(json!({ "id": id, "reason": decision_err(m) })),
+    let res = on_blocking(e, move |e| {
+        let ids: Vec<String> =
+            e.doc.flags.iter().filter(|f| f.is_open() && f.check == r.check && f.reason == r.reason && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
+        let mut accepted = Vec::new();
+        let mut skipped = Vec::new();
+        for id in ids {
+            match model::apply_decision(&mut e.doc, &id, Decision::Accept) {
+                Ok(()) => accepted.push(id),
+                Err(m) => skipped.push(json!({ "id": id, "reason": decision_err(m) })),
+            }
         }
+        recheck(&mut e.doc);
+        json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc })
+    });
+    match res.await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => r,
     }
-    recheck(&mut e.doc);
-    Json(json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc })).into_response()
 }
 
 #[derive(Deserialize)]
