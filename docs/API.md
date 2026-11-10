@@ -78,8 +78,9 @@ by side. Never an amount, a whole string, a name, an account number, a file name
 any device or install id. Files read back from the folder are parsed strictly; a file that fails is
 deleted. The sender seals the aggregate with a random batch id into `sending.json` and posts it (gzip,
 at most 256 KiB, HTTPS through `platform::http`, no redirects) at most once a week, attempts at most
-once a day, to a compiled-in receiver that ships empty, so nothing is sent yet. A failed or interrupted
-send posts the same batch (same id) again; new counts wait in `pending.json`. Switching the setting
+once a day, to a compiled-in receiver that ships empty, so nothing is sent yet. A send that fails on
+the network or with a 5xx posts the same batch (same id) again; new counts wait in `pending.json`. A
+4xx answer, or 7 days unsent, drops the sealed batch (its `sealed_at` stays on the PC, never posted). Switching the setting
 off, or `DELETE /improve/queue`, deletes the folder, and nothing derived before the switch is kept
 after it; with the setting off, the next start deletes it too.
 

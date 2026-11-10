@@ -8,14 +8,17 @@
 // - Strict validation that mirrors platform::improve: exact keys, enums, known-format reader
 //   ids, single characters from the allowed set, no duplicate keys. One bad entry refuses the
 //   whole upload.
-// - One D1 batch (a transaction): the batch id, the daily counter and every count. A retried
-//   batch (same id, kept 8 days) is answered 204 and stored once.
+// - One D1 batch (a transaction) of five statements: the batch id, old ids out, the daily
+//   counter, and one INSERT … SELECT FROM json_each(?) upsert per map (so the statement count
+//   never grows with the upload). A retried batch (same id, kept two ISO weeks; the PC drops
+//   a batch unsent after 7 days) is answered 204 and stored once.
 // - Only aggregate counts are stored, with the ISO week of receipt. No IP, header, user agent
 //   or time finer than a week.
 // - Rate limit per IP in this isolate's memory only, keyed by a salted hash whose salt is
 //   random, never stored and replaced daily. A daily global cap of uploads.
-// - Reading the results: only through the *_public views, which hide counts under 5
-//   (k-threshold); never publish the raw tables.
+// - Every key counts `n` (corrected values) and `uploads` (batches that had it, so roughly
+//   PCs per week). Reading the results: only through the *_public views, which hide keys
+//   seen in fewer than 5 uploads (k-threshold on contributors); never publish raw tables.
 // - Nothing is logged (no console.* calls; observability is off in wrangler.toml).
 
 const SCHEMA = "instaconvert/improve@1";
@@ -26,7 +29,7 @@ const MAX_COUNT = 20;
 const MAX_READERS = 4;
 const PER_IP_PER_HOUR = 3;
 const DEFAULT_DAILY_CAP = 5000;
-const KEEP_BATCH_DAYS = 8;
+const KEEP_BATCH_DAYS = 14;
 
 const CORR_KEYS = ["app", "readers", "script", "kind", "layout", "cols", "pages", "n"];
 const CONF_KEYS = ["app", "readers", "script", "kind", "read", "fixed", "n"];
@@ -192,23 +195,31 @@ export default {
     if (today && today.uploads >= cap) return answer(503, { "Retry-After": "86400" });
 
     const week = isoWeek(new Date());
-    const old = new Date(Date.now() - KEEP_BATCH_DAYS * 86400000).toISOString().slice(0, 10);
+    const oldWeek = isoWeek(new Date(Date.now() - KEEP_BATCH_DAYS * 86400000));
+    const corrections = JSON.stringify(
+      p.corrections.map((e) => ({ app: e.app, readers: e.readers.join(","), script: e.script, kind: e.kind, layout: e.layout, cols: e.cols, pages: e.pages, n: e.n })),
+    );
+    const confusions = JSON.stringify(
+      p.confusions.map((e) => ({ app: e.app, readers: e.readers.join(","), script: e.script, kind: e.kind, read: e.read, fixed: e.fixed, n: e.n })),
+    );
+    const j = (k) => `json_extract(value, '$.${k}')`;
     const stmts = [
       // Fails the whole transaction if the same batch arrives twice at once.
-      env.DB.prepare("INSERT INTO batches (batch, day) VALUES (?1, ?2)").bind(p.batch, day),
-      env.DB.prepare("DELETE FROM batches WHERE day < ?1").bind(old),
+      env.DB.prepare("INSERT INTO batches (batch, week) VALUES (?1, ?2)").bind(p.batch, week),
+      env.DB.prepare("DELETE FROM batches WHERE week < ?1").bind(oldWeek),
       env.DB.prepare("INSERT INTO daily (day, uploads) VALUES (?1, 1) ON CONFLICT(day) DO UPDATE SET uploads = uploads + 1").bind(day),
+      // `WHERE true`: SQLite needs it to read ON CONFLICT after INSERT … SELECT.
+      env.DB.prepare(
+        "INSERT INTO corrections (week, app, readers, script, kind, layout, cols, pages, n, uploads) " +
+          `SELECT ?1, ${["app", "readers", "script", "kind", "layout", "cols", "pages", "n"].map(j).join(", ")}, 1 FROM json_each(?2) WHERE true ` +
+          "ON CONFLICT(week, app, readers, script, kind, layout, cols, pages) DO UPDATE SET n = n + excluded.n, uploads = uploads + 1",
+      ).bind(week, corrections),
+      env.DB.prepare(
+        "INSERT INTO confusions (week, app, readers, script, kind, read_char, fixed_char, n, uploads) " +
+          `SELECT ?1, ${["app", "readers", "script", "kind", "read", "fixed", "n"].map(j).join(", ")}, 1 FROM json_each(?2) WHERE true ` +
+          "ON CONFLICT(week, app, readers, script, kind, read_char, fixed_char) DO UPDATE SET n = n + excluded.n, uploads = uploads + 1",
+      ).bind(week, confusions),
     ];
-    const upC = env.DB.prepare(
-      "INSERT INTO corrections (week, app, readers, script, kind, layout, cols, pages, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) " +
-        "ON CONFLICT(week, app, readers, script, kind, layout, cols, pages) DO UPDATE SET n = n + excluded.n",
-    );
-    for (const e of p.corrections) stmts.push(upC.bind(week, e.app, e.readers.join(","), e.script, e.kind, e.layout, e.cols, e.pages, e.n));
-    const upP = env.DB.prepare(
-      "INSERT INTO confusions (week, app, readers, script, kind, read_char, fixed_char, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) " +
-        "ON CONFLICT(week, app, readers, script, kind, read_char, fixed_char) DO UPDATE SET n = n + excluded.n",
-    );
-    for (const e of p.confusions) stmts.push(upP.bind(week, e.app, e.readers.join(","), e.script, e.kind, e.read, e.fixed, e.n));
     try {
       // D1 runs a batch as one transaction: all of it is stored, or none.
       await env.DB.batch(stmts);

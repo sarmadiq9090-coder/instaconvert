@@ -38,7 +38,7 @@ async fn preview(State(st): State<AppState>) -> Response {
         return Json(json!({ "enabled": false, "endpoint": endpoint, "bytes": 0, "payload": Payload::empty(), "waiting": Payload::empty() })).into_response();
     }
     let dir = st.improve_dir();
-    match tokio::task::spawn_blocking(move || platform::improve::preview(&dir)).await {
+    match tokio::task::spawn_blocking(move || platform::improve::preview(&dir, platform::improve::now())).await {
         Ok((payload, bytes, waiting)) => Json(json!({ "enabled": true, "endpoint": endpoint, "bytes": bytes, "payload": payload, "waiting": waiting })).into_response(),
         Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }

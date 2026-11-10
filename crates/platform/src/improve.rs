@@ -14,9 +14,10 @@
 //! - [`send_due`] seals the aggregate into `sending.json` with a random batch id, then posts
 //!   it gzip-compressed (at most [`MAX_UPLOAD`] bytes), at most once per [`SEND_EVERY`],
 //!   attempts at most once per [`RETRY_EVERY`], only to [`ENDPOINT`], which ships empty:
-//!   nothing is ever sent until a receiver exists. A failed or interrupted send keeps the
-//!   sealed batch and posts the very same one (same batch id) next time; new counts go to a
-//!   fresh `pending.json` meanwhile and are never merged into it.
+//!   nothing is ever sent until a receiver exists. A send that fails on the network or with
+//!   a 5xx keeps the sealed batch and posts the very same one (same batch id) next time; new
+//!   counts go to a fresh `pending.json` meanwhile and are never merged into it. A 4xx answer
+//!   (a permanent refusal) drops the sealed batch, and so does [`MAX_SEALED_AGE`] unsent.
 //!
 //! The data folder is not only ours (a packaged worker can reach it), so every file read
 //! back is parsed strictly and every entry checked again; anything else is dropped, and a
@@ -56,6 +57,9 @@ const MAX_ALIGN: usize = 64;
 pub const SEND_EVERY: u64 = 7 * 24 * 3600;
 /// Attempts (failed or not): at most one per day.
 pub const RETRY_EVERY: u64 = 24 * 3600;
+/// A sealed batch still unsent after this long is dropped (only newer counts stay); the
+/// receiver keeps batch ids about two weeks, so a resend never outlives its id there.
+pub const MAX_SEALED_AGE: u64 = 7 * 24 * 3600;
 /// Readers the pipeline itself names (the OCR and online readers are `model::ENGINES`).
 const PIPELINE_READERS: &[&str] = &["text-layer", "text-layer-ink"];
 
@@ -622,12 +626,48 @@ fn batch_id() -> Option<String> {
     Some(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+/// `sending.json`: the batch as it will be posted, and when it was sealed (never posted).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sealed {
+    sealed_at: u64,
+    payload: Payload,
+}
+
+/// The sealed batch, checked; a file that fails is deleted.
+fn read_sealed(dir: &Path) -> Option<Sealed> {
+    let p = dir.join(SENDING);
+    if !p.exists() {
+        return None;
+    }
+    let got = crate::data::read_capped(&p, MAX_FILE).and_then(|b| serde_json::from_slice::<Sealed>(&b).ok()).and_then(|s| {
+        let payload = s.payload.checked().filter(|x| x.batch.is_some() && !x.is_empty())?;
+        Some(Sealed { sealed_at: s.sealed_at, payload })
+    });
+    if got.is_none() {
+        let _ = std::fs::remove_file(&p);
+    }
+    got
+}
+
+/// The sealed batch while it may still be sent; one sealed too long ago (or with a clock far
+/// off) is dropped.
+fn live_sealed(dir: &Path, now: u64) -> Option<Payload> {
+    let s = read_sealed(dir)?;
+    if now.abs_diff(s.sealed_at) >= MAX_SEALED_AGE {
+        let _ = std::fs::remove_file(dir.join(SENDING));
+        return None;
+    }
+    Some(s.payload)
+}
+
 /// What the next send would post (`batch` is set when it is sealed), its size, and the
 /// counts that wait for the send after it.
-pub fn preview(dir: &Path) -> (Payload, usize, Payload) {
+pub fn preview(dir: &Path, now: u64) -> (Payload, usize, Payload) {
     let _g = lock();
+    let sealed = live_sealed(dir, now);
     let pending = read_payload(&dir.join(PENDING)).unwrap_or_else(Payload::empty);
-    match read_payload(&dir.join(SENDING)).filter(|s| s.batch.is_some()) {
+    match sealed {
         Some(s) => {
             let n = body(&s).len();
             (s, n, pending)
@@ -649,14 +689,16 @@ pub enum Sent {
     Empty,
     /// Posted and cleared this many keys.
     Sent(usize),
-    /// The receiver did not take it; the sealed batch is kept and sent again as it is.
+    /// No answer, or a 5xx: the sealed batch is kept and sent again as it is.
     Failed,
+    /// A 4xx answer: refused for good, the sealed batch is dropped.
+    Rejected,
 }
 
 /// Seal the pending counts as the batch to send, unless one is already sealed. Keys that
 /// do not fit one upload stay pending.
-fn seal(dir: &Path) -> Option<Payload> {
-    if let Some(s) = read_payload(&dir.join(SENDING)).filter(|s| s.batch.is_some()) {
+fn seal(dir: &Path, now: u64) -> Option<Payload> {
+    if let Some(s) = live_sealed(dir, now) {
         return Some(s);
     }
     let pending = read_payload(&dir.join(PENDING))?;
@@ -665,7 +707,7 @@ fn seal(dir: &Path) -> Option<Payload> {
         return None;
     }
     next.batch = Some(batch_id()?);
-    write_json(dir, SENDING, &next).ok()?;
+    write_json(dir, SENDING, &Sealed { sealed_at: now, payload: next.clone() }).ok()?;
     let done = if rest.is_empty() { std::fs::remove_file(dir.join(PENDING)) } else { write_json(dir, PENDING, &rest) };
     if done.is_err() {
         // Never counted twice: without the pending file updated, nothing is sealed.
@@ -685,7 +727,7 @@ pub fn send_due(dir: &Path, endpoint: Option<&str>, http: &dyn Http, now: u64) -
         if now < st.last_sent.saturating_add(SEND_EVERY) || now < st.last_attempt.saturating_add(RETRY_EVERY) {
             return Sent::NotDue;
         }
-        let Some(b) = seal(dir) else { return Sent::Empty };
+        let Some(b) = seal(dir, now) else { return Sent::Empty };
         st.last_attempt = now;
         if write_json(dir, STATE, &st).is_err() {
             return Sent::Failed;
@@ -694,7 +736,7 @@ pub fn send_due(dir: &Path, endpoint: Option<&str>, http: &dyn Http, now: u64) -
     };
     let body = body(&batch);
     let no = || false;
-    let ok = http
+    let status = http
         .send(&Request {
             method: Method::Post,
             url: url.to_string(),
@@ -703,18 +745,22 @@ pub fn send_due(dir: &Path, endpoint: Option<&str>, http: &dyn Http, now: u64) -
             max_response: 4096,
             cancelled: &no,
         })
-        .is_ok_and(|r| (200..300).contains(&r.status));
-    if !ok {
-        return Sent::Failed;
-    }
+        .map(|r| r.status);
+    let sent = match status {
+        Ok(200..=299) => true,
+        Ok(400..=499) => false,
+        _ => return Sent::Failed,
+    };
     let _g = lock();
     // The same batch only: switched off (deleted) meanwhile, nothing is recreated.
-    if read_payload(&dir.join(SENDING)).is_some_and(|s| s.batch == batch.batch) {
+    if read_sealed(dir).is_some_and(|s| s.payload.batch == batch.batch) {
         let _ = std::fs::remove_file(dir.join(SENDING));
-        let st = load_state(dir).unwrap_or_default();
-        let _ = write_json(dir, STATE, &SendState { last_sent: now, ..st });
+        if sent {
+            let st = load_state(dir).unwrap_or_default();
+            let _ = write_json(dir, STATE, &SendState { last_sent: now, ..st });
+        }
     }
-    Sent::Sent(batch.corrections.len() + batch.confusions.len())
+    if sent { Sent::Sent(batch.corrections.len() + batch.confusions.len()) } else { Sent::Rejected }
 }
 
 /// `<data>\improve`.
@@ -914,7 +960,7 @@ mod tests {
         for _ in 0..30 {
             add(&dir, &obs, 1000).unwrap();
         }
-        let (p, _, _) = preview(&dir);
+        let (p, _, _) = preview(&dir, 0);
         assert_eq!((p.corrections.len(), p.corrections[0].n, p.confusions[0].n), (1, MAX_COUNT, MAX_COUNT), "{p:?}");
         // Counts from an older version are kept; a newer, a malformed version or a planted
         // key is not; a planted pair longer than one character fails the whole file.
@@ -928,11 +974,11 @@ mod tests {
         odd["app"] = "0.1.0".into();
         v["corrections"].as_array_mut().unwrap().extend([old, newer, odd]);
         std::fs::write(dir.join(PENDING), v.to_string()).unwrap();
-        let (p2, _, _) = preview(&dir);
+        let (p2, _, _) = preview(&dir, 0);
         assert_eq!(p2.corrections.iter().map(|c| c.app.as_str()).collect::<Vec<_>>(), vec!["0.0", app().as_str()]);
         v["corrections"][0]["amount"] = "8450".into();
         std::fs::write(dir.join(PENDING), v.to_string()).unwrap();
-        assert!(preview(&dir).0.is_empty());
+        assert!(preview(&dir, 0).0.is_empty());
         assert!(!dir.join(PENDING).exists(), "a file that is not ours is deleted");
         // Too many keys: the map stops growing.
         let mut many = Payload::empty();
@@ -1006,7 +1052,7 @@ mod tests {
         assert!(sealed.batch.as_deref().is_some_and(batch_ok));
         assert_eq!(sealed.corrections[0].n, 2);
         add(&dir, &obs, t0 + SEND_EVERY + 60).unwrap();
-        let (next, bytes, waiting) = preview(&dir);
+        let (next, bytes, waiting) = preview(&dir, t0 + SEND_EVERY + 60);
         assert_eq!((next.clone(), bytes), (sealed.clone(), first.len()), "the preview is the batch to be sent");
         assert_eq!(waiting.corrections[0].n, 1);
         assert_eq!(send_due(&dir, Some(&url), &http, t0 + SEND_EVERY + 3600), Sent::NotDue, "no retry within a day");
@@ -1028,10 +1074,62 @@ mod tests {
         let later = unpack(&t.join().unwrap().remove(0).1);
         assert_ne!(later.batch, sealed.batch);
         assert_eq!(later.corrections[0].n, 1);
-        assert!(preview(&dir).0.is_empty());
+        assert!(preview(&dir, at + SEND_EVERY).0.is_empty());
         clear(&dir).unwrap();
         assert_eq!(send_due(&dir, Some(&url), &http, at + 3 * SEND_EVERY), Sent::Empty);
         assert!(!dir.exists(), "nothing recreated after a delete");
+    }
+
+    /// One failed send, then a new count waiting: (sealed batch, t of the failure).
+    fn failed_once(dir: &Path, http: &dyn Http) -> (Payload, u64) {
+        let t0 = 1_000_000;
+        add(dir, &one_obs(), t0).unwrap();
+        let (url, t) = mock(503, 1);
+        assert_eq!(send_due(dir, Some(&url), http, t0 + SEND_EVERY), Sent::Failed);
+        let sealed = unpack(&t.join().unwrap().remove(0).1);
+        add(dir, &one_obs(), t0 + SEND_EVERY + 60).unwrap();
+        add(dir, &one_obs(), t0 + SEND_EVERY + 60).unwrap();
+        (sealed, t0 + SEND_EVERY)
+    }
+
+    #[test]
+    fn a_refused_batch_is_dropped_and_newer_counts_go_next() {
+        let dir = tmp("refused");
+        let http = crate::http::Client::loopback_for_tests();
+        let (sealed, at) = failed_once(&dir, &http);
+        let (url, t) = mock(400, 1);
+        assert_eq!(send_due(&dir, Some(&url), &http, at + RETRY_EVERY), Sent::Rejected);
+        assert_eq!(unpack(&t.join().unwrap().remove(0).1), sealed);
+        assert!(!dir.join(SENDING).exists(), "a 4xx is permanent: the batch is dropped");
+        // The new counts are untouched and sealed next time, under a new id.
+        let (next, _, _) = preview(&dir, at + RETRY_EVERY);
+        assert_eq!((next.batch.as_deref(), next.corrections[0].n), (None, 2));
+        let (url, t) = mock(204, 1);
+        assert_eq!(send_due(&dir, Some(&url), &http, at + 2 * RETRY_EVERY), Sent::Sent(2));
+        let later = unpack(&t.join().unwrap().remove(0).1);
+        assert_ne!(later.batch, sealed.batch);
+        assert_eq!(later.corrections[0].n, 2);
+        // A 5xx is not permanent: tested with the weekly sender above.
+        clear(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_batch_unsent_for_a_week_is_dropped() {
+        let dir = tmp("stale");
+        let http = crate::http::Client::loopback_for_tests();
+        let (sealed, at) = failed_once(&dir, &http);
+        // Still within the week: the preview shows the sealed batch.
+        assert_eq!(preview(&dir, at + MAX_SEALED_AGE - 1).0, sealed);
+        let sealed_file: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(SENDING)).unwrap()).unwrap();
+        assert_eq!(sealed_file["sealed_at"], at, "kept on the PC, never posted");
+        // A week on: dropped; only the newer counts are sealed and sent.
+        let (url, t) = mock(204, 1);
+        assert_eq!(send_due(&dir, Some(&url), &http, at + MAX_SEALED_AGE), Sent::Sent(2));
+        let got = unpack(&t.join().unwrap().remove(0).1);
+        assert_ne!(got.batch, sealed.batch);
+        assert_eq!(got.corrections[0].n, 2);
+        assert!(!dir.join(SENDING).exists() && !dir.join(PENDING).exists());
+        clear(&dir).unwrap();
     }
 
     #[test]
@@ -1040,7 +1138,7 @@ mod tests {
         add(&dir, &one_obs(), 0).unwrap();
         let sealed = {
             let _g = lock();
-            seal(&dir).unwrap()
+            seal(&dir, SEND_EVERY).unwrap()
         };
         assert!(!dir.join(PENDING).exists());
         let http = crate::http::Client::loopback_for_tests();
