@@ -89,6 +89,9 @@ impl Settings {
 pub const MAX_PAGE_PX: u32 = worker::MAX_PAGE_SIDE;
 /// Decoded pages kept in memory per document.
 pub const DECODED_PAGES: usize = 3;
+/// Decoded page bytes kept in memory across every open document. A page is at most
+/// [`MAX_PAGE_PX`]² bytes (137 MiB), so the largest page always fits.
+pub const DECODED_BYTES: usize = 384 * 1024 * 1024;
 
 /// Every page image from the worker is an 8-bit grayscale PNG whose IHDR size equals its
 /// page's size and is at most [`MAX_PAGE_PX`] on each side, one per page.
@@ -105,13 +108,77 @@ pub fn check_page_images(doc: &Document, pages: &[Vec<u8>]) -> Result<(), String
     Ok(())
 }
 
+struct Cached {
+    doc: u64,
+    page: u32,
+    img: Arc<GrayImage>,
+}
+
+/// The decoded pages of every open document, least recently used out first: at most
+/// [`DECODED_PAGES`] per document and `budget` bytes in all. Pages decode one at a time
+/// (a page may be up to [`MAX_PAGE_PX`]² bytes while it decodes), so a burst of crop
+/// requests cannot decode the same large page many times over in parallel.
+pub struct PageCache {
+    budget: usize,
+    held: std::sync::Mutex<Vec<Cached>>,
+    decoding: std::sync::Mutex<()>,
+}
+
+impl PageCache {
+    pub fn new(budget: usize) -> Self {
+        Self { budget, held: Default::default(), decoding: Default::default() }
+    }
+    /// The one cache every document of this process shares ([`DECODED_BYTES`]).
+    pub fn global() -> Arc<PageCache> {
+        static G: std::sync::OnceLock<Arc<PageCache>> = std::sync::OnceLock::new();
+        G.get_or_init(|| Arc::new(PageCache::new(DECODED_BYTES))).clone()
+    }
+    fn held(&self) -> std::sync::MutexGuard<'_, Vec<Cached>> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Decoded bytes held now.
+    pub fn bytes(&self) -> usize {
+        self.held().iter().map(|c| c.img.as_raw().len()).sum()
+    }
+    fn get(&self, doc: u64, page: u32) -> Option<Arc<GrayImage>> {
+        let mut m = self.held();
+        let i = m.iter().position(|c| c.doc == doc && c.page == page)?;
+        let hit = m.remove(i);
+        let img = hit.img.clone();
+        m.push(hit);
+        Some(img)
+    }
+    fn put(&self, doc: u64, page: u32, img: Arc<GrayImage>) {
+        if img.as_raw().len() > self.budget {
+            return;
+        }
+        let mut m = self.held();
+        m.retain(|c| !(c.doc == doc && c.page == page));
+        m.push(Cached { doc, page, img });
+        while m.iter().filter(|c| c.doc == doc).count() > DECODED_PAGES {
+            let i = m.iter().position(|c| c.doc == doc).unwrap_or(0);
+            m.remove(i);
+        }
+        while m.iter().map(|c| c.img.as_raw().len()).sum::<usize>() > self.budget && m.len() > 1 {
+            m.remove(0);
+        }
+    }
+    fn forget(&self, doc: u64) {
+        self.held().retain(|c| c.doc != doc);
+    }
+    fn count(&self, doc: u64) -> usize {
+        self.held().iter().filter(|c| c.doc == doc).count()
+    }
+}
+
 /// An open document with its page images.
 pub struct Entry {
     pub doc: Document,
     /// Grayscale PNGs from the worker (checked by [`check_page_images`] on intake).
     pub pages: Vec<Vec<u8>>,
-    /// The last few decoded pages, most recent last.
-    decoded: std::sync::Mutex<Vec<(u32, Arc<GrayImage>)>>,
+    /// This entry's key in `cache` (never reused within a process).
+    uid: u64,
+    cache: Arc<PageCache>,
     /// Nothing on this PC could read it, and it was kept only because the user chose online.
     /// No export until a provider has read it: never an empty successful document.
     pub held_for_online: bool,
@@ -119,27 +186,36 @@ pub struct Entry {
 
 impl Entry {
     pub fn new(doc: Document, pages: Vec<Vec<u8>>) -> Self {
-        Self { doc, pages, decoded: Default::default(), held_for_online: false }
+        Self::with_cache(doc, pages, PageCache::global())
+    }
+    pub fn with_cache(doc: Document, pages: Vec<Vec<u8>>, cache: Arc<PageCache>) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let uid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { doc, pages, uid, cache, held_for_online: false }
     }
     /// How many decoded pages are held (at most [`DECODED_PAGES`]).
     pub fn cached_pages(&self) -> usize {
-        self.decoded.lock().map(|m| m.len()).unwrap_or(0)
+        self.cache.count(self.uid)
     }
     fn page(&self, n: u32) -> Option<Arc<GrayImage>> {
-        let mut m = self.decoded.lock().ok()?;
-        if let Some(i) = m.iter().position(|(k, _)| *k == n) {
-            let hit = m.remove(i);
-            let g = hit.1.clone();
-            m.push(hit);
+        if let Some(g) = self.cache.get(self.uid, n) {
+            return Some(g);
+        }
+        let _one = self.cache.decoding.lock().unwrap_or_else(|e| e.into_inner());
+        // Another request may have decoded it while this one waited.
+        if let Some(g) = self.cache.get(self.uid, n) {
             return Some(g);
         }
         let png = self.pages.get(n as usize)?;
         let g = Arc::new(decode_page(png, self.doc.pages.get(n as usize)?)?);
-        m.push((n, g.clone()));
-        if m.len() > DECODED_PAGES {
-            m.remove(0);
-        }
+        self.cache.put(self.uid, n, g.clone());
         Some(g)
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.cache.forget(self.uid);
     }
 }
 
@@ -390,9 +466,13 @@ mod tests {
     }
 
     fn entry(n: u32) -> Entry {
+        entry_in(n, PageCache::global())
+    }
+
+    fn entry_in(n: u32, cache: Arc<PageCache>) -> Entry {
         let mut d = model::build::doc(vec![]);
         d.pages = (0..n).map(|i| Page { i, dpi: 150, width: 40, height: 30, ..Default::default() }).collect();
-        Entry::new(d, (0..n).map(|_| png(40, 30)).collect())
+        Entry::with_cache(d, (0..n).map(|_| png(40, 30)).collect(), cache)
     }
 
     #[test]
@@ -419,17 +499,53 @@ mod tests {
 
     #[test]
     fn only_a_few_decoded_pages_stay_in_memory() {
-        let e = entry(10);
+        let cache = Arc::new(PageCache::new(DECODED_BYTES));
+        let e = entry_in(10, cache.clone());
         for n in 0..10 {
             assert!(e.page(n).is_some());
-            assert!(e.decoded.lock().unwrap().len() <= DECODED_PAGES);
+            assert!(e.cached_pages() <= DECODED_PAGES);
         }
         // The most recently used page stays when another comes in.
         e.page(6).unwrap();
         e.page(0).unwrap();
-        let kept: Vec<u32> = e.decoded.lock().unwrap().iter().map(|(p, _)| *p).collect();
+        let kept: Vec<u32> = cache.held().iter().map(|c| c.page).collect();
         assert_eq!(kept.len(), DECODED_PAGES);
         assert!(kept.contains(&6) && kept.contains(&0) && !kept.contains(&1));
+    }
+
+    #[test]
+    fn decoded_pages_of_every_document_share_one_byte_budget() {
+        // One 40x30 page is 1200 bytes: room for five pages across all documents.
+        let cache = Arc::new(PageCache::new(5 * 1200));
+        let docs: Vec<Entry> = (0..4).map(|_| entry_in(3, cache.clone())).collect();
+        for e in &docs {
+            for n in 0..3 {
+                assert!(e.page(n).is_some());
+                assert!(cache.bytes() <= 5 * 1200, "{} bytes held", cache.bytes());
+            }
+        }
+        assert_eq!(cache.bytes(), 5 * 1200);
+        // The least recently used went first: the last document keeps all its pages.
+        assert_eq!(docs[3].cached_pages(), 3);
+        assert_eq!(docs[0].cached_pages(), 0);
+        // A closed document's pages leave with it.
+        let mut docs = docs;
+        docs.pop();
+        assert_eq!(cache.bytes(), 2 * 1200);
+        // A page bigger than the whole budget is decoded for the caller but not kept.
+        let tiny = Arc::new(PageCache::new(100));
+        let e = entry_in(1, tiny.clone());
+        assert!(e.page(0).is_some());
+        assert_eq!(tiny.bytes(), 0);
+    }
+
+    #[test]
+    fn every_document_uses_the_shared_cache_by_default() {
+        let a = entry(1);
+        let b = entry(1);
+        assert!(Arc::ptr_eq(&a.cache, &b.cache) && Arc::ptr_eq(&a.cache, &PageCache::global()));
+        assert_ne!(a.uid, b.uid);
+        assert!(PageCache::global().budget == DECODED_BYTES && DECODED_BYTES >= (MAX_PAGE_PX as usize).pow(2));
     }
 
     #[test]
