@@ -19,6 +19,14 @@ pub enum Kind {
     Onnx,
     /// The ONNX Runtime shared library, extracted from an archive (`member`).
     Runtime,
+    /// A Tesseract `.traineddata` file (tessdata_best LSTM weights, Apache-2.0), read by
+    /// `engines/tesseract` in the worker. A documented exception to "models only as ONNX /
+    /// safetensors / GGUF" (council-approved for D-053, high accuracy = local multi-reader
+    /// ensemble): the format is Tesseract's own container (an offsets table and plain
+    /// sections: text unicharset, DAWGs, LSTM weights read by fixed-layout deserialisers). It
+    /// is not pickle and runs no code, it is pinned by sha256 like every model, and only the
+    /// sandboxed worker parses it. Nothing else may use this kind.
+    TrainedData,
 }
 
 /// One pinned file.
@@ -56,6 +64,14 @@ impl Spec {
         self.os.is_none_or(|o| o == std::env::consts::OS)
     }
 }
+
+/// Names `engines/tesseract` asks for. Their entries (Kind::TrainedData, `core: false`, from
+/// https://github.com/tesseract-ocr/tessdata_best at tag 4.1.0, Apache-2.0; the Windows
+/// `tesseract` DLL from our own `models-v*` release) go in [`MANIFEST`] once each download's
+/// size and sha256 is known. Until then [`present`] answers `None` and the reader is unavailable.
+pub const TESSDATA_BEST_ENG: &str = "tessdata-best-eng";
+pub const TESSDATA_BEST_ARA: &str = "tessdata-best-ara";
+pub const TESSERACT_RUNTIME: &str = "tesseract-runtime";
 
 /// The manifest. Every entry is pinned to a revision and a sha256; nothing is fetched
 /// from a moving branch. (ENGINEERING.md §1, dev/ml.md (f).)
@@ -494,7 +510,12 @@ mod tests {
             assert!(["Apache-2.0", "MIT", "BSD-3-Clause"].contains(&s.licence), "{}", s.name);
             assert!(s.size > 0);
             assert_eq!(s.member.is_some(), s.member_sha256.is_some(), "{}: an extracted member needs its own pin", s.name);
-            assert!(s.file.ends_with(".onnx") || s.kind == Kind::Runtime, "models only as ONNX: {}", s.name);
+            // Models only as ONNX; the one exception is Tesseract's own container (Kind::TrainedData).
+            match s.kind {
+                Kind::Onnx => assert!(s.file.ends_with(".onnx"), "models only as ONNX: {}", s.name),
+                Kind::TrainedData => assert!(s.file.ends_with(".traineddata") && !s.core, "{}: tessdata is a high-accuracy download", s.name),
+                Kind::Runtime => {}
+            }
         }
         assert!(core_names().contains(&"onnxruntime"));
     }
