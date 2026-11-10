@@ -28,6 +28,16 @@ static TEXT_REASONS: &[model::Reason] = &[
         ar: "الأرقام المتجاورة في السطر «{raw}» قد يكون ترتيبها مختلفًا؛ قارنها بالأصل",
         en: "The numbers next to each other in the line “{raw}” may be in another order; compare them with the original",
     },
+    model::Reason {
+        key: "pipe_text_layer_ink",
+        ar: "في السطر «{raw}» كتابة في الصفحة ليس لها نص في الملف (قد تكون صورة)، وتُقرأ «{alt}»؛ قارنه بالأصل",
+        en: "The line “{raw}” has writing on the page with no text in the file (it may be a picture), which reads “{alt}”; compare it with the original",
+    },
+    model::Reason {
+        key: "pipe_text_unread",
+        ar: "في الصفحة {page} سطر مكتوب لم يُقرأ؛ قارنه بالأصل",
+        en: "A written line on page {page} could not be read; compare it with the original",
+    },
 ];
 
 /// A reading of a span counts as a number from this confidence (masked reads keep the unmasked
@@ -259,33 +269,140 @@ fn starts_with_any(t: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| l.starts_with(k) || l.contains(&format!(" {k}")))
 }
 
+/// Ink of `seg` that no character of the layer stands on, as runs of page columns `[x0, x1)`:
+/// a word or a number drawn as a picture or as outlines, glyphs the file gives no Unicode for,
+/// a minus or a currency sign drawn as a path. A pixel is ink when it is clearly darker than the
+/// segment's paper, so a grey picture beside black text counts (Otsu would take it for paper).
+/// Runs closer than half the x-height are one; a run is kept when it is wider than a third of the
+/// x-height, or wider than 2 px within an x-height of a layer digit (a sign, a lost digit), which
+/// the third field says.
+fn uncovered_runs(img: &GrayImage, chars: &[TextChar], seg: [u32; 4], x_height: u32) -> Vec<(u32, u32, bool)> {
+    let [sx, sy, sw, sh] = seg;
+    let (sw, sh) = (sw.min(img.width().saturating_sub(sx)), sh.min(img.height().saturating_sub(sy)));
+    if sw < 3 || sh < 3 {
+        return vec![];
+    }
+    let mut px: Vec<u8> = (sy..sy + sh).flat_map(|y| (sx..sx + sw).map(move |x| (x, y))).map(|(x, y)| img.get_pixel(x, y)[0]).collect();
+    px.sort_unstable();
+    let paper = px[px.len() * 9 / 10];
+    let thr = paper.saturating_sub(48);
+    let ink = |x: u32| (sy..sy + sh).filter(|&y| img.get_pixel(x, y)[0] < thr).count() >= 2;
+    let on_line: Vec<&TextChar> = chars.iter().filter(|c| !c.ch.is_whitespace() && c.bbox[1] < (sy + sh) as f32 && c.bbox[1] + c.bbox[3] > sy as f32).collect();
+    let covered = |x: u32| on_line.iter().any(|c| x as f32 + 1.0 >= c.bbox[0] && x as f32 <= c.bbox[0] + c.bbox[2] + 1.0);
+    let digits: Vec<(f32, f32)> = on_line.iter().filter(|c| numparse::digit_value(c.ch).is_some()).map(|c| (c.bbox[0], c.bbox[0] + c.bbox[2])).collect();
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for x in sx..sx + sw {
+        if !ink(x) || covered(x) {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(r) if x <= r.1 + (x_height / 2).max(2) => r.1 = x + 1,
+            _ => runs.push((x, x + 1)),
+        }
+    }
+    let xh = x_height.max(6) as f32;
+    let by_digit = |r: &(u32, u32)| digits.iter().any(|d| r.0 as f32 <= d.1 + xh && r.1 as f32 + xh >= d.0);
+    runs.into_iter().map(|r| (r.0, r.1, by_digit(&r))).filter(|r| r.1 - r.0 > 2 && ((r.1 - r.0) * 3 > x_height || r.2)).collect()
+}
+
+/// The digits of each number in `text`, whatever their script: "١٢٥٬٠٠٠" and "125,000" agree.
+fn number_digits(text: &str) -> Vec<String> {
+    number_tokens(text).iter().map(|t| t.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect()).collect()
+}
+
+/// Read one-line segments with the Text reader, cross-check their numbers and look for slips at
+/// their edges: per segment, (text, confidence), the number guard's doubt and a confirmed slip.
+/// `None` when the Text reader is missing or failed.
+#[allow(clippy::type_complexity)]
+fn ocr_lines(page: u32, dpi: u32, img: &GrayImage, segs: &[[u32; 4]]) -> Option<(Vec<(String, f32)>, Vec<LineDoubt>, Vec<Option<crate::spans::SpanFix>>)> {
+    let jobs: Vec<CellJob> = segs.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
+    let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
+    if !r.missing.is_empty() {
+        return None;
+    }
+    let reads: Vec<Read> = (0..segs.len())
+        .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
+        .collect();
+    let doubts = guard_numbers(page, dpi, img, segs, &reads);
+    // A slip at a line's edge is read again with that edge trimmed.
+    let slips = {
+        use rayon::prelude::*;
+        segs.par_iter().zip(&reads).map(|(b, r)| crate::spans::reread(page, dpi, img, *b, r)).collect()
+    };
+    Some((reads.into_iter().map(|x| (x.raw, x.p_min)).collect(), doubts, slips))
+}
+
 /// Read the text outside `grids` on one page and build its blocks (without table blocks).
 pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[TextChar], grids: &[[u32; 4]]) -> PageText {
     let (lines, marks) = page_text(img, grids);
     let (w, h) = (img.width(), img.height());
     let mut out = PageText { blocks: vec![], words: vec![], fields: vec![], flags: vec![], any_text: false };
-    // Read every segment: from the text layer when present, else with the Text reader.
     let segs: Vec<[u32; 4]> = lines.iter().flat_map(|l| l.segments.iter().copied()).collect();
+    let xh: Vec<u32> = lines.iter().flat_map(|l| l.segments.iter().map(|_| l.x_height)).collect();
     let mut doubts = vec![LineDoubt::default(); segs.len()];
     let mut slips: Vec<Option<crate::spans::SpanFix>> = vec![None; segs.len()];
-    let texts: Vec<(String, f32)> = if !chars.is_empty() {
-        segs.iter().map(|b| (cell_text(chars, *b), 1.0)).collect()
-    } else if segs.is_empty() || model::engine(Slot::Text).is_none() {
-        vec![(String::new(), 0.0); segs.len()]
-    } else {
-        let jobs: Vec<CellJob> = segs.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
-        let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
-        let reads: Vec<Read> = (0..segs.len())
-            .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
+    // Read every segment: from the text layer when present, else with the Text reader. A line the
+    // layer has no text for still shows ink (text drawn as a picture or as outlines, a pasted scan,
+    // a logo): it is read like a scan, never dropped as if it were blank.
+    let mut texts: Vec<(String, f32)> = segs.iter().map(|b| if chars.is_empty() { (String::new(), 0.0) } else { (cell_text(chars, *b), 1.0) }).collect();
+    let ocr: Vec<bool> = texts.iter().map(|t| t.0.trim().is_empty()).collect();
+    // A line the layer has text for, with ink beside it that no character stands on: that ink is
+    // read with the number readers. A number there the layer lacks, ink shaped like one, ink beside
+    // a layer number (a sign, a digit), or no reading of it puts the line in doubt. The layer's
+    // text stays; what the ink reads is shown with the flag, never applied.
+    if !chars.is_empty() {
+        let gray = Gray { w: img.width(), h: img.height(), px: img.as_raw() };
+        let runs: Vec<(usize, u32, u32, bool)> = (0..segs.len())
+            .filter(|&i| !ocr[i])
+            .flat_map(|i| uncovered_runs(img, chars, segs[i], xh[i]).into_iter().map(move |(a, b, near)| (i, a, b, near)))
             .collect();
-        doubts = guard_numbers(page, dpi, img, &segs, &reads);
-        // A slip at a line's edge is read again with that edge trimmed.
-        {
-            use rayon::prelude::*;
-            slips = segs.par_iter().zip(&reads).map(|(b, r)| crate::spans::reread(page, dpi, img, *b, r)).collect();
+        if !runs.is_empty() {
+            let bbox = |&(i, a, b, _): &(usize, u32, u32, bool)| [a.saturating_sub(2), segs[i][1], b + 2 - a.saturating_sub(2), segs[i][3]];
+            let jobs: Vec<CellJob> = runs.iter().enumerate().map(|(k, r)| CellJob { idx: k, bbox: bbox(r), role: Role::Date }).collect();
+            let a = read::run(&[Slot::NumA], page, dpi, img, &jobs, Digits::Western);
+            let b = read::run(&[Slot::IndicA], page, dpi, img, &jobs, Digits::Indic);
+            let unread = !a.missing.is_empty() || !b.missing.is_empty();
+            for i in runs.iter().map(|r| r.0).collect::<std::collections::BTreeSet<_>>() {
+                let have = number_digits(&texts[i].0);
+                let mut doubt = unread;
+                let mut alt: Vec<String> = Vec::new();
+                for (k, r) in runs.iter().enumerate().filter(|(_, r)| r.0 == i) {
+                    let reads: Vec<&Read> = [&a, &b].iter().filter_map(|x| x.by_cell.get(k).and_then(|v| v.first())).collect();
+                    let found: Vec<String> = reads.iter().flat_map(|x| number_digits(&x.raw)).filter(|d| !d.is_empty()).collect();
+                    let shaped = crop(&gray, bbox(r)).is_some_and(|c| digit_shaped(&c, 0, c.w) || indic_shaped(&c, 0, c.w));
+                    doubt |= reads.len() < 2 || shaped || r.3 || found.iter().any(|d| !have.contains(d));
+                    if let Some(t) = reads.iter().map(|x| x.raw.trim()).find(|t| !t.is_empty()) {
+                        alt.push(t.to_string());
+                    }
+                }
+                if !doubt {
+                    continue;
+                }
+                let crop = CropRef { page, bbox: segs[i], sha256: None };
+                let f = if alt.is_empty() {
+                    Flag::new("pipeline", "pipe_text_number").arg("raw", &texts[i].0)
+                } else {
+                    Flag::new("pipeline", "pipe_text_layer_ink").arg("raw", &texts[i].0).arg("alt", alt.join(" "))
+                };
+                out.flags.push(f.crop(Some(&crop)).warn());
+            }
         }
-        reads.into_iter().map(|x| (x.raw, x.p_min)).collect()
-    };
+    }
+    let todo: Vec<usize> = (0..segs.len()).filter(|&i| ocr[i]).collect();
+    let sub: Vec<[u32; 4]> = todo.iter().map(|&i| segs[i]).collect();
+    // Lines with no text that must say so when nothing is read from them: every one on a page with
+    // a text layer (the ink there is writing the file lacks), every one when the reader failed.
+    let mut tell_unread = !chars.is_empty();
+    match (!todo.is_empty()).then(|| ocr_lines(page, dpi, img, &sub)).flatten() {
+        Some((t, d, s)) => {
+            for (k, &i) in todo.iter().enumerate() {
+                texts[i] = t[k].clone();
+                doubts[i] = d[k];
+                slips[i] = s[k].clone();
+            }
+        }
+        None => tell_unread = true,
+    }
     // Content margins for alignment.
     let (left, right) = segs.iter().fold((w, 0), |(a, b), s| (a.min(s[0]), b.max(s[0] + s[2])));
     let mid = (left + right) / 2;
@@ -306,6 +423,10 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
                 out.flags.push(Flag::new("pipeline", "pipe_text_number_order").arg("raw", &text).crop(Some(&crop)).warn());
             }
             if text.trim().is_empty() {
+                // Ink read as nothing: an open question, never a blank.
+                if tell_unread && ocr.get(si - 1).copied().unwrap_or(false) && !doubt.number {
+                    out.flags.push(Flag::new("pipeline", "pipe_text_unread").arg("page", page + 1).crop(Some(&crop)).warn());
+                }
                 continue;
             }
             out.any_text = true;
@@ -334,7 +455,7 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             };
             if under_stamp(&marks, *seg) {
                 out.flags.push(Flag::new("pipeline", "pipe_text_stamp").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
-            } else if chars.is_empty() && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
+            } else if ocr.get(si - 1).copied().unwrap_or(false) && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
                 out.flags.push(Flag::new("pipeline", "pipe_text_unclear").arg("raw", &text).crop(Some(&crop)).warn());
             }
             if let Some(f) = slips.get(si - 1).and_then(Option::as_ref) {

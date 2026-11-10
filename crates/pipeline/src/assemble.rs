@@ -18,6 +18,11 @@ use crate::validate::{column_dmy, parse_value, revalidate};
 
 pub(crate) static REASONS: &[model::Reason] = &[
     model::Reason {
+        key: "pipe_cell_no_layer",
+        ar: "في هذه الخلية كتابة في الصفحة ليس لها نص في الملف (قد تكون صورة)، فبقيت فارغة؛ قارنها بالأصل",
+        en: "This cell shows writing on the page that has no text in the file (it may be a picture), so it was left empty; compare it with the original",
+    },
+    model::Reason {
         key: "pipe_engine_missing",
         ar: "قارئ «{slot}» غير متوفر؛ لم تُقرأ بعض الخلايا",
         en: "The “{slot}” reader is not available; some cells were not read",
@@ -216,11 +221,12 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         let t = text_of(r, c);
                         if !t.is_empty() {
                             vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }]
-                        } else if (role.is_money() || role == Role::Other) && boxes[r][c].is_some() {
+                        } else if boxes[r][c].is_some() {
                             // No text there, but the page shows ink: a number drawn as a picture.
                             // Without this the cell would look like one with nothing in it. `Other`
                             // is a column with no known header and no text at all, which is what a
-                            // whole column of such numbers looks like.
+                            // whole column of such numbers looks like. Money in the four ledger roles
+                            // is the number check's; every other cell says so itself (`no_layer_flags`).
                             vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }]
                         } else {
                             vec![]
@@ -821,6 +827,30 @@ fn col_keys(roles: &[Role]) -> Vec<String> {
         .collect()
 }
 
+/// Cells a text layer has no text for although the page shows ink there (a picture, outlines):
+/// left empty, so each is an open question. The number check already asks about amounts, debits,
+/// credits and balances. A quantity, a unit price or a tax can change a total: an error; the rest
+/// a warning. A text column with no text at all is the number check's: ink in several cells gets
+/// one warning for the column (`num_column_unread`), one mark alone is a tick or a stamp.
+fn no_layer_flags(table: &Table) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    let unread = |c: &Cell| c.raw.trim().is_empty() && c.reads.first().is_some_and(|x| x.reader == "text-layer-ink");
+    for col in &table.columns {
+        if matches!(col.role, Role::Amount | Role::Debit | Role::Credit | Role::Balance) {
+            continue;
+        }
+        let cells: Vec<(&model::Row, &Cell)> = table.rows.iter().filter_map(|r| r.cell(&col.key).map(|c| (r, c))).collect();
+        if matches!(col.role, Role::Details | Role::Other) && cells.iter().all(|(_, c)| c.raw.trim().is_empty()) {
+            continue;
+        }
+        for (r, c) in cells.into_iter().filter(|(_, c)| unread(c)) {
+            let f = Flag::new("pipeline", "pipe_cell_no_layer").at(&model::CellRef::new(&table.id, &r.id, &c.col)).crop(c.crop_ref.as_ref());
+            flags.push(if matches!(col.role, Role::Quantity | Role::UnitPrice | Role::Tax) { f } else { f.warn() });
+        }
+    }
+    flags
+}
+
 /// What the second reads of high accuracy found. A number in a number column can change the
 /// totals, so it is an error; one in a text column a warning. A number two OCR readers read is
 /// left to the agreement check, which skips text-layer cells and text columns.
@@ -1162,6 +1192,7 @@ impl Collected {
                     }
                 }
             }
+            flags.extend(no_layer_flags(&table));
             if opts.mode == Mode::Accurate {
                 flags.extend(second_read_flags(&table, &unseen));
             }
@@ -1297,5 +1328,56 @@ mod orientation_tests {
         assert_eq!(better_turn(100, &[(270, 150), (90, 199), (180, 10)]), None, "not twice as sure");
         assert_eq!(better_turn(0, &[(270, 5), (90, 3), (180, 0)]), None, "too little to mean anything");
         assert_eq!(better_turn(10, &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod no_layer_tests {
+    use super::*;
+    use model::Severity;
+
+    fn cell(col: &str, raw: &str, ink: bool) -> Cell {
+        let reads = if ink { vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }] } else { vec![] };
+        Cell { col: col.into(), raw: raw.into(), value: None, crop_ref: None, reads, fix: None }
+    }
+
+    #[test]
+    fn every_pictured_cell_outside_the_ledger_money_roles_is_flagged() {
+        let roles = [
+            ("tax", Role::Tax),
+            ("unit_price", Role::UnitPrice),
+            ("amount", Role::Amount),
+            ("details", Role::Details),
+            ("other", Role::Other),
+            ("blank", Role::Other),
+        ];
+        let columns = roles.iter().map(|(k, r)| Column { key: (*k).into(), role: *r, cur: None, header: None }).collect();
+        // (tax, unit price, amount, details, other, blank): `true` = ink with no text.
+        let rows = [
+            [("", true), ("1,000", false), ("", true), ("Rent", false), ("A1", false), ("", true)],
+            [("50", false), ("", true), ("", false), ("", true), ("", true), ("", true)],
+        ];
+        let rows = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| Row {
+                id: format!("r{i}"),
+                page: 0,
+                kind: RowKind::Data,
+                cells: r.iter().zip(&roles).map(|((raw, ink), (k, _))| cell(k, raw, *ink)).collect(),
+            })
+            .collect();
+        let t = Table { id: "t0".into(), columns, rows, ..Default::default() };
+        let got: Vec<(String, Severity)> = no_layer_flags(&t).into_iter().map(|f| (f.cell.unwrap_or_default(), f.severity)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("t0/r0/tax".to_string(), Severity::Error),
+                ("t0/r1/unit_price".to_string(), Severity::Error),
+                ("t0/r1/details".to_string(), Severity::Warn),
+                ("t0/r1/other".to_string(), Severity::Warn),
+            ],
+            "amounts are the number check's; a wholly pictured text column gets its one column warning there"
+        );
     }
 }
