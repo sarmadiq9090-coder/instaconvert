@@ -89,8 +89,10 @@ impl Settings {
 pub const MAX_PAGE_PX: u32 = worker::MAX_PAGE_SIDE;
 /// Decoded pages kept in memory per document.
 pub const DECODED_PAGES: usize = 3;
-/// Decoded page bytes kept in memory across every open document. A page is at most
-/// [`MAX_PAGE_PX`]² bytes (137 MiB), so the largest page always fits.
+/// Decoded page bytes the cache holds across every open document. A page is at most
+/// [`MAX_PAGE_PX`]² bytes (137 MiB), so the largest page always fits. It counts held pages
+/// only: a page a task is still using after it was evicted, and a page being decoded, are
+/// on top of it.
 pub const DECODED_BYTES: usize = 384 * 1024 * 1024;
 
 /// Every page image from the worker is an 8-bit grayscale PNG whose IHDR size equals its
@@ -116,18 +118,44 @@ struct Cached {
 }
 
 /// The decoded pages of every open document, least recently used out first: at most
-/// [`DECODED_PAGES`] per document and `budget` bytes in all. Pages decode one at a time
-/// (a page may be up to [`MAX_PAGE_PX`]² bytes while it decodes), so a burst of crop
-/// requests cannot decode the same large page many times over in parallel.
+/// [`DECODED_PAGES`] per document and `budget` bytes in all. One page (document, page)
+/// decodes at most once at a time: a burst of crop requests for it waits for that decode
+/// instead of decoding the same large page many times over in parallel. Other pages, of
+/// this document or another, decode meanwhile (an export of one document never holds up
+/// the crops of another). Lock order: a decode key, then `held`; no document lock inside.
 pub struct PageCache {
     budget: usize,
     held: std::sync::Mutex<Vec<Cached>>,
-    decoding: std::sync::Mutex<()>,
+    /// (document, page) keys being decoded now.
+    decoding: std::sync::Mutex<std::collections::HashSet<(u64, u32)>>,
+    decoded: std::sync::Condvar,
+}
+
+/// A claimed decode key, released (and its waiters woken) when dropped.
+struct Decoding<'a> {
+    cache: &'a PageCache,
+    key: (u64, u32),
+}
+
+impl Drop for Decoding<'_> {
+    fn drop(&mut self) {
+        self.cache.decoding.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        self.cache.decoded.notify_all();
+    }
 }
 
 impl PageCache {
     pub fn new(budget: usize) -> Self {
-        Self { budget, held: Default::default(), decoding: Default::default() }
+        Self { budget, held: Default::default(), decoding: Default::default(), decoded: Default::default() }
+    }
+    /// Wait until nobody decodes `(doc, page)`, then claim it.
+    fn claim(&self, doc: u64, page: u32) -> Decoding<'_> {
+        let mut d = self.decoding.lock().unwrap_or_else(|e| e.into_inner());
+        while d.contains(&(doc, page)) {
+            d = self.decoded.wait(d).unwrap_or_else(|e| e.into_inner());
+        }
+        d.insert((doc, page));
+        Decoding { cache: self, key: (doc, page) }
     }
     /// The one cache every document of this process shares ([`DECODED_BYTES`]).
     pub fn global() -> Arc<PageCache> {
@@ -202,7 +230,7 @@ impl Entry {
         if let Some(g) = self.cache.get(self.uid, n) {
             return Some(g);
         }
-        let _one = self.cache.decoding.lock().unwrap_or_else(|e| e.into_inner());
+        let _claim = self.cache.claim(self.uid, n);
         // Another request may have decoded it while this one waited.
         if let Some(g) = self.cache.get(self.uid, n) {
             return Some(g);
@@ -538,6 +566,30 @@ mod tests {
         let e = entry_in(1, tiny.clone());
         assert!(e.page(0).is_some());
         assert_eq!(tiny.bytes(), 0);
+    }
+
+    #[test]
+    fn a_decode_holds_up_only_its_own_page() {
+        let cache = Arc::new(PageCache::new(DECODED_BYTES));
+        let a = entry_in(2, cache.clone());
+        let b = entry_in(1, cache.clone());
+        // A long decode of a's page 0 is in flight.
+        let held = cache.claim(a.uid, 0);
+        // Another document's page, and another page of the same document, still decode.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| tx.send((b.page(0).is_some(), a.page(1).is_some())).unwrap());
+            let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+            assert_eq!(got, Ok((true, true)), "held up by an unrelated decode");
+            // The same page waits for the decode in flight, then finds it done.
+            let (tx2, rx2) = std::sync::mpsc::channel();
+            let a = &a;
+            s.spawn(move || tx2.send(a.page(0).is_some()).unwrap());
+            assert!(rx2.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "decoded twice in parallel");
+            drop(held);
+            assert_eq!(rx2.recv_timeout(std::time::Duration::from_secs(10)), Ok(true));
+        });
+        assert!(cache.decoding.lock().unwrap().is_empty());
     }
 
     #[test]

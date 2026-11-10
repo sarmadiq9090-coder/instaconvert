@@ -425,6 +425,11 @@ struct UserEditReq {
 
 /// Work on one open document off the async threads, holding its write lock: the checks
 /// re-run after every decision, and that is CPU work (a long document takes a while).
+///
+/// The work finishes even if the request goes away meanwhile, so a client that retries may
+/// apply it twice. Every caller is idempotent for that: a decision sets a status, accept-all
+/// accepts what is open, and `model::user_edit` reuses the target's existing `user` flag
+/// (the same edit twice is one flag with that value; tests/api.rs checks it).
 pub(crate) async fn on_blocking<R: Send + 'static>(e: Arc<RwLock<Entry>>, f: impl FnOnce(&mut Entry) -> R + Send + 'static) -> Result<R, Response> {
     tokio::task::spawn_blocking(move || f(&mut e.blocking_write())).await.map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "internal"))
 }

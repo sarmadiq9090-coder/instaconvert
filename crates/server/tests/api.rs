@@ -60,6 +60,23 @@ async fn with_doc(st: &server::AppState) -> String {
     id
 }
 
+/// A retried user-edit (the first finished after its request went away) records nothing new.
+#[tokio::test]
+async fn the_same_user_edit_twice_is_one_edit() {
+    let st = state("edit-twice");
+    let id = with_doc(&st).await;
+    let row = st.docs.lock().await.get(&id).unwrap().read().await.doc.tables[0].rows[0].id.clone();
+    let body = json!({ "target": format!("t0/{row}/amount"), "raw": "12.50" });
+    let (s, first) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(body.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    let (s, second) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{second}");
+    assert_eq!(first["flag"], second["flag"]);
+    assert_eq!(first["doc"], second["doc"]);
+    let users = second["doc"]["flags"].as_array().unwrap().iter().filter(|f| f["check"] == "user").count();
+    assert_eq!(users, 1);
+}
+
 #[tokio::test]
 async fn user_edit_cells_and_fields() {
     let st = state("edit");
