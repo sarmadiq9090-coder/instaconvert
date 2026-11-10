@@ -1,11 +1,12 @@
 //! Span re-read: a slip at the edge of a recognised span (a stray «ا», «١», «|», «l» or «I» read
-//! from a rule, a cell border or a speck) is read again with that edge of the ink trimmed. When
+//! from a rule, a cell border or a speck; extra marks after the last number or word: "فقط..",
+//! "Total'") is read again with that edge of the ink trimmed. When
 //! the trimmed crop reads as the span without the slip, and more surely, the reading without it
 //! becomes a suggestion: a flag with the proposed text, the original kept, never applied.
 //!
 //! Which slips to look for comes from the text (`check_text_spans::edge_trim`); the pixels decide
-//! whether there is ink to trim: the edge piece must be a narrow stroke standing apart from the
-//! rest of the span. What the text alone can tell is the `text-spans` check's.
+//! whether there is ink to trim: the edge pieces, one per character of the slip at most, must be
+//! narrow (a stroke, a dot, a tick) and stand apart from the rest of the span. What the text alone can tell is the `text-spans` check's.
 
 use check_text_spans::{Class, End, Trim, edge_trim};
 use image::GrayImage;
@@ -15,11 +16,18 @@ use ocr_common::{Crop, crop, fine_spans, ink_height};
 use crate::assemble::TAU_TEXT;
 
 #[linkme::distributed_slice(model::REASONS)]
-static SPAN_REASONS: &[model::Reason] = &[model::Reason {
-    key: "pipe_span_edge",
-    ar: "قُرئ «{raw}» وفي طرفه «{glyph}»، وأُعيدت قراءته دون ذلك الطرف فقُرئ «{alt}» بثقة أعلى؛ قارنه بالأصل",
-    en: "“{raw}” was read with “{glyph}” at one edge; read again without that edge it reads “{alt}”, more surely; compare it with the original",
-}];
+static SPAN_REASONS: &[model::Reason] = &[
+    model::Reason {
+        key: "pipe_span_edge",
+        ar: "قُرئ «{raw}» وفي طرفه «{glyph}»، وأُعيدت قراءته دون ذلك الطرف فقُرئ «{alt}» بثقة أعلى؛ قارنه بالأصل",
+        en: "“{raw}” was read with “{glyph}” at one edge; read again without that edge it reads “{alt}”, more surely; compare it with the original",
+    },
+    model::Reason {
+        key: "pipe_span_tail",
+        ar: "قُرئ «{raw}» وفي آخره «{glyph}»، وأُعيدت قراءته دون ذلك فقُرئ «{alt}» بثقة أعلى؛ قارنه بالأصل",
+        en: "“{raw}” was read with “{glyph}” at its end; read again without it, it reads “{alt}”, more surely; compare it with the original",
+    },
+];
 
 /// How much surer the trimmed read must be than the first.
 const SURER_BY: f32 = 0.01;
@@ -37,13 +45,21 @@ impl SpanFix {
     fn reason(&self) -> &'static str {
         match self.trim.class {
             Class::Stray => "pipe_span_edge",
+            Class::Tail => "pipe_span_tail",
         }
+    }
+
+    /// The pixels may suggest a stray glyph away, even one that is also printed alone. Marks
+    /// after a number stay a question: a narrow piece there may be a digit ("1") or a separator.
+    fn offers(&self) -> bool {
+        self.trim.suggest || self.trim.class == Class::Stray
     }
 
     /// The flag on a table cell: the whole cell without the slip is the suggestion.
     pub(crate) fn cell_flag(&self, raw: &str, crop: Option<&CropRef>) -> Flag {
         let rest = &self.trim.rest;
-        self.base(raw).crop(crop).suggest(rest.clone()).arg("suggestion_text", rest)
+        let f = self.base(raw).crop(crop);
+        if self.offers() { f.suggest(rest.clone()).arg("suggestion_text", rest) } else { f }
     }
 
     /// The flag on a line, on its word with the slip (`first_word`: the line's first word in
@@ -64,7 +80,7 @@ impl SpanFix {
         .unwrap_or(edge)
         .trim();
         let f = self.base(line).crop(Some(crop)).on_table(&format!("word/{page}/{}", first_word + i));
-        if word.is_empty() || word == edge { f } else { f.suggest(word).arg("suggestion_text", word) }
+        if word.is_empty() || word == edge || !self.offers() { f } else { f.suggest(word).arg("suggestion_text", word) }
     }
 
     fn base(&self, raw: &str) -> Flag {
@@ -97,15 +113,18 @@ pub(crate) fn trimmed_box(c: &Crop, bbox: [u32; 4], left: bool, t: &Trim) -> Opt
     if ink_h == 0 || spans.len() < 2 {
         return None;
     }
-    let (piece, next) = if left { (spans[0], spans[1]) } else { (spans[spans.len() - 1], spans[spans.len() - 2]) };
-    // Spans carry up to 3 px of paper on each side.
-    let ink_w = (piece.1 - piece.0).saturating_sub(6);
+    // From the edge inwards: one narrow piece per character of the slip (a stroke, a dot, a
+    // tick), at most. Spans carry up to 3 px of paper on each side.
+    let edge: Vec<(u32, u32)> = if left { spans.clone() } else { spans.iter().rev().copied().collect() };
+    let narrow = |s: &(u32, u32)| (s.1 - s.0).saturating_sub(6) * 2 <= ink_h + 4;
+    let n = edge.iter().take(t.removed.chars().count()).take_while(|s| narrow(s)).count();
+    if n == 0 || n >= edge.len() {
+        return None;
+    }
+    let (piece, next) = (edge[n - 1], edge[n]);
     let gap = if left { next.0.saturating_sub(piece.1) + 6 } else { piece.0.saturating_sub(next.1) + 6 };
-    let narrow = match t.class {
-        Class::Stray => ink_w * 2 <= ink_h + 4,
-    };
     // A glyph that is also printed alone («١», "I") must stand well apart, as a border does.
-    if !narrow || (!t.sure && gap * 2 < ink_h) {
+    if !t.sure && gap * 2 < ink_h {
         return None;
     }
     let cut = if left { (piece.1 + next.0) / 2 } else { (next.1 + piece.0) / 2 };
@@ -182,6 +201,32 @@ mod tests {
         let c = line(300, &[(10, 100), (120, 240), (285, 288)], 30);
         let b = trimmed_box(&c, [0, 0, 300, 60], false, &t).expect("trimmed");
         assert!(b[2] > 240 && b[2] < 285, "{b:?}");
+    }
+
+    #[test]
+    fn marks_after_a_word_are_trimmed_one_piece_per_character() {
+        // "فقط.." in a right-to-left line: two dots on the left of the word.
+        let t = edge_trim("دينار فقط..").unwrap();
+        assert_eq!((t.class, t.removed.as_str(), t.rest.as_str()), (Class::Tail, "..", "دينار فقط"));
+        let c = line(300, &[(10, 14), (22, 26), (40, 150), (170, 280)], 30);
+        let b = trimmed_box(&c, [0, 0, 300, 60], true, &t).expect("trimmed");
+        assert!(b[0] > 26 && b[0] < 40, "{b:?}");
+        // Only one narrow piece there: the cut stops at the word, after one dot.
+        let c = line(300, &[(22, 26), (40, 150), (170, 280)], 30);
+        let b = trimmed_box(&c, [0, 0, 300, 60], true, &t).expect("trimmed");
+        assert!(b[0] > 26 && b[0] < 40, "{b:?}");
+    }
+
+    #[test]
+    fn marks_after_a_number_are_flagged_without_a_suggestion() {
+        let fix = SpanFix { trim: edge_trim("المبلغ 250,000ـ").unwrap(), p_first: 0.7, again: read("المبلغ 250,000", 0.97) };
+        let f = fix.cell_flag("المبلغ 250,000ـ", None);
+        assert_eq!((f.reason.as_str(), f.suggestion.as_deref()), ("pipe_span_tail", None));
+        assert_eq!(f.args["alt"], "المبلغ 250,000");
+        let fix = SpanFix { trim: edge_trim("Total amount'").unwrap(), p_first: 0.7, again: read("Total amount", 0.97) };
+        let crop = CropRef { page: 0, bbox: [0, 0, 10, 10], sha256: None };
+        let f = fix.line_flag(0, "Total amount'", 3, &crop);
+        assert_eq!((f.cell.as_deref(), f.suggestion.as_deref()), (Some("word/0/4"), Some("amount")));
     }
 
     #[test]

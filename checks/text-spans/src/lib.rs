@@ -1,6 +1,7 @@
 //! OCR text-span slips, the error classes the training session found on real pages (H1-T gateB):
 //! 1. a stray «ا», «١», «|», «l» or «I» read at the start or the end of a span: a ruling line, a
 //!    cell border or a speck the reader took for a letter;
+//! 2. extra characters after a complete number or word: "فقط..", "Total'", "250,000ـ", "دينار ~";
 //!
 //! Pure: flags with the text as it would read without the slip, never a change (only
 //! `model::apply_decision` writes a fix, and it keeps the original). On OCR'd text only: a text
@@ -18,11 +19,18 @@ pub struct TextSpans;
 #[distributed_slice(CHECKS)]
 static TEXT_SPANS: &dyn Check = &TextSpans;
 
-static REASONS: &[Reason] = &[Reason {
-    key: "tsp_stray",
-    ar: "«{glyph}» عند طرف النص «{raw}» يبدو علامة زائدة قرأها القارئ (خطًّا أو حدّ خلية)؛ قارنه بالأصل",
-    en: "“{glyph}” at the edge of “{raw}” looks like a stray mark the reader picked up (a rule or a cell border); compare it with the original",
-}];
+static REASONS: &[Reason] = &[
+    Reason {
+        key: "tsp_stray",
+        ar: "«{glyph}» عند طرف النص «{raw}» يبدو علامة زائدة قرأها القارئ (خطًّا أو حدّ خلية)؛ قارنه بالأصل",
+        en: "“{glyph}” at the edge of “{raw}” looks like a stray mark the reader picked up (a rule or a cell border); compare it with the original",
+    },
+    Reason {
+        key: "tsp_tail",
+        ar: "بعد «{core}» في «{raw}» رموز زائدة «{tail}» لا تُكتب هكذا؛ قارنه بالأصل",
+        en: "“{raw}” has extra characters “{tail}” after “{core}” that are not written that way; compare it with the original",
+    },
+];
 
 /// Which end of the text, in logical (typed) order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +44,8 @@ pub enum End {
 pub enum Class {
     /// A stray glyph at an edge (class 1).
     Stray,
+    /// Extra characters after the last complete number or word (class 2).
+    Tail,
 }
 
 /// What a slip at one end of a text would remove.
@@ -51,8 +61,11 @@ pub struct Trim {
     /// pipeline's re-read) can: the glyph may be printed («١» is a digit, "I" a word), or the text
     /// may be a word cut in two (a detached final «ا», «ا لمبلغ»).
     pub suggest: bool,
-    /// The text alone is enough to flag it: a lone «ا», «|» or «l» is never a word.
+    /// The text alone is enough to flag it: a lone «ا», «|» or «l» is never a word, nor is
+    /// "‘~" a way to end one.
     pub sure: bool,
+    /// For a tail: the number or word it follows (else empty).
+    pub core: String,
 }
 
 /// Glyphs a rule, a border or a speck reads as.
@@ -112,7 +125,7 @@ fn stray(text: &str, end: End) -> Option<Trim> {
                 End::Start => near.starts_with('ل'),
             };
         let sure = !printed_alone(c);
-        return Some(Trim { class: Class::Stray, end, removed: c.to_string(), rest, suggest: sure && !cut_word, sure });
+        return Some(Trim { class: Class::Stray, end, removed: c.to_string(), rest, suggest: sure && !cut_word, sure, core: String::new() });
     }
     // «|» glued to the edge word: "|اشتراك", "1,250.00|".
     let c = match end {
@@ -125,16 +138,115 @@ fn stray(text: &str, end: End) -> Option<Trim> {
             End::End => t[..t.len() - c.len_utf8()].trim_end(),
         };
         if alnum_count(rest) >= 2 {
-            return Some(Trim { class: Class::Stray, end, removed: c.to_string(), rest: rest.to_string(), suggest: true, sure: true });
+            return Some(Trim { class: Class::Stray, end, removed: c.to_string(), rest: rest.to_string(), suggest: true, sure: true, core: String::new() });
         }
     }
     None
 }
 
+/// Punctuation-like characters a reader adds after a token.
+fn tail_char(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ','
+            | '،'
+            | ':'
+            | ';'
+            | '؛'
+            | '\''
+            | '"'
+            | '`'
+            | '~'
+            | '_'
+            | '-'
+            | '|'
+            | '¦'
+            | 'ـ'
+            | '^'
+            | '*'
+            | '!'
+            | '?'
+            | '؟'
+            | '٫'
+            | '٬'
+            | '’'
+            | '‘'
+            | '´'
+            | '·'
+    )
+}
+
+/// Characters that never end `core` as typed (a closing quote needs its opening one; "clients'"
+/// is a plural's possessive).
+fn never_at_the_end(c: char, core: &str, text: &str) -> bool {
+    match c {
+        '"' => text.matches('"').count() % 2 == 1,
+        '’' => !text.contains('‘') && !core.ends_with(['s', 'S']),
+        '\'' => text.matches('\'').count() % 2 == 1 && !core.ends_with(['s', 'S']),
+        _ => matches!(c, '`' | '~' | '_' | '|' | '¦' | 'ـ' | '^' | '‘' | '´' | '·' | '٫' | '٬'),
+    }
+}
+
+/// Endings that are punctuation as typed, two characters or more.
+const TYPED: [&str; 7] = ["...", "…", "!!", "؟؟", "?!", "!?", ".”"];
+
+/// A row of dots, dashes or underscores: a leader or a blank to fill in on a form.
+fn leader(tail: &str) -> bool {
+    tail.chars().count() >= 3 && ['.', '_', '-'].iter().any(|&c| tail.chars().all(|x| x == c))
+}
+
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
+}
+
+/// A whole number as printed: digits and separators, ending with a digit.
+fn whole_number(s: &str) -> bool {
+    s.chars().last().is_some_and(is_digit)
+        && s.chars().any(is_digit)
+        && s.chars().all(|c| is_digit(c) || matches!(c, ',' | '.' | '/' | '-' | '٫' | '٬' | '(' | '+'))
+}
+
+/// A whole word: two letters or more, ending with a letter (marks and tatweel are not letters).
+fn whole_word(s: &str) -> bool {
+    s.chars().filter(|c| c.is_alphabetic()).count() >= 2 && s.chars().last().is_some_and(|c| c.is_alphabetic() && c != 'ـ')
+}
+
+/// Extra characters after the last complete number or word: glued to it ("فقط..", "250,000ـ") or
+/// a token of their own ("دينار ~"). One typed punctuation mark ("." "،" ":" "-") is how text ends,
+/// never a slip: only characters that never end a word, or two marks no one types, are.
+fn tail(text: &str) -> Option<Trim> {
+    let t = text.trim();
+    let (last, before) = without_token(t, End::End);
+    let core_len = last.trim_end_matches(tail_char).len();
+    let (core, tail) = last.split_at(core_len);
+    if tail.is_empty() {
+        return None;
+    }
+    // A token of its own: what came before must be a whole word or number.
+    let (core, rest) = if core.is_empty() {
+        let (prev, _) = without_token(&before, End::End);
+        (prev, before.clone())
+    } else {
+        (core.to_string(), format!("{before} {core}").trim().to_string())
+    };
+    let after_number = whole_number(&core);
+    if !(after_number || whole_word(&core)) || alnum_count(&rest) < 2 {
+        return None;
+    }
+    let odd = tail.chars().any(|c| never_at_the_end(c, &core, t)) || (tail.chars().count() >= 2 && !TYPED.contains(&tail));
+    if !odd || leader(tail) {
+        return None;
+    }
+    // A mark after a number may be a lost digit or separator ("250,000ـ" for "250,000.5"), and a
+    // tatweel the end of a letter: the text alone does not say what was printed.
+    let suggest = !after_number && !tail.contains(['ـ', '٫', '٬']);
+    Some(Trim { class: Class::Tail, end: End::End, removed: tail.to_string(), rest, suggest, sure: true, core })
+}
+
 /// The slip at one end of `text`, if its text shows one (the logical end first: a border on the
 /// side where a cell ends is the commonest).
 pub fn edge_trim(text: &str) -> Option<Trim> {
-    stray(text, End::End).or_else(|| stray(text, End::Start))
+    stray(text, End::End).or_else(|| tail(text)).or_else(|| stray(text, End::Start))
 }
 
 /// A slip worth a flag from the text alone.
@@ -155,6 +267,7 @@ fn pipeline_flagged(doc: &Document, target: &str) -> bool {
 fn flag(t: &Trim, raw: &str) -> Flag {
     let f = match t.class {
         Class::Stray => Flag::new("text-spans", "tsp_stray").arg("glyph", &t.removed),
+        Class::Tail => Flag::new("text-spans", "tsp_tail").arg("tail", &t.removed).arg("core", &t.core),
     };
     let f = f.arg("raw", raw).warn();
     if t.suggest { f.suggest(t.rest.clone()).arg("suggestion_text", &t.rest) } else { f }
@@ -204,6 +317,9 @@ impl Check for TextSpans {
                 // here, so nothing is suggested).
                 if w.text == "ا" {
                     out.push(Flag::new("text-spans", "tsp_stray").arg("glyph", "ا").arg("raw", &w.text).on_table(&tref).crop(Some(&crop)).warn());
+                } else if let Some(tr) = tail(&w.text).filter(|t| !t.core.is_empty() && t.rest == t.core) {
+                    // Glued to this word (a tail that is a word of its own has nothing to suggest).
+                    out.push(flag(&tr, &w.text).on_table(&tref).crop(Some(&crop)));
                 }
             }
         }
