@@ -1,57 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="isTile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#16a382"/>
-      <stop offset="1" stop-color="#0a5f73"/>
-    </linearGradient>
-    <linearGradient id="isSheet" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#eef7f4"/>
-    </linearGradient>
-    <filter id="isShadow" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#06323a" flood-opacity=".35"/>
-    </filter>
-    <filter id="isGlow" x="-30%" y="-300%" width="160%" height="700%">
-      <feGaussianBlur stdDeviation="5"/>
-    </filter>
-    <clipPath id="isSheetClip"><rect x="62" y="44" width="132" height="168" rx="14"/></clipPath>
-  </defs>
-  <!-- tile -->
-  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#isTile)"/>
-  <rect x="8.5" y="8.5" width="239" height="239" rx="57.5" fill="none" stroke="#ffffff" stroke-opacity=".18"/>
-  <!-- sheet -->
-  <g filter="url(#isShadow)">
-    <rect x="62" y="44" width="132" height="168" rx="14" fill="url(#isSheet)"/>
-  </g>
-  <g clip-path="url(#isSheetClip)">
-    <!-- header row -->
-    <rect x="62" y="44" width="132" height="30" fill="#0a5f73" opacity=".9"/>
-    <!-- filled (already read) rows above the beam -->
-    <rect x="62" y="74" width="132" height="54" fill="#16a382" opacity=".14"/>
-    <!-- grid: columns -->
-    <g stroke="#0a5f73" stroke-opacity=".32" stroke-width="3">
-      <line x1="106" y1="74" x2="106" y2="212"/>
-      <line x1="150" y1="74" x2="150" y2="212"/>
-      <line x1="62" y1="101" x2="194" y2="101"/>
-      <line x1="62" y1="128" x2="194" y2="128"/>
-      <line x1="62" y1="155" x2="194" y2="155"/>
-      <line x1="62" y1="182" x2="194" y2="182"/>
-    </g>
-    <!-- digits already extracted: short bars inside the read rows -->
-    <g fill="#0a5f73" opacity=".75">
-      <rect x="160" y="84" width="24" height="7" rx="3.5"/>
-      <rect x="116" y="84" width="22" height="7" rx="3.5"/>
-      <rect x="72" y="84" width="26" height="7" rx="3.5"/>
-      <rect x="164" y="111" width="20" height="7" rx="3.5"/>
-      <rect x="116" y="111" width="26" height="7" rx="3.5"/>
-      <rect x="76" y="111" width="22" height="7" rx="3.5"/>
-    </g>
-  </g>
-  <!-- scan beam: speed -->
-  <rect x="40" y="123" width="176" height="12" rx="6" fill="#c9f28f" filter="url(#isGlow)" opacity=".9"/>
-  <rect x="40" y="124" width="176" height="10" rx="5" fill="#d8f7a8"/>
-  <!-- verified badge: precision -->
-  <circle cx="190" cy="186" r="34" fill="#ffffff"/>
-  <circle cx="190" cy="186" r="27" fill="#1e7b34"/>
-  <path d="M176 186.5l9.5 9.5 19-19.5" fill="none" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="InstaConvert"><title>InstaConvert</title><defs>
+<linearGradient id="ig" x1="0" y1="0" x2="1" y2="1"><stop offset="0.00" stop-color="#4f46e5"/><stop offset="0.20" stop-color="#5d42e6"/><stop offset="0.40" stop-color="#6a3ee7"/><stop offset="0.60" stop-color="#783be8"/><stop offset="0.80" stop-color="#8537e9"/><stop offset="1.00" stop-color="#9333ea"/></linearGradient>
+<radialGradient id="ih" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.6" stop-color="#fff" stop-opacity="0.10"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<filter id="is" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="25.6"/></filter>
+<clipPath id="ic"><rect x="30.72" y="30.72" width="961.56" height="961.56" rx="225.28"/></clipPath>
+</defs>
+<g clip-path="url(#ic)">
+<rect width="1024" height="1024" fill="url(#ig)"/>
+<ellipse cx="512.0" cy="-281.6" rx="972.8" ry="768.0" fill="url(#ih)"/>
+<g transform="translate(12.3 25.6)" stroke="#1a0a4a" fill="#1a0a4a" opacity="0.45" filter="url(#is)"><g transform="translate(-9 -9)"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="236" y="236" width="420" height="420" rx="72" stroke-width="64"/><line x1="236" y1="380" x2="656" y2="380" stroke-width="44"/><line x1="236" y1="518" x2="656" y2="518" stroke-width="44"/><line x1="392" y1="380" x2="392" y2="656" stroke-width="44"/><line x1="640" y1="640" x2="770" y2="770" stroke-width="96"/></g><path d="M820 650 L820 820 L650 820 Z" stroke-linejoin="round" stroke-width="36"/></g></g>
+</g>
+<g transform="translate(-9 -9)"><rect x="236" y="236" width="420" height="420" rx="72" fill="#fff" fill-opacity="0.157"/><g stroke="#fff" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="236" y="236" width="420" height="420" rx="72" stroke-width="64"/><line x1="236" y1="380" x2="656" y2="380" stroke-width="44"/><line x1="236" y1="518" x2="656" y2="518" stroke-width="44"/><line x1="392" y1="380" x2="392" y2="656" stroke-width="44"/><line x1="640" y1="640" x2="770" y2="770" stroke-width="96"/></g><path d="M820 650 L820 820 L650 820 Z" fill="#fff" stroke="#fff" stroke-linejoin="round" stroke-width="36"/></g>
 </svg>
