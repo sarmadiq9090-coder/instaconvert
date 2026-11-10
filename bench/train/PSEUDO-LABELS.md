@@ -1,4 +1,33 @@
-# Pseudo-labels from open readers: candidates and protocol (DRAFT, 2026-11-10)
+# Pseudo-labels from open readers: candidates and protocol (2026-11-10)
+
+## Council decision 2026-11-10 (supersedes the draft below where they differ)
+
+Approved readers: pin the model id and commit, snapshot the card and LICENSE, and use safetensors, GGUF or
+ONNX only. The approved list: Qari-OCR v0.1/v0.3, Nuqta-Arabic-OCR-0.8B, Qwen2-VL-7B/2B-Instruct,
+Qwen2.5-VL-7B-Instruct, Qwen3-VL-2B/4B/8B-Instruct, PaddleOCR-VL 0.9B, Tesseract 5 with tessdata_best ara/eng,
+arabic_PP-OCRv5 (ONNX only), granite-docling-258M, DeepSeek-OCR/-2. The PaddleOCR family is never a teacher,
+because it is correlated with our voters. Rejected: Qwen2.5-VL-3B, Nanonets-OCR*, sherif1313, HunyuanOCR,
+dots.ocr, Chandra, GOT-OCR2.0, Nougat, SmolDocling, MinerU, and docTR/EasyOCR/Donut (pickle).
+
+Protocol:
+- **Labelling.** Label per line. Two UNRELATED labellers (for example Qari or Qwen2-VL-7B, with Tesseract
+  ara) must match exactly after NFC and whitespace cleanup only.
+- **Lines dropped.** Drop every line with any digit (Western or Arabic-Indic), Dr/Cr or a currency token:
+  numbers stay 100% synthetic. Drop lines containing any gateB_vocab or devf word (the
+  `make_rec_data.py` disjointness assertion).
+- **Mix.** At most 25% of each batch. Keep L2-SP.
+- **Inputs.** Synthetic pages, or permissively licensed or public-domain scans with each source licence
+  cited. Label the clean page, then apply the render.py degradations. Never the owner's or users' files.
+  Never any Gemini, Azure or other online-service output.
+- **Order.**
+  1. r4 and r5 devf verdicts.
+  2. Arm C: more synthetic text from licensed corpora.
+  3. A 1-2k-line real-scan dev set with human truth (its licence cleared by the manager).
+  4. A 2 GPU-h pilot of arm B (text only), as an ablation of A/B/C with the same seeds and steps and
+     success criteria written beforehand; then one gateB look for the winner.
+- **GPU cap.** Labelling uses at most 6 of the 30 weekly GPU hours.
+
+## Draft (2026-11-10, before the council decision)
 
 Status: preparation only. The licence ruling belongs to the manager and the council (owner delegation
 2026-11-10). No labelling run starts before the approved list arrives. Commercial OCR/LLM services and
