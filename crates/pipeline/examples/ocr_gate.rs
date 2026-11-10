@@ -27,6 +27,12 @@
 //! is missing, wrong or invented with no flag on its line is a SILENT NUMERIC ERROR and fails
 //! the gate. These pages stay out of the existing categories, languages and doc types, so a
 //! baseline without them still compares validly; their table cells go to `page_table/*`.
+//!
+//! `text_spans` (outside the baseline) counts the three OCR text-span slip classes (O3b) among
+//! the text cells and lines read wrong: a stray glyph at an edge, extra characters after the
+//! last word or number, dropped spaces in English; for each, how many were flagged at all, by a
+//! span flag (`pipe_span_*`, `tsp_*`), and given the right suggestion; and span flags on text
+//! that was read right (false alarms).
 
 extern crate check_agreement;
 extern crate check_balance;
@@ -34,6 +40,7 @@ extern crate check_completeness;
 extern crate check_dates;
 extern crate check_numbers;
 extern crate check_serials;
+extern crate check_text_spans;
 extern crate check_total_row;
 extern crate check_totals;
 extern crate engine_indic_digits;
@@ -220,6 +227,93 @@ struct PageResult {
     line_wrong: Vec<(bool, String)>,
     /// Open flags on text lines, by reason.
     line_flags: BTreeMap<String, u64>,
+    /// Text cells and lines: (kind, want, got, flagged, span flag reason, suggestion right).
+    spans: Vec<SpanRec>,
+}
+
+/// One text cell or line, for `text_spans`.
+struct SpanRec {
+    line: bool,
+    want: String,
+    got: String,
+    flagged: bool,
+    span_flag: Option<String>,
+    suggestion_right: bool,
+}
+
+fn is_span_flag(f: &model::Flag) -> bool {
+    f.reason.starts_with("pipe_span_") || f.reason.starts_with("tsp_")
+}
+
+/// Which O3b slip turned `want` into `got` (normalised), if one of the three.
+fn slip_class(want: &str, got: &str) -> Option<&'static str> {
+    let (w, g): (String, String) = (norm_text(want).into_iter().collect(), norm_text(got).into_iter().collect());
+    if w == g {
+        return None;
+    }
+    let squash = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
+    if squash(&w) == squash(&g) && g.matches(' ').count() < w.matches(' ').count() && want.chars().any(|c| c.is_ascii_alphabetic()) {
+        return Some("dropped_space_en");
+    }
+    let stray = |c: char| matches!(c, 'ا' | '١' | '۱' | '|' | '¦' | 'l' | 'i');
+    let one = |s: &str| {
+        let mut it = s.trim().chars();
+        it.next().is_some_and(stray) && it.next().is_none()
+    };
+    if let Some(x) = g.strip_suffix(w.as_str()).or_else(|| g.strip_prefix(w.as_str()))
+        && one(x)
+    {
+        return Some("stray_edge");
+    }
+    if let Some(x) = g.strip_prefix(w.as_str())
+        && !x.trim().is_empty()
+        && x.trim().chars().count() <= 3
+    {
+        return Some("trailing_extra");
+    }
+    None
+}
+
+/// `text_spans`: per slip class, cells and lines read wrong with it, and how they were caught.
+fn text_spans_report<'a>(results: impl Iterator<Item = &'a PageResult>) -> J {
+    let mut by: BTreeMap<String, [u64; 4]> = BTreeMap::new();
+    let (mut false_cells, mut false_lines, mut span_flags) = (0u64, 0u64, 0u64);
+    let mut examples: Vec<String> = Vec::new();
+    // Span flags on text read right, and on text read wrong in another way.
+    let (mut false_examples, mut other_examples): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for r in results {
+        for x in &r.spans {
+            span_flags += u64::from(x.span_flag.is_some());
+            let Some(class) = slip_class(&x.want, &x.got) else {
+                if let Some(sf) = x.span_flag.as_ref().filter(|_| norm_text(&x.want) == norm_text(&x.got)) {
+                    if x.line {
+                        false_lines += 1;
+                    } else {
+                        false_cells += 1;
+                    }
+                    false_examples.push(format!("{} | {} | {sf}", if x.line { "line" } else { "cell" }, x.got));
+                } else if let Some(sf) = &x.span_flag
+                    && other_examples.len() < 40
+                {
+                    other_examples.push(format!("{} | {} | {} | {sf}", if x.line { "line" } else { "cell" }, x.want, x.got));
+                }
+                continue;
+            };
+            let t = by.entry(format!("{}/{class}", if x.line { "lines" } else { "cells" })).or_default();
+            t[0] += 1;
+            t[1] += u64::from(x.flagged);
+            t[2] += u64::from(x.span_flag.is_some());
+            t[3] += u64::from(x.suggestion_right);
+            if examples.len() < 40 {
+                examples.push(format!("{class} | {} | {} | flagged={} span={:?}", x.want, x.got, x.flagged, x.span_flag));
+            }
+        }
+    }
+    let classes: serde_json::Map<String, J> = by
+        .into_iter()
+        .map(|(k, v)| (k, json!({"read_wrong": v[0], "flagged": v[1], "span_flagged": v[2], "suggestion_right": v[3], "silent": v[0] - v[1]})))
+        .collect();
+    json!({"classes": classes, "span_flags": span_flags, "span_flags_on_right_cells": false_cells, "span_flags_on_right_lines": false_lines, "examples": examples, "false_alarms": false_examples, "on_other_errors": other_examples})
 }
 
 /// `OCR_GATE_MODE`: `None` when it names no mode.
@@ -371,6 +465,7 @@ fn score_page(dir: &Path, id: &str) -> Result<PageResult, String> {
         corrupted,
         line_wrong: vec![],
         line_flags: BTreeMap::new(),
+        spans: vec![],
     };
     let text_page = truth["group"].as_str() == Some("text");
     score_doc(&doc, &truth, &digits, if text_page { "page_table/" } else { "" }, &mut r);
@@ -499,22 +594,25 @@ fn align_lines(want: &[Vec<char>], got: &[Vec<char>]) -> Vec<Option<usize>> {
 /// Score the text outside tables, line by line and number by number.
 fn score_lines(doc: &Document, truth: &J, dpi: u32, r: &mut PageResult) {
     let got: Vec<&str> = doc.blocks.iter().filter(|b| b.table.is_none()).flat_map(|b| b.text.lines()).filter(|l| !l.trim().is_empty()).collect();
-    let open: Vec<&model::Flag> = doc.flags.iter().filter(|f| f.is_open() && f.cell.is_none()).collect();
+    // Flags on a line, or on one of its words.
+    let open: Vec<&model::Flag> = doc.flags.iter().filter(|f| f.is_open() && f.cell.as_deref().is_none_or(|c| c.starts_with("word/"))).collect();
     for f in &open {
         *r.line_flags.entry(f.reason.clone()).or_default() += 1;
     }
     let on_read_line = |line: &str| open.iter().any(|f| f.args.get("raw").is_some_and(|raw| raw == line));
     let scale = |v: &J| v.as_u64().unwrap_or(0) as f64 * f64::from(dpi) / 300.0;
-    // A flag whose crop lies on the printed line (a line that read as nothing has no text to name).
-    let on_printed_line = |b: &J| {
+    // A flag whose crop lies on the printed line (a line that read as nothing has no text to name;
+    // a word's flag names its word, not its line).
+    let crop_on = |f: &model::Flag, b: &J| {
         let (x0, y0, w, h) = (scale(&b[0]), scale(&b[1]), scale(&b[2]), scale(&b[3]));
-        open.iter().filter_map(|f| f.crop_ref.as_ref()).any(|c| {
+        f.crop_ref.as_ref().is_some_and(|c| {
             let [cx, cy, cw, ch] = c.bbox.map(f64::from);
             let dy = (y0 + h).min(cy + ch) - y0.max(cy);
             let dx = (x0 + w).min(cx + cw) - x0.max(cx);
             dy >= 0.5 * h.min(ch) && dx > 0.0
         })
     };
+    let on_printed_line = |b: &J| open.iter().any(|f| crop_on(f, b));
     let lines = truth["lines"].as_array().cloned().unwrap_or_default();
     let want_norm: Vec<Vec<char>> = lines.iter().map(|l| norm_text(l["text"].as_str().unwrap_or(""))).collect();
     let got_norm: Vec<Vec<char>> = got.iter().map(|g| norm_text(g)).collect();
@@ -529,6 +627,25 @@ fn score_lines(doc: &Document, truth: &J, dpi: u32, r: &mut PageResult) {
         let got_line = g.unwrap_or("");
         let flagged = g.is_some_and(on_read_line) || on_printed_line(&l["bbox"]);
         let ok = want_norm[i] == norm_text(got_line);
+        let span_flags: Vec<&&model::Flag> = open
+            .iter()
+            .filter(|f| is_span_flag(f) && (g.is_some_and(|line| f.args.get("raw").is_some_and(|raw| raw == line)) || crop_on(f, &l["bbox"])))
+            .collect();
+        // A suggestion on a word: the line with that word replaced by it.
+        let suggestion_right = span_flags.iter().any(|f| {
+            let (Some(sg), Some(model::Target::Word(p, wi))) = (f.suggestion.as_deref(), f.target()) else { return false };
+            let Some(w) = doc.pages.iter().find(|x| x.i == p).and_then(|x| x.words.get(wi)) else { return false };
+            let fixed: Vec<&str> = got_line.split_whitespace().map(|t| if t == w.text { sg } else { t }).collect();
+            norm_text(&fixed.join(" ")) == want_norm[i]
+        });
+        r.spans.push(SpanRec {
+            line: true,
+            want: want.into(),
+            got: got_line.into(),
+            flagged,
+            span_flag: span_flags.first().map(|f| format!("{} {:?}", f.reason, f.suggestion)),
+            suggestion_right,
+        });
         let (ar, latin) = (want.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c)), want.chars().any(|c| c.is_ascii_alphabetic()));
         let want_nums = num_tokens(want);
         let cat = match (ar, latin, want_nums.is_empty()) {
@@ -651,6 +768,17 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, prefix: &str, r: &mut Page
                     t.add(a == b, flagged, covered);
                     let p = cell.and_then(|c| c.reads.first()).map_or(0.0, |x| x.p_min);
                     r.text_p.push((a == b, p, format!("{want} | {got}")));
+                    let cref = prow.zip(pcol.as_ref()).map(|(p, c)| format!("{}/{}/{}", pt.id, p.id, c));
+                    let on: Vec<&model::Flag> = doc.flags.iter().filter(|f| f.is_open() && cref.is_some() && f.cell == cref).collect();
+                    let suggestion_right = on.iter().filter(|f| is_span_flag(f)).filter_map(|f| f.suggestion.as_deref()).any(|sg| norm_text(sg) == b);
+                    r.spans.push(SpanRec {
+                        line: false,
+                        want: want.into(),
+                        got: got.into(),
+                        flagged,
+                        span_flag: on.iter().find(|f| is_span_flag(f)).map(|f| format!("{} {:?}", f.reason, f.suggestion)),
+                        suggestion_right,
+                    });
                     t.edits += levenshtein(&a, &b) as u64;
                     t.chars += b.len() as u64;
                 } else {
@@ -892,6 +1020,7 @@ fn main() -> ExitCode {
     let (mut numeric_cells, mut corrupted) = (0u64, 0u64);
     let mut line_wrong: Vec<(bool, String)> = Vec::new();
     let mut line_flags: BTreeMap<String, u64> = BTreeMap::new();
+    let spans = text_spans_report(results.iter().flatten());
     for r in results {
         let r = match r {
             Ok(r) => r,
@@ -977,6 +1106,7 @@ fn main() -> ExitCode {
         "line_wrong_flagged": line_wrong.iter().filter(|l| l.0).map(|l| l.1.clone()).collect::<Vec<_>>(),
         // For choosing pipeline::TAU_TEXT on the calib split: p_min of wrong text reads.
         "text_wrong": text_p.iter().filter(|t| !t.0).map(|t| json!({"p": round4(f64::from(t.1)), "cell": t.2})).collect::<Vec<_>>(),
+        "text_spans": spans,
         "text_right_p_below": TAUS.iter().map(|&th| json!({"tau": th, "right_flagged": text_p.iter().filter(|t| t.0 && f64::from(t.1) < th).count(), "wrong_unflagged": text_p.iter().filter(|t| !t.0 && f64::from(t.1) >= th).count()})).collect::<Vec<_>>(),
         "ms_per_page": { "median": ms.get(ms.len() / 2), "mean": mean_ms, "max": ms.last(), "machine": "shared 4-core CI/VM, upper bound" },
         "wall_s": t0.elapsed().as_secs_f64().round(),
