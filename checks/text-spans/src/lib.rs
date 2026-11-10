@@ -81,9 +81,14 @@ pub fn stray_glyph(c: char) -> bool {
     matches!(c, 'ا' | '١' | '۱' | '|' | '¦' | 'l' | 'I')
 }
 
-/// Stray glyphs that are also printed alone: the digit one, the English "I".
-fn printed_alone(c: char) -> bool {
-    matches!(c, '١' | '۱' | 'I')
+/// Stray glyphs that are also printed alone in `text`: the digit one, the English "I" in English
+/// (in Arabic text a lone Latin "I" is a stroke).
+fn printed_alone(c: char, text: &str) -> bool {
+    matches!(c, '١' | '۱') || (c == 'I' && !has_arabic(text))
+}
+
+fn has_arabic(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c) || ('\u{0671}'..='\u{06D3}').contains(&c))
 }
 
 /// Glyphs that are never part of a word: glued to one, they are still a slip.
@@ -133,7 +138,7 @@ fn stray(text: &str, end: End) -> Option<Trim> {
                 End::End => near.chars().last().is_some_and(|x| non_joining(x) || is_digit(x)),
                 End::Start => near.starts_with('ل') || near.starts_with(is_digit),
             };
-        let sure = !printed_alone(c);
+        let sure = !printed_alone(c, &rest);
         return Some(Trim { class: Class::Stray, end, removed: c.to_string(), rest, suggest: sure && !cut_word, sure, core: String::new() });
     }
     // «|» glued to the edge word: "|اشتراك", "1,250.00|".

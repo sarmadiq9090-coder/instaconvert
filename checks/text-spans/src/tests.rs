@@ -48,6 +48,8 @@ fn a_digit_one_or_an_english_i_is_left_to_the_pixels() {
     assert_eq!((t.class, t.end, t.removed.as_str(), t.rest.as_str(), t.sure), (Class::Stray, End::End, "١", "الفقرة", false));
     let t = edge_trim("I confirm the payment").unwrap();
     assert_eq!((t.end, t.rest.as_str()), (End::Start, "confirm the payment"));
+    // In Arabic text a lone Latin "I" is a stroke, not a word.
+    assert_eq!(reasons(&ocr_doc(&["قسط تأمين صحي I"])), vec![("tsp_stray".into(), Some("قسط تأمين صحي".into()))]);
 }
 
 #[test]
