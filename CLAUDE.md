@@ -80,6 +80,7 @@ page PNGs → `server` keeps it in memory → UI Review → `model::apply_decisi
 - Strings: every user-visible string in ar and en (`cargo xtask lint` checks parity).
 - No CSV export. No SheetJS, MuPDF, Surya or AGPL code. InstaConvert itself is proprietary (owner, 2026-11-09; `LICENSE`).
   Third-party licences unchanged: Apache/MIT/BSD code, OFL fonts, Unicode-3.0 data (`deny.toml`). Models only from ONNX/safetensors/GGUF, never pickle.
+  Tesseract traineddata (Apache-2.0, not pickle, sha256-pinned, parsed only in the worker) is the one exception to ONNX/safetensors/GGUF.
 - Formula guard: `write_formula` only in `exporters/xlsx/src/formulas.rs`; never `write_url`;
   no Word fields or external relationships.
 - Synthetic data only in tests and screenshots; never real financial data.

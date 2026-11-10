@@ -17,6 +17,9 @@ licence texts. Rerun the script after any `Cargo.lock`, font, model or `packagin
 | ONNX Runtime (`onnxruntime.dll`) | MIT, © Microsoft | https://github.com/microsoft/onnxruntime |
 | `ort` crate (Rust bindings for ONNX Runtime) | MIT OR Apache-2.0, © pyke.io | https://github.com/pykeio/ort |
 | PaddleOCR PP-OCR models (detection, Arabic and multilingual recognition) | Apache-2.0, © PaddlePaddle Authors | https://github.com/PaddlePaddle/PaddleOCR; files pinned by sha256 in the model manifest |
+| Tesseract 5 (`engines/tesseract`, high accuracy; library loaded at run time, Windows DLL not shipped yet) | Apache-2.0, © Tesseract contributors | https://github.com/tesseract-ocr/tesseract; the Windows build will come from our own `models-v*` release, pinned by sha256 |
+| ↳ Leptonica (image library Tesseract links against) | BSD-2-Clause, © Dan Bloomberg and contributors | http://www.leptonica.org/, https://github.com/DanBloomberg/leptonica; ships with the Tesseract library |
+| tessdata_best 4.1.0 `eng` and `ara` (Tesseract LSTM weights, high-accuracy download) | Apache-2.0, © Tesseract contributors | https://github.com/tesseract-ocr/tessdata_best; files pinned by sha256 in the model manifest; `.traineddata` is the one exception to ONNX (not pickle, parsed only in the worker) |
 | IBM Plex Sans Arabic, IBM Plex Sans, IBM Plex Mono | SIL OFL 1.1, © IBM Corp. | `ui/core/fonts/` with `ui/core/fonts/OFL.txt` |
 | Noto Naskh Arabic | SIL OFL 1.1, © The Noto Project Authors | `ui/core/fonts/` with `ui/core/fonts/OFL.txt` |
 | Noto Naskh Arabic, Noto Sans (embedded in searchable PDFs) | SIL OFL 1.1, © The Noto Project Authors | `exporters/pdf-ocr/fonts/` with `OFL.txt` |
