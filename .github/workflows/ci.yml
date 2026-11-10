@@ -107,9 +107,9 @@ jobs:
         run: |
           cargo clippy --manifest-path packaging/shell-ext/Cargo.toml --all-targets
           cargo test --manifest-path packaging/shell-ext/Cargo.toml
-      - name: private model asset (job token; the repo is private)
+      - name: model assets from our release (sha256-checked by fetch-models next) (job token; the repo is private)
         shell: bash
-        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --pattern PP-OCRv6_rec_small.onnx --pattern arabic_PP-OCRv5_rec_mobile.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
@@ -206,9 +206,9 @@ jobs:
       - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
       # In this step's environment only: inside the package nothing points at this folder,
       # so the selftest proves the readers in the package's own models folder.
-      - name: private model asset (job token; the repo is private)
+      - name: model assets from our release (sha256-checked by fetch-models next) (job token; the repo is private)
         shell: bash
-        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --pattern PP-OCRv6_rec_small.onnx --pattern arabic_PP-OCRv5_rec_mobile.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/msix-models
@@ -297,9 +297,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q fonts-noto-core fonts-dejavu-core fonts-freefont-ttf fonts-liberation fonts-crosextra-carlito libfribidi0 libraqm0 python3-numpy python3-pil
           python3 -c "import numpy, PIL; from PIL import features; print('raqm', features.check('raqm'))"
-      - name: private model asset (job token; the repo is private)
+      - name: model assets from our release (sha256-checked by fetch-models next) (job token; the repo is private)
         shell: bash
-        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --pattern PP-OCRv6_rec_small.onnx --pattern arabic_PP-OCRv5_rec_mobile.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           INSTACONVERT_MODELS_DIR: ${{ runner.temp }}/models
