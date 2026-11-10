@@ -53,10 +53,11 @@ pub const MAX_OUTPUT: usize = 2 * 1024 * 1024 * 1024;
 pub const OUTPUT_BASE: usize = 64 * 1024 * 1024;
 pub const OUTPUT_PER_PAGE: usize = 12 * 1024 * 1024;
 /// Wall-clock limit: a base for start-up and decoding, plus this much per page
-/// once the worker has said how many pages there are, at most [`MAX_RUN_MS`].
+/// once the worker has said how many pages there are. No other cap: [`MAX_RUN_MS`] is
+/// what [`MAX_PAGES`] pages get (8 h 22 min), so every page keeps its 60 s.
 pub const BASE_RUN_MS: u64 = 120_000;
 pub const PER_PAGE_MS: u64 = 60_000;
-pub const MAX_RUN_MS: u64 = 8 * 60 * 60_000;
+pub const MAX_RUN_MS: u64 = BASE_RUN_MS + PER_PAGE_MS * MAX_PAGES as u64;
 /// A page image's longest side (what `pdf` renders at most).
 pub const MAX_PAGE_SIDE: u32 = pdf::MAX_SIDE_PX;
 
@@ -74,9 +75,9 @@ pub fn pages_bound(input: &[u8]) -> u32 {
     if pdf::sniff(input) == Some("pdf") { (input.len() / MIN_PDF_BYTES_PER_PAGE).clamp(1, MAX_PAGES as usize) as u32 } else { 1 }
 }
 
-/// The wall-clock limit once the worker reported `pages`.
+/// The wall-clock limit once the worker reported `pages` (never more than [`MAX_PAGES`]).
 pub fn run_limit_ms(base: u64, pages: u32) -> u64 {
-    base.saturating_add(PER_PAGE_MS.saturating_mul(pages as u64)).min(MAX_RUN_MS)
+    base.saturating_add(PER_PAGE_MS.saturating_mul(u64::from(pages.min(MAX_PAGES))))
 }
 
 #[cfg(test)]
@@ -875,13 +876,17 @@ fn run_child(
     let spec =
         platform::sandbox::Spec { exe, args: &[ARG], env: &env, memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
     let max_pages = pages_bound(bytes);
+    // Everything that can fail before the worker runs fails first: once it is started, every
+    // way out of this function kills it.
+    let header = serde_json::to_vec(req).map_err(|e| internal(e.to_string()))?;
     let mut child = platform::sandbox::spawn(&spec).map_err(|e| ("sandbox".to_string(), e.to_string()))?;
     let level = child.level;
-    let mut stdin = child.stdin.take().ok_or_else(|| internal("stdin".into()))?;
-    let mut stdout = child.stdout.take().ok_or_else(|| internal("stdout".into()))?;
+    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        child.kill();
+        return Err(internal("the worker has no stdin or stdout".into()));
+    };
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
     cancel.attach(child.clone());
-    let header = serde_json::to_vec(req).map_err(|e| internal(e.to_string()))?;
     let payload = bytes.to_vec();
     let writer = std::thread::spawn(move || -> std::io::Result<()> {
         stdin.write_all(&header)?;
@@ -1352,7 +1357,10 @@ mod tests {
         assert_eq!(run_limit_ms(BASE_RUN_MS, 1), BASE_RUN_MS + PER_PAGE_MS);
         assert_eq!(run_limit_ms(BASE_RUN_MS, 400), BASE_RUN_MS + 400 * PER_PAGE_MS);
         assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS);
-        assert_eq!(MAX_RUN_MS, 8 * 3_600_000);
+        // 60 s for every page the worker may report: no cap below that (the old 30 min, or
+        // 8 h, cut a 500-page document short).
+        assert_eq!(run_limit_ms(BASE_RUN_MS, MAX_PAGES), BASE_RUN_MS + u64::from(MAX_PAGES) * PER_PAGE_MS);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, MAX_PAGES + 1), run_limit_ms(BASE_RUN_MS, MAX_PAGES));
     }
 
     #[test]
@@ -1600,7 +1608,7 @@ mod tests {
     fn limits_scale_with_pages() {
         assert_eq!(run_limit_ms(BASE_RUN_MS, 0), BASE_RUN_MS);
         assert_eq!(run_limit_ms(BASE_RUN_MS, 10), BASE_RUN_MS + 10 * PER_PAGE_MS);
-        assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS, "8 h at most");
+        assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS, "MAX_PAGES at most");
         assert_eq!(output_cap(0), OUTPUT_BASE);
         assert_eq!(output_cap(100), OUTPUT_BASE + 100 * OUTPUT_PER_PAGE);
         assert_eq!(output_cap(u32::MAX), MAX_OUTPUT);
