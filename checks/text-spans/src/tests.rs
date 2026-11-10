@@ -145,6 +145,8 @@ fn punctuation_as_typed_is_not_a_tail() {
         "رقم الفاتورة:",
         "Yours sincerely,",
         "Dear Sir/Madam,",
+        "Dear Tigris Contracting Ltd.,",
+        "Invoice No.:",
         "Is it paid?",
         "Wait...",
         "The clients' accounts",

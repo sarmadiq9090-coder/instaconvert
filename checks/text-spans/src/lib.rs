@@ -202,8 +202,9 @@ fn never_at_the_end(c: char, core: &str, glued: bool, text: &str) -> bool {
     }
 }
 
-/// Endings that are punctuation as typed, two characters or more.
-const TYPED: [&str; 7] = ["...", "…", "!!", "؟؟", "?!", "!?", ".”"];
+/// Endings that are punctuation as typed, two characters or more (an abbreviation's point and the
+/// mark after it: "Ltd.,", "No.:").
+const TYPED: [&str; 10] = ["...", "…", "!!", "؟؟", "?!", "!?", ".”", ".,", ".:", ".;"];
 
 /// A row of dots, dashes or underscores: a leader or a blank to fill in on a form.
 fn leader(tail: &str) -> bool {
