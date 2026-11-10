@@ -65,11 +65,11 @@ const UNIT: i128 = 10i128.pow(COMMON_SCALE as u32);
 fn towering(sorted: &[i128]) -> Option<i128> {
     let n = sorted.len();
     let median = sorted[n / 2];
-    if sorted[n - 1] < 100 * median {
+    if sorted[n - 1] < median.saturating_mul(100) {
         return None;
     }
     let k = (1..n / 2).filter(|&k| sorted[n - k] >= 10 * sorted[n - k - 1]).max()?;
-    Some(sorted[n - k].max(100 * median))
+    Some(sorted[n - k].max(median.saturating_mul(100)))
 }
 
 /// One amount of a column: at the common scale, its printed scale, and whether it is written
@@ -86,16 +86,23 @@ fn digit(c: char) -> bool {
     c.is_ascii_digit() || ('\u{660}'..='\u{669}').contains(&c) || ('\u{6F0}'..='\u{6F9}').contains(&c)
 }
 
-/// The digits of `raw` are split into thousands groups: 1 to 3 digits, then groups of exactly
-/// three, each after one separator. Only the integer part: anything after a decimal mark is
-/// not looked at (the amounts asked about here have none).
-fn properly_grouped(raw: &str) -> bool {
+/// The integer digits of `raw`, printed with `scale` decimal places, are split into thousands
+/// groups: 1 to 3 digits, then groups of exactly three, each after one separator.
+fn properly_grouped(raw: &str, scale: u8) -> bool {
     let (Some(a), Some(b)) = (raw.find(digit), raw.rfind(digit)) else { return false };
-    let body = &raw[a..b + raw[b..].chars().next().map_or(0, char::len_utf8)];
+    let mut body: Vec<char> = raw[a..b + raw[b..].chars().next().map_or(0, char::len_utf8)].chars().collect();
+    if scale > 0 {
+        // The decimals and their mark.
+        let cut = usize::from(scale) + 1;
+        if body.len() <= cut || !body[body.len() - cut + 1..].iter().all(|c| digit(*c)) {
+            return false;
+        }
+        body.truncate(body.len() - cut);
+    }
     let mut runs = Vec::new();
     let mut run = 0usize;
     let mut prev_digit = true;
-    for c in body.chars() {
+    for c in body {
         if digit(c) {
             run += 1;
             prev_digit = true;
@@ -130,10 +137,14 @@ impl LostPoints {
     fn point_back(&self, a: Amount) -> Option<u8> {
         let d = self.places?;
         let factor = 10i128.pow(u32::from(d));
-        let carries_cents = (a.abs / UNIT) % factor != 0 && !a.grouped;
+        // A lost point never leaves a thousands separator, whatever the column prints.
+        if a.scale != 0 || a.grouped {
+            return None;
+        }
+        let carries_cents = (a.abs / UNIT) % factor != 0;
         let back = a.abs / factor;
-        let among = back * 10 >= self.range.0 && back <= self.range.1 * 10;
-        (a.scale == 0 && (self.prints_zero_cents || carries_cents) && among).then_some(d)
+        let among = back.checked_mul(10)? >= self.range.0 && back <= self.range.1.checked_mul(10)?;
+        ((self.prints_zero_cents || carries_cents) && among).then_some(d)
     }
 }
 
@@ -147,9 +158,14 @@ fn upper_median(group: &[Amount]) -> i128 {
 /// of them. A printer that drops ".00" also gives such a mix, with whole amounts that may well
 /// be larger than the cents beside them, so the size alone does not decide: either the column
 /// does print ".00" (nothing drops it), or most whole amounts end in digits that are not round
-/// at d places (the cents that lost their point) and carry no thousands separators.
+/// at d places (the cents that lost their point). A whole amount with thousands separators in
+/// their place ("1,275") is left out: a lost point never leaves one. Unless the amounts printed
+/// with a point are grouped too ("1,250.00" beside "125,000"): where the column writes every
+/// amount grouped, the separators say nothing about which amounts lost their point.
 fn lost_points(vals: &[Amount]) -> Option<LostPoints> {
-    let (whole, decimal): (Vec<_>, Vec<_>) = vals.iter().copied().partition(|x| x.scale == 0);
+    let large: Vec<_> = vals.iter().filter(|x| x.scale != 0 && x.abs >= 1000 * UNIT).collect();
+    let column_groups = !large.is_empty() && large.iter().filter(|x| x.grouped).count() * 2 >= large.len();
+    let (whole, decimal): (Vec<_>, Vec<_>) = vals.iter().copied().filter(|x| x.scale != 0 || !x.grouped || column_groups).partition(|x| x.scale == 0);
     let side = whole.len().min(decimal.len());
     if side < MIN_SHORT_SIDE || side * 4 < vals.len() {
         return None;
@@ -165,7 +181,7 @@ fn lost_points(vals: &[Amount]) -> Option<LostPoints> {
         return None;
     }
     let prints_zero_cents = decimal.iter().any(|x| x.abs % UNIT == 0);
-    let with_cents = whole.iter().filter(|x| (x.abs / UNIT) % factor != 0 && !x.grouped).count();
+    let with_cents = whole.iter().filter(|x| (x.abs / UNIT) % factor != 0).count();
     let carries_cents = with_cents * 2 >= whole.len();
     let plain = if side < MIN_SIDE {
         // A short column: no majority to lean on, so only plain evidence. Fees next to a few
@@ -213,8 +229,10 @@ impl Check for Outliers {
                     out.push(column_flag("out_many", above));
                     continue;
                 }
-                let shape: Vec<Amount> =
-                    vals.iter().map(|x| Amount { abs: x.1, scale: x.2.scale, grouped: properly_grouped(model::walk::display_text(x.0.cell)) }).collect();
+                let shape: Vec<Amount> = vals
+                    .iter()
+                    .map(|x| Amount { abs: x.1, scale: x.2.scale, grouped: properly_grouped(model::walk::display_text(x.0.cell), x.2.scale) })
+                    .collect();
                 if let Some(lost) = lost_points(&shape) {
                     // The largest one, so the example shows the misread at its plainest.
                     let example = vals.iter().filter(|x| x.2.scale == 0).max_by_key(|x| x.1).map_or("", |x| model::walk::display_text(x.0.cell));
@@ -222,14 +240,16 @@ impl Check for Outliers {
                     for ((v, _, m), a) in vals.iter().zip(&shape) {
                         let Some(d) = lost.point_back(*a) else { continue };
                         let back = model::Money::new(m.minor, d);
+                        // In the cell's own digits and marks; none if it would not read back.
+                        let Some(text) = numparse::format_like_in(model::walk::display_text(v.cell), back, c.role) else { continue };
                         out.push(
                             Flag::new("outliers", "out_lost_point")
                                 .at(&v.cref())
                                 .crop(v.cell.crop_ref.as_ref())
                                 .arg("raw", model::walk::display_text(v.cell))
                                 .arg("d", d)
-                                .arg("fix", back)
-                                .suggest(back.to_string())
+                                .arg("fix", &text)
+                                .suggest(text)
                                 .arg("suggestion_minor", back.minor)
                                 .arg("suggestion_scale", back.scale)
                                 .warn(),
@@ -270,10 +290,17 @@ mod tests {
     #[test]
     fn thousands_groups() {
         for raw in ["1,275", "12,500", "1,250,000", "٢٬١٢٥", "-1,275", "1 275", "1.275", "IQD 4,380"] {
-            assert!(properly_grouped(raw), "{raw}");
+            assert!(properly_grouped(raw, 0), "{raw}");
         }
         for raw in ["1275", "12,75", "1,25050", "1,2750", "12.75", "1,,275", ",275", ""] {
-            assert!(!properly_grouped(raw), "{raw}");
+            assert!(!properly_grouped(raw, 0), "{raw}");
+        }
+        for raw in ["1,250.00", "١٬٢٥٠٫٠٠", "12,345.5", "IQD 1,250.000"] {
+            let scale = raw.rsplit(['.', '٫']).next().unwrap().chars().filter(|c| digit(*c)).count() as u8;
+            assert!(properly_grouped(raw, scale), "{raw}");
+        }
+        for (raw, scale) in [("1250.00", 2), ("12.50", 2), ("1,25.00", 2), ("50", 2)] {
+            assert!(!properly_grouped(raw, scale), "{raw}");
         }
     }
 
@@ -447,7 +474,7 @@ mod tests {
         let f = run(&["12.50", "1250", "8.75", "875", "23.40", "2340"]);
         assert_eq!(cell_fixes(&f), vec![("t0/r1/a", "12.50", "1250", "2"), ("t0/r3/a", "8.75", "875", "2"), ("t0/r5/a", "23.40", "2340", "2")]);
         let f = run(&["١٢٫٥٠", "١٢٥٠", "٨٫٧٥", "٨٧٥"]);
-        assert_eq!(cell_fixes(&f), vec![("t0/r1/a", "12.50", "1250", "2"), ("t0/r3/a", "8.75", "875", "2")]);
+        assert_eq!(cell_fixes(&f), vec![("t0/r1/a", "١٢٫٥٠", "1250", "2"), ("t0/r3/a", "٨٫٧٥", "875", "2")]);
         let f = run(&["1.250", "1250", "3.400", "3400", "2.750", "2750"]);
         assert_eq!(cell_fixes(&f).iter().map(|x| x.1).collect::<Vec<_>>(), vec!["1.250", "3.400", "2.750"]);
     }
@@ -495,6 +522,14 @@ mod tests {
         // from the end, so these are whole amounts, not cents that lost their point.
         assert!(run(&["1,275", "3,450", "2,125", "4,380", "9.99", "4.50", "12.75", "7.25"]).is_empty());
         assert!(run(&["٢٬١٢٥", "٣٬٤٥٠", "٩٫٩٩", "٤٫٥٠", "١٬٢٧٥", "٤٬٣٨٠", "١٢٫٧٥", "٧٫٢٥"]).is_empty());
+        // Even where the column prints ".00" (9.00), which otherwise makes every whole amount
+        // suspect: no column flag and no suggestion.
+        assert!(run(&["1,275", "3,450", "2,125", "4,380", "9.00", "4.50", "12.75", "7.25"]).is_empty());
+        // A column that groups every amount, those with a point too: still asked about, but a
+        // grouped amount never gets the point put back.
+        let f = run(&["1,250.00", "125,000", "3,400.50", "340,050", "7,700.25", "770,025", "9,800.00", "980,000"]);
+        assert!(f.iter().any(|x| x.reason == "out_lost_points"), "{f:?}");
+        assert!(cell_fixes(&f).is_empty(), "{f:?}");
         // The same amounts with no separator are still asked about.
         assert!(run(&["1275", "3450", "2125", "4380", "9.99", "4.50", "12.75", "7.25"]).iter().any(|x| x.reason == "out_lost_points"));
     }
