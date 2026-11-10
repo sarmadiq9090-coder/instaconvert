@@ -403,6 +403,45 @@ fn rollback(exe_dir: &Path, files: &[JFile]) -> (bool, bool) {
     (ok, restored_exe)
 }
 
+/// Move every file of `.update/old` whose place in the app is empty back to it, never over an
+/// existing file. Returns (every missing file is back, how many, the exe was one of them).
+fn restore_missing(exe_dir: &Path) -> (bool, usize, bool) {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> bool {
+        let Ok(rd) = std::fs::read_dir(dir) else { return !dir.exists() };
+        let mut ok = true;
+        for e in rd {
+            let Ok(e) = e else {
+                ok = false;
+                continue;
+            };
+            match e.file_type() {
+                Ok(t) if t.is_dir() => ok &= walk(root, &e.path(), out),
+                Ok(t) if t.is_file() => out.extend(e.path().strip_prefix(root).ok().map(Path::to_path_buf)),
+                Ok(_) => {} // never follow a link out of the backup
+                Err(_) => ok = false,
+            }
+        }
+        ok
+    }
+    let old = exe_dir.join(WORK_DIR).join("old");
+    let mut files = Vec::new();
+    let mut ok = walk(&old, &old, &mut files);
+    let (mut n, mut exe) = (0, false);
+    for rel in files {
+        let dst = exe_dir.join(&rel);
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            continue; // something is in place: never overwritten
+        }
+        let done = dst.parent().is_none_or(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::rename(old.join(&rel), &dst).is_ok();
+        ok &= done;
+        if done {
+            n += 1;
+            exe |= rel == Path::new(model::ids::EXE);
+        }
+    }
+    (ok, n, exe)
+}
+
 /// At start-up: roll back an interrupted swap; after a finished one (the
 /// `--after-update` start) delete the work folder.
 ///
@@ -429,11 +468,20 @@ pub fn recover(exe_dir: &Path, _instance: &crate::single_instance::Guard) -> Rec
     };
     let Some(j) = j else {
         // Unreadable (power lost before it reached the disk, a damaged disk): it names no file
-        // that could be put back by sha256, and kept it would make every later update "busy".
-        // Out of the way; the next update compares every file and replaces what differs.
-        eprintln!("update journal unreadable: moved aside");
+        // that could be checked by sha256. A file the swap moved aside and never replaced is
+        // missing from the app now, and its backup is the only copy (the new exe already says
+        // it is the new version, so no update would bring it back): put every such file back,
+        // over nothing. Nothing that exists is overwritten (no downgrade). Only then the
+        // journal goes (kept it would make every later update "busy") and, at the next start,
+        // the backup; the next update compares every file and replaces what differs.
+        let (ok, restored, restored_exe) = restore_missing(exe_dir);
+        if !ok {
+            eprintln!("update journal unreadable: a missing file could not be put back; retried next start");
+            return Recovery::RolledBack { restart: false };
+        }
+        eprintln!("update journal unreadable: {restored} missing file(s) put back, journal moved aside");
         move_aside(exe_dir, &jp);
-        return Recovery::Nothing;
+        return if restored > 0 { Recovery::RolledBack { restart: restored_exe } } else { Recovery::Nothing };
     };
     if !j.done {
         // Keep the journal if something could not be put back: retried next start.
@@ -677,6 +725,29 @@ mod tests {
         };
         let l = lock(&app).unwrap();
         assert!(swap(&l, &app, &a, &app).is_ok(), "the next update may run");
+    }
+
+    /// The swap moved pdfium.dll aside and stopped before the new one was in place, and its
+    /// journal is unreadable. The new exe already reports the new version, so no later update
+    /// would bring the DLL back: the backup is the only copy and must go back, over nothing.
+    #[test]
+    fn an_unreadable_journal_puts_back_what_is_missing_and_overwrites_nothing() {
+        let app = tmp("bad-journal-missing");
+        std::fs::create_dir_all(app.join(".update/old/fonts")).unwrap();
+        std::fs::write(app.join(".update/old/pdfium.dll"), b"dll 1.0").unwrap();
+        std::fs::write(app.join(".update/old/fonts/a.ttf"), b"font 1.0").unwrap();
+        std::fs::write(app.join(".update/old/instaconvert.exe"), b"exe 1.0").unwrap();
+        std::fs::write(app.join("instaconvert.exe"), b"exe 1.1").unwrap();
+        std::fs::write(journal_path(&app), b"\0\0garbage").unwrap();
+        assert_eq!(recover(&app, &one()), Recovery::RolledBack { restart: false });
+        assert_eq!(std::fs::read(app.join("pdfium.dll")).unwrap(), b"dll 1.0", "the only copy is back");
+        assert_eq!(std::fs::read(app.join("fonts/a.ttf")).unwrap(), b"font 1.0");
+        assert_eq!(std::fs::read(app.join("instaconvert.exe")).unwrap(), b"exe 1.1", "an existing file is never overwritten");
+        assert!(!journal_path(&app).exists());
+        // Later starts keep the restored file.
+        assert_eq!(recover(&app, &one()), Recovery::Nothing);
+        assert_eq!(recover(&app, &one()), Recovery::Nothing);
+        assert_eq!(std::fs::read(app.join("pdfium.dll")).unwrap(), b"dll 1.0");
     }
 
     /// The restarted (restored) exe recovers again while the journal is kept for a file that
