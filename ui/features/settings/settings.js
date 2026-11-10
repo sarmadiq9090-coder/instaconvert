@@ -1,6 +1,6 @@
 // Settings: language (follow Windows / ar / en), theme (follow Windows / light / dark),
 // default reading mode, Review sheet default, history on/off + clear, learned layouts on/off +
-// forget, shortcuts, about.
+// forget, "help improve" (improve.improveRow), shortcuts, about.
 // Every change is PUT to /api/app/settings at once (the server validates and saves).
 // Cross-feature: emits "settings" (main.js applies the theme) and "relabel" (language);
 // review.showShortcuts(); home/modes.js syncNavPrivacy().
@@ -12,12 +12,14 @@ import { icon } from "../../core/icons.js";
 import { showShortcuts } from "../review/review.js";
 import { syncNavPrivacy } from "../home/modes.js";
 import { onlineCard } from "../online/online.js";
+import { improveRow } from "../improve/improve.js";
 import strings from "./strings.js";
 
 registerStrings("settings", strings);
 
 let root, ctx;
 
+/** Save and re-render; true on success (failures show a toast). */
 async function save(patch) {
   try {
     const before = state.settings;
@@ -32,8 +34,10 @@ async function save(patch) {
     } else {
       render();
     }
+    return true;
   } catch (e) {
     toast(e.message, true);
+    return false;
   }
 }
 
@@ -72,6 +76,7 @@ async function render() {
   const crashes = await api.get("/crashes").catch(() => ({ count: 0 }));
   // Off: not even asked for (the server would not read them anyway).
   const layouts = s.learn_layouts ? await api.get("/layouts").catch(() => null) : null;
+  const improve = await improveRow({ row, save });
   const online = await onlineCard({ row, sw: () => sw("online_enabled", !!s.online_enabled), refresh: render });
   root.textContent = "";
   root.append(
@@ -87,7 +92,8 @@ async function render() {
       row(t("se_learn"), t("se_learn_d"), h("div", { class: "se-ctl" },
         layouts ? h("small", {}, t("se_learn_n", { n: n(layouts.items.length) })) : null,
         layouts && layouts.items.length ? h("button", { class: "btn subtle sm", onclick: forgetLayouts }, t("se_learn_forget")) : null,
-        sw("learn_layouts", s.learn_layouts)))),
+        sw("learn_layouts", s.learn_layouts))),
+      improve),
     ...(online ? [online] : []),
     h("section", { class: "se-card" },
       row(t("se_keys"), null, h("button", { class: "btn", onclick: () => showShortcuts() }, h("span", { html: icon("keyboard") }), " ", t("se_keys_show"), " ", h("kbd", {}, "F1")))),

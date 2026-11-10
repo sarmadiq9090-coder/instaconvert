@@ -1,7 +1,8 @@
 // Home: drop zone, file picker, folder, Ctrl+V screenshot, reading mode, export format, recent files.
 // The conversion itself runs in the processing feature (live strip), which opens Review.
 // Cross-feature: processing.convertFiles(); emits "doc" (re-open from history), "settings";
-// export's FORMATS (the six formats); home/modes.js (status pill, nav privacy box).
+// export's FORMATS (the six formats); home/modes.js (status pill, nav privacy box);
+// improve.improveCard() (the one-time "help improve" card).
 import { api } from "../../core/api.js";
 import { state, emit, on } from "../../core/state.js";
 import { registerStrings, t, n, getLang } from "../../core/i18n.js";
@@ -11,6 +12,7 @@ import { convertFiles as runJob, errorText as jobErrorText } from "../processing
 import { FORMATS, tileIds, tileExporter } from "../export/export.js";
 import { modePill, syncNavPrivacy } from "./modes.js";
 import { ONLINE_UI, armOnline, onlineArmed } from "../online/online.js";
+import { improveCard } from "../improve/improve.js";
 import strings from "./strings.js";
 
 registerStrings("home", strings);
@@ -112,6 +114,7 @@ function render() {
     h("section", {}, h("h3", { class: "sec" }, t("home_modes"), h("span", { class: "faint" }, t("home_modes_note"))),
       h("div", { class: "modes", role: "radiogroup", "aria-label": t("home_modes") }, modeCard("fast", "flash", true), modeCard("accurate", "target_arrow", true), ONLINE_UI ? modeCard("online", "globe", !!state.settings.online_enabled) : null)),
     h("section", {}, h("h3", { class: "sec" }, t("home_formats")), fmts),
+    improveCard(),
     h("section", {}, h("h3", { class: "sec" }, h("span", { html: icon("history") }), t("home_recent"), h("span", { class: "faint" }, t("home_recent_note")), h("span", { class: "grow" }),
       h("button", { class: "btn subtle sm", onclick: () => ctxShow("history") }, t("home_all_history"))),
       h("table", { class: "list" }, h("thead", {}, h("tr", {}, h("th", {}, t("hi_file")), h("th", {}, t("hi_pages")), h("th", {}, t("hi_result")), h("th", {}, t("hi_when")))), recentBody)));
