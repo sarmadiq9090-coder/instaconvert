@@ -60,6 +60,12 @@ jobs:
       - run: cargo test --workspace
         env:
           PDFIUM_DIR: ${{ runner.temp }}/pdfium
+      - name: private model asset (job token; the repo is private)
+        shell: bash
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
       - name: models (pinned, sha256-checked)
         run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
         env:
