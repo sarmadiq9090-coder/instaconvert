@@ -180,9 +180,10 @@ pub fn vc_runtime_paths() -> Vec<(String, Option<String>)> {
     Vec::new()
 }
 
-/// Before ONNX Runtime: the runtime DLLs from the folder the parent named, if it named one.
-fn preload_vc_runtime() {
-    let state = match std::env::var_os(VC_RUNTIME_DIR_ENV) {
+/// Before any native library that imports the VC++ runtime (ONNX Runtime, Tesseract): the
+/// runtime DLLs from the folder the parent named, if it named one. Once per process.
+pub fn preload_vc_runtime() {
+    VC_PRELOAD.get_or_init(|| match std::env::var_os(VC_RUNTIME_DIR_ENV) {
         None => "not asked".to_string(),
         #[cfg(windows)]
         Some(d) => match native::preload(std::path::Path::new(&d), &VC_RUNTIME_DLLS) {
@@ -191,8 +192,20 @@ fn preload_vc_runtime() {
         },
         #[cfg(not(windows))]
         Some(_) => "not on this OS".to_string(),
-    };
-    let _ = VC_PRELOAD.set(state);
+    });
+}
+
+/// After [`preload_vc_runtime`]: would Windows load the native library at `p`? `Err` says why
+/// not, naming the VC++ runtime DLLs that are gone (and [`vc_runtime_missing`] turns true).
+/// Always `Ok` elsewhere.
+pub fn check_native_load(p: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Err(e) = native::load_check(p, &VC_RUNTIME_DLLS) {
+        VC_RUNTIME_MISSING.store(matches!(e, LoadFailure::VcRuntime { .. }), std::sync::atomic::Ordering::Relaxed);
+        return Err(format!("{}: {e}", p.display()));
+    }
+    let _ = p;
+    Ok(())
 }
 
 /// Load the runtime once. `Err` (cached) when no library is found or it fails to load;
@@ -204,11 +217,7 @@ pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
         };
         preload_vc_runtime();
         // `ort` keeps only a sentence of LoadLibrary's error: ask Windows first, the same way.
-        #[cfg(windows)]
-        if let Err(e) = native::load_check(&p, &VC_RUNTIME_DLLS) {
-            VC_RUNTIME_MISSING.store(matches!(e, LoadFailure::VcRuntime { .. }), std::sync::atomic::Ordering::Relaxed);
-            return Err(format!("{}: {e}", p.display()));
-        }
+        check_native_load(&p)?;
         let b = ort::init_from(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         // Microsoft's ONNX Runtime builds send usage telemetry (ETW) unless told not to.
         // The app is offline: nothing about the user's models or runs leaves the machine.

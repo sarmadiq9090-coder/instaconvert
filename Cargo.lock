@@ -1026,6 +1026,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-tesseract"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "engine-indic-digits",
+ "image",
+ "libloading",
+ "model",
+ "models",
+ "ocr-common",
+ "rayon",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
