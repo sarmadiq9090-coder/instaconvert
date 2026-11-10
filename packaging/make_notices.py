@@ -50,7 +50,7 @@ FONT_DIRS = [
 MODELS_RS = "crates/models/src/lib.rs"
 # SPDX licence -> full text in this repository, for the models and runtimes.
 LICENCE_TEXTS = {
-    "Apache-2.0": "LICENSE",
+    "Apache-2.0": "packaging/licenses/Apache-2.0.txt",  # the repo LICENSE is proprietary now
     "MIT": "packaging/msix/licenses/onnxruntime-LICENSE.txt",
 }
 # Model file -> licence holder, for the notice (the MANIFEST has the SPDX id and the source).
