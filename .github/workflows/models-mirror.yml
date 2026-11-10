@@ -15,6 +15,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: our own model from the release first (private repo: its URL 404s without the job token)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
+        run: |
+          mkdir -p "$INSTACONVERT_MODELS_DIR"
+          gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
       - name: fetch the pinned models (sha256-checked; retries on upstream 5xx)
         env:
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
@@ -30,5 +37,7 @@ jobs:
           INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
         run: |
           cd "$INSTACONVERT_MODELS_DIR"
-          gh release upload models-v1 --repo "$GITHUB_REPOSITORY" --clobber indic_crnn_v1.onnx PP-OCRv6_rec_small.onnx arabic_PP-OCRv5_rec_mobile.onnx
+          files=""; for f in PP-OCRv6_rec_small.onnx arabic_PP-OCRv5_rec_mobile.onnx; do [ -f "$f" ] && files="$files $f" || echo "::warning::$f missing (fetch failed); not uploaded"; done
+          [ -n "$files" ] || { echo "::error::nothing to upload"; exit 1; }
+          gh release upload models-v1 --repo "$GITHUB_REPOSITORY" --clobber $files
           gh release view models-v1 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|"\(.name) \(.size)"'
