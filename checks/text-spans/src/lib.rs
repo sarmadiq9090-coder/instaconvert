@@ -125,12 +125,13 @@ fn stray(text: &str, end: End) -> Option<Trim> {
         && stray_glyph(c)
         && alnum_count(&rest) >= 2
     {
-        // The token next to it: is the «ا» a piece of that word, cut off by the reader?
+        // The token next to it: is the «ا» a piece of that word cut off by the reader, or a digit
+        // one («١») of the number beside it?
         let (near, _) = without_token(&rest, if end == End::End { End::End } else { End::Start });
         let cut_word = c == 'ا'
             && match end {
-                End::End => near.chars().last().is_some_and(non_joining),
-                End::Start => near.starts_with('ل'),
+                End::End => near.chars().last().is_some_and(|x| non_joining(x) || is_digit(x)),
+                End::Start => near.starts_with('ل') || near.starts_with(is_digit),
             };
         let sure = !printed_alone(c);
         return Some(Trim { class: Class::Stray, end, removed: c.to_string(), rest, suggest: sure && !cut_word, sure, core: String::new() });
@@ -186,11 +187,12 @@ fn tail_char(c: char) -> bool {
 
 /// Characters that never end `core` as typed (a closing quote needs its opening one; "clients'"
 /// is a plural's possessive).
-fn never_at_the_end(c: char, core: &str, text: &str) -> bool {
+fn never_at_the_end(c: char, core: &str, glued: bool, text: &str) -> bool {
+    let possessive = glued && core.ends_with(['s', 'S']);
     match c {
         '"' => text.matches('"').count() % 2 == 1,
-        '’' => !text.contains('‘') && !core.ends_with(['s', 'S']),
-        '\'' => text.matches('\'').count() % 2 == 1 && !core.ends_with(['s', 'S']),
+        '’' => !text.contains('‘') && !possessive,
+        '\'' => text.matches('\'').count() % 2 == 1 && !possessive,
         _ => matches!(c, '`' | '~' | '_' | '|' | '¦' | 'ـ' | '^' | '‘' | '´' | '·' | '٫' | '٬'),
     }
 }
@@ -231,6 +233,7 @@ fn tail(text: &str) -> Option<Trim> {
         return None;
     }
     // A token of its own: what came before must be a whole word or number.
+    let glued = !core.is_empty();
     let (core, rest) = if core.is_empty() {
         let (prev, _) = without_token(&before, End::End);
         (prev, before.clone())
@@ -241,7 +244,7 @@ fn tail(text: &str) -> Option<Trim> {
     if !(after_number || whole_word(&core)) || alnum_count(&rest) < 2 {
         return None;
     }
-    let odd = tail.chars().any(|c| never_at_the_end(c, &core, t)) || (tail.chars().count() >= 2 && !TYPED.contains(&tail));
+    let odd = tail.chars().any(|c| never_at_the_end(c, &core, glued, t)) || (tail.chars().count() >= 2 && !TYPED.contains(&tail));
     if !odd || leader(tail) {
         return None;
     }

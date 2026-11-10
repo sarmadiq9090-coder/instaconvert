@@ -451,6 +451,21 @@ const COMPOUNDS: &[&str] = &[
     "postdated",
     "unpaid",
     "payee",
+    "inlet",
+    "byway",
+    "anyway",
+    "anytime",
+    "daytime",
+    "mayday",
+    "endnote",
+    "taxpayer",
+    "taxpayers",
+    "airway",
+    "headphone",
+    "headway",
+    "ahead",
+    "anew",
+    "today",
 ];
 
 /// Currency codes printed next to an amount.
@@ -464,6 +479,11 @@ fn part(s: &str) -> bool {
     (s.len() >= 3 && word(s)) || SHORT.contains(&s)
 }
 
+/// A word an amount or a code may be joined to.
+fn joinable(s: &str) -> bool {
+    part(&s.to_ascii_lowercase())
+}
+
 /// A number as printed: starts and ends with a digit, digits and separators between.
 fn number(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_digit())
@@ -472,17 +492,19 @@ fn number(s: &str) -> bool {
         && s.chars().filter(char::is_ascii_digit).count() >= 2
 }
 
-/// The fewest dictionary words that make `lower` (each part a dictionary word, one of four
-/// letters or more among them). Returns the cut positions.
+/// The fewest dictionary words that make `lower` (each part a dictionary word, one of three
+/// letters or more among them; "a" only first, before a word: "Atransfer"). Returns the cuts.
 fn segment(lower: &str) -> Option<Vec<usize>> {
     let n = lower.len();
-    // best[i] = (parts, cuts) for lower[..i]
+    // best[i] = cuts for lower[..i]
     let mut best: Vec<Option<Vec<usize>>> = vec![None; n + 1];
     best[0] = Some(vec![]);
     for i in 0..n {
         let Some(cuts) = best[i].clone() else { continue };
-        for j in i + 2..=n {
-            if part(&lower[i..j]) {
+        for j in i + 1..=n {
+            let p = &lower[i..j];
+            let article = i == 0 && p == "a" && n >= 5 && word(&lower[1..]);
+            if part(p) || article {
                 let mut c = cuts.clone();
                 c.push(j);
                 if best[j].as_ref().is_none_or(|b| c.len() < b.len()) {
@@ -496,9 +518,15 @@ fn segment(lower: &str) -> Option<Vec<usize>> {
     let long = cuts.iter().any(|&c| {
         let l = c - prev;
         prev = c;
-        l >= 4
+        l >= 3
     });
     (cuts.len() >= 2 && long).then(|| cuts[..cuts.len() - 1].to_vec())
+}
+
+/// Digits and number separators at the start of `s`, then the rest.
+fn leading_number(s: &str) -> (&str, &str) {
+    let i = s.find(|c: char| !(c.is_ascii_digit() || matches!(c, ',' | '.' | '/' | '-'))).unwrap_or(s.len());
+    s.split_at(i)
 }
 
 /// `core` (letters, digits, separators and colons) with the spaces a reader dropped put back.
@@ -516,23 +544,29 @@ fn split_core(core: &str) -> Option<String> {
     if !core.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ',' | '.' | '/' | '-')) {
         return None;
     }
-    // "USD1,250.00" and "1,250.00USD".
+    // "USD1,250.00", "1,250.00USD", "USDwas".
     for code in CODES {
-        if let Some(n) = core.strip_prefix(code).filter(|n| number(n)) {
+        let word_after = |n: &str| n.len() >= 2 && n.chars().all(|c| c.is_ascii_lowercase()) && joinable(n);
+        if let Some(n) = core.strip_prefix(code).filter(|n| number(n) || word_after(n)) {
             return Some(format!("{code} {n}"));
         }
         if let Some(n) = core.strip_suffix(code).filter(|n| number(n)) {
             return Some(format!("{n} {code}"));
         }
     }
-    // "Total1,250.00": a dictionary word, then an amount.
+    // "Total1,250.00", "by12/03/2025": a word, then an amount or a date.
     let letters = core.chars().take_while(char::is_ascii_alphabetic).count();
-    if letters >= 3 && letters < core.len() {
+    if letters >= 2 && letters < core.len() {
         let (w, n) = core.split_at(letters);
-        return (number(n) && word(&w.to_ascii_lowercase())).then(|| format!("{w} {n}"));
+        return (number(n) && joinable(w)).then(|| format!("{w} {n}"));
     }
-    // "Totalamount", "TotalAmountDue", "Thankyou".
-    if letters != core.len() || core.len() < 6 {
+    // "12/03/2025as", "12months": an amount or a date, then a word.
+    let (n, w) = leading_number(core);
+    if !n.is_empty() {
+        return (number(n) && w.chars().all(|c| c.is_ascii_alphabetic()) && joinable(w)).then(|| format!("{n} {w}"));
+    }
+    // "Totalamount", "TotalAmountDue", "Thankyou", "isdue".
+    if letters != core.len() || core.len() < 5 {
         return None;
     }
     let lower = core.to_ascii_lowercase();
@@ -600,6 +634,10 @@ mod tests {
         assert_eq!(split_joined("Invoiceno.").as_deref(), Some("Invoice no."));
         assert_eq!(split_joined("(Openingbalance)").as_deref(), Some("(Opening balance)"));
         assert_eq!(split_joined("Asfollows").as_deref(), Some("As follows"));
+        assert_eq!(split_joined("youfor").as_deref(), Some("you for"));
+        assert_eq!(split_joined("isdue").as_deref(), Some("is due"));
+        assert_eq!(split_joined("Endof").as_deref(), Some("End of"));
+        assert_eq!(split_joined("Atransfer").as_deref(), Some("A transfer"));
     }
 
     #[test]
@@ -610,6 +648,10 @@ mod tests {
         assert_eq!(split_joined("Date:12/03/2025").as_deref(), Some("Date: 12/03/2025"));
         assert_eq!(split_joined("Subject:Paymentdue").as_deref(), Some("Subject: Payment due"));
         assert_eq!(split_text("Amount USD1,250.00 paid").as_deref(), Some("Amount USD 1,250.00 paid"));
+        assert_eq!(split_joined("by12/03/2025").as_deref(), Some("by 12/03/2025"));
+        assert_eq!(split_joined("12/03/2025as").as_deref(), Some("12/03/2025 as"));
+        assert_eq!(split_joined("USDwas").as_deref(), Some("USD was"));
+        assert_eq!(split_joined("12months").as_deref(), Some("12 months"));
     }
 
     #[test]
@@ -650,6 +692,26 @@ mod tests {
             "Incomplete",
             "payee",
             "Mr.",
+            "today",
+            "Ahead",
+            "Anyway",
+            "inlet",
+            "1st",
+            "2nd",
+            "10th",
+            "3rd",
+            "Q3",
+            "No.117",
+            "about",
+            "Away",
+            "often",
+            "Asset",
+            "Inform",
+            "Invoice",
+            "Account",
+            "Amount",
+            "Atone",
+            "Again",
         ] {
             assert_eq!(split_joined(t), None, "{t}");
         }

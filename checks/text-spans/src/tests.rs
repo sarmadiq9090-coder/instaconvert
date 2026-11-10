@@ -53,7 +53,11 @@ fn a_digit_one_or_an_english_i_is_left_to_the_pixels() {
 #[test]
 fn an_alef_cut_off_its_word_is_flagged_without_a_suggestion() {
     // "شهرا" read as "شهر ا", "المبلغ" read as "ا لمبلغ": removing the «ا» would be wrong.
-    assert_eq!(reasons(&ocr_doc(&["مدة العقد شهر ا", "ا لمبلغ الكلي"])), vec![("tsp_stray".into(), None), ("tsp_stray".into(), None)]);
+    assert_eq!(
+        reasons(&ocr_doc(&["مدة العقد شهر ا", "ا لمبلغ الكلي", "بتاريخ ١٢/٠٣/٢٠٢٥ ا"])),
+        vec![("tsp_stray".into(), None), ("tsp_stray".into(), None), ("tsp_stray".into(), None)],
+        "a word cut in two, or a digit one beside its number"
+    );
 }
 
 #[test]
