@@ -3,7 +3,8 @@ name = "app"
 description = "The instaconvert.exe binary: window, --serve, --worker, --cli"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "instaconvert"

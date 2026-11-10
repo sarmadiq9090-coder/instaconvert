@@ -3,7 +3,8 @@ name = "check-serials"
 description = "Serial-number check: gaps and duplicates (dropped or repeated rows)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

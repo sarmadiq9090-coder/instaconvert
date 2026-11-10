@@ -3,7 +3,8 @@ name = "ocr-common"
 description = "Shared helpers for ONNX readers: runtime loading, session pool, crops, CTC decoding with alternatives"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [package.metadata.instaconvert]
 # Library helper for engines/*: `cargo xtask sync` skips crates that say this.

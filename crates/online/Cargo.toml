@@ -3,7 +3,8 @@ name = "online"
 description = "Online readers: the provider contract, strict answer parsing, typed errors, and merging a reading into a document as one more reader. No network code: the parent passes a transport in."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

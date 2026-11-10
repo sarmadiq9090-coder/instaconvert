@@ -1,6 +1,6 @@
 # Third-party notices
 
-InstaConvert is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`). It ships or downloads the
+InstaConvert is proprietary (see `LICENSE` and `NOTICE`); the components below keep their own licences. It ships or downloads the
 components below; each keeps its own licence. The portable package and the MSIX contain a
 `licenses/` folder with every full licence text listed here.
 

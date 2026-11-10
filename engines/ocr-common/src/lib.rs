@@ -210,7 +210,9 @@ pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
             return Err(format!("{}: {e}", p.display()));
         }
         let b = ort::init_from(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-        b.with_name("instaconvert").build().map_err(|e| e.to_string())
+        // Microsoft's ONNX Runtime builds send usage telemetry (ETW) unless told not to.
+        // The app is offline: nothing about the user's models or runs leaves the machine.
+        b.with_name("instaconvert").with_telemetry(false).build().map_err(|e| e.to_string())
     })
     .as_ref()
     .map_err(Clone::clone)
@@ -793,6 +795,18 @@ pub fn numeric_char(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No environment is built with ONNX Runtime's default telemetry. `ort` has no getter for
+    /// it, so the source is checked: every place that starts the runtime turns telemetry off.
+    #[test]
+    fn every_runtime_start_turns_telemetry_off() {
+        let src = include_str!("lib.rs");
+        let code = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        let starts = code.matches(concat!("ort::", "init")).count();
+        assert!(starts >= 1, "the runtime start moved: update this test");
+        assert_eq!(code.matches(concat!(".with_telemetry", "(false)")).count(), starts);
+        assert!(!code.contains(concat!(".with_telemetry", "(true)")));
+    }
 
     #[test]
     fn a_missing_dependency_is_the_runtime_only_if_a_runtime_dll_is_gone() {

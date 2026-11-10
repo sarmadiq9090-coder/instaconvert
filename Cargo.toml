@@ -6,7 +6,8 @@ members = ["crates/*", "checks/*", "exporters/*", "engines/*", "xtask"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license-file = "LICENSE"
+publish = false
 authors = ["Sarmad <https://github.com/sarmadiq9090-coder>"]
 repository = "https://github.com/sarmadiq9090-coder/instaconvert"
 rust-version = "1.90"

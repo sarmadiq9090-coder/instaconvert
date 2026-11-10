@@ -3,7 +3,8 @@ name = "check-total-row"
 description = "A table's total row read as data, and a printed total whose decimals differ from its column"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

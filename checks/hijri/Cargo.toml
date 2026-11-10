@@ -3,7 +3,8 @@ name = "check-hijri"
 description = "Hijri dates: impossible days (Umm al-Qura month lengths), Hijri vs Gregorian columns, order"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true
