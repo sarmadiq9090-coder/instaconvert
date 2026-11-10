@@ -1,0 +1,28 @@
+{
+ "model_sha256": "95df45d3aef6bb4d8dce419f63dc9c2eab06a3c41c324a6dcf2f97981d971cf1",
+ "split": "realscan",
+ "metrics": {
+  "ar/yarmouk_book": {
+   "n": 1184,
+   "exact": 0.0144,
+   "cer": 0.50382,
+   "wer": 0.77724,
+   "digit_err_western": 0.99618,
+   "digit_err_indic": null,
+   "digits_western": 1834,
+   "digits_indic": 0,
+   "ece": 0.4439
+  },
+  "en/cord_receipt": {
+   "n": 791,
+   "exact": 0.2174,
+   "cer": 0.13464,
+   "wer": 0.61426,
+   "digit_err_western": 0.08769,
+   "digit_err_indic": null,
+   "digits_western": 4094,
+   "digits_indic": 0,
+   "ece": 0.3449
+  }
+ }
+}
