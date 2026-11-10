@@ -105,9 +105,12 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+/* The shell fills the window, whatever its size (the 1440x900 design reference down to about
+   1024x600: a 1366x768 laptop at 125% scaling is ~1093x614 CSS px). The page itself never scrolls:
+   each view scrolls inside its own area, and the side nav always stays in view. */
+html, body { margin: 0; width: 100%; height: 100%; }
 body {
-  width: 1440px; height: 900px; overflow: hidden;
+  overflow: hidden;
   font: 400 14px/1.5 var(--font); color: var(--text);
   background: var(--mica);
   -webkit-font-smoothing: antialiased;
@@ -125,7 +128,7 @@ svg.i.s12 { width: 12px; height: 12px; vertical-align: -1px; }
 kbd { font: 500 11px/1 var(--font-en); padding: 3px 5px; border-radius: 4px; border: 1px solid var(--stroke-2); border-bottom-width: 2px; background: var(--layer-solid); color: var(--text-2); direction: ltr; display: inline-block; white-space: nowrap; }
 
 /* ---------- window chrome ---------- */
-.win { width: 100vw; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.win { width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .titlebar { height: 40px; display: flex; align-items: center; gap: 10px; padding-inline-start: 14px; flex: none; }
 .titlebar .appicon { width: 18px; height: 18px; }
 .titlebar .appname { font-size: 12.5px; font-weight: 500; }
@@ -198,12 +201,13 @@ kbd { font: 500 11px/1 var(--font-en); padding: 3px 5px; border-radius: 4px; bor
 .pin.sel { box-shadow: 0 0 0 2px var(--layer-solid), 0 0 0 4px var(--text); }
 
 /* ---------- navigation view ---------- */
-.nav { width: 236px; flex: none; padding: 6px 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.nav { width: 236px; flex: none; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px 12px; display: flex; flex-direction: column; gap: 2px; }
 .nav a { height: 38px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 14px; position: relative; }
 .nav a.on { background: var(--subtle-2); font-weight: 600; }
 .nav a.on::before { content: ""; position: absolute; inset-inline-start: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; background: var(--accent); }
 .nav .sep { height: 1px; background: var(--stroke); margin: 8px 4px; }
 .nav .grow { flex: 1; }
+.nav > :not(.grow) { flex-shrink: 0; }   /* a short window scrolls the nav instead of squashing its links */
 .nav .badge { margin-inline-start: auto; font-size: 11px; background: var(--accent); color: var(--on-accent); border-radius: 999px; padding: 0 7px; line-height: 18px; }
 
 /* ---------- InfoBar ---------- */
@@ -232,13 +236,17 @@ button.btn:disabled { opacity: .5; cursor: default; }
 html[dir="rtl"] .toast { transform: translateX(50%); }
 .toast.bad { border-color: var(--bad); color: var(--bad); }
 .modal-back { position: fixed; inset: 0; background: var(--smoke); display: grid; place-items: center; z-index: 40; }
-.modal { background: var(--layer-solid); border-radius: var(--r-lg); box-shadow: var(--shadow-dialog); padding: 22px 24px; min-width: 420px; max-width: 760px; max-height: 86vh; overflow: auto; }
+.modal { background: var(--layer-solid); border-radius: var(--r-lg); box-shadow: var(--shadow-dialog); padding: 22px 24px; min-width: min(420px, calc(100vw - 32px)); max-width: min(760px, calc(100vw - 32px)); max-height: min(86vh, calc(100vh - 32px)); overflow: auto; overscroll-behavior: contain; }
 .modal h2 { margin: 0 0 10px; font-size: 19px; }
 .modal .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+/* A dialog taller than a small window scrolls inside; its buttons stay pinned at the bottom.
+   The ::after covers the dialog's bottom padding so scrolled content does not peek below them. */
+.modal .acts { position: sticky; bottom: 0; z-index: 1; background: inherit; }
+.modal .acts::after { content: ""; position: absolute; inset-inline: 0; top: 100%; height: 16px; background: inherit; pointer-events: none; }
 input.text, select.text { height: 32px; border-radius: var(--r-sm); border: 1px solid var(--stroke-2); background: var(--layer-solid); color: var(--text); padding: 0 10px; font: inherit; }
 [dir="auto"], .bidi { unicode-bidi: plaintext; text-align: start; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.body { flex: 1; display: flex; min-height: 0; }
+.body { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .view-host { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .privacy { display: flex; gap: 9px; align-items: flex-start; font-size: 12px; color: var(--text-2); padding: 10px 12px; border-radius: 6px; background: var(--ok-soft); line-height: 1.55; }
 .privacy svg { color: var(--ok); margin-top: 1px; }
