@@ -439,14 +439,19 @@ pub(crate) async fn on_blocking<R: Send + 'static>(e: Arc<RwLock<Entry>>, f: imp
 async fn user_edit(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<UserEditReq>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
     let Some(target) = model::Target::parse(&r.target) else { return err(StatusCode::BAD_REQUEST, "bad target") };
+    let collect = crate::routes::improve::collecting(&st).await;
     let res = on_blocking(e, move |e| {
         let value = parse_for_target(&e.doc, &target, &r.raw)?;
         let flag = model::user_edit(&mut e.doc, &r.target, r.raw.clone(), value).map_err(decision_err)?;
         recheck(&mut e.doc);
-        Ok::<_, &'static str>(json!({ "flag": flag, "doc": e.doc }))
+        let stats = if collect { platform::improve::derive(&e.doc, std::slice::from_ref(&flag)) } else { Vec::new() };
+        Ok::<_, &'static str>((json!({ "flag": flag, "doc": e.doc }), stats))
     });
     match res.await {
-        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Ok((v, stats))) => {
+            crate::routes::improve::collect(&st, stats).await;
+            Json(v).into_response()
+        }
         Ok(Err(m)) => err(StatusCode::BAD_REQUEST, m),
         Err(r) => r,
     }
@@ -454,8 +459,18 @@ async fn user_edit(State(st): State<AppState>, Path(id): Path<String>, Json(r): 
 
 async fn decide(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<DecideReq>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
-    match on_blocking(e, move |e| apply(&mut e.doc, &r).map(|()| json!(e.doc))).await {
-        Ok(Ok(v)) => Json(v).into_response(),
+    // Only a decision that changes a value can teach anything.
+    let collect = matches!(r.action.as_str(), "accept" | "edit") && crate::routes::improve::collecting(&st).await;
+    let res = on_blocking(e, move |e| {
+        apply(&mut e.doc, &r)?;
+        let stats = if collect { platform::improve::derive(&e.doc, std::slice::from_ref(&r.flag)) } else { Vec::new() };
+        Ok::<_, &'static str>((json!(e.doc), stats))
+    });
+    match res.await {
+        Ok(Ok((v, stats))) => {
+            crate::routes::improve::collect(&st, stats).await;
+            Json(v).into_response()
+        }
         Ok(Err(m)) => err(StatusCode::BAD_REQUEST, m),
         Err(r) => r,
     }
@@ -472,6 +487,7 @@ struct AcceptAll {
 /// really accepted are counted.
 async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<AcceptAll>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
+    let collect = crate::routes::improve::collecting(&st).await;
     let res = on_blocking(e, move |e| {
         let ids: Vec<String> =
             e.doc.flags.iter().filter(|f| f.is_open() && f.check == r.check && f.reason == r.reason && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
@@ -484,10 +500,14 @@ async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r):
             }
         }
         recheck(&mut e.doc);
-        json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc })
+        let stats = if collect { platform::improve::derive(&e.doc, &accepted) } else { Vec::new() };
+        (json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc }), stats)
     });
     match res.await {
-        Ok(v) => Json(v).into_response(),
+        Ok((v, stats)) => {
+            crate::routes::improve::collect(&st, stats).await;
+            Json(v).into_response()
+        }
         Err(r) => r,
     }
 }

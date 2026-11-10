@@ -120,20 +120,30 @@ fn open_keys(d: &model::Document) -> Vec<(String, Option<String>, String)> {
 }
 
 #[tokio::test]
-async fn off_by_default_nothing_written_or_read() {
+async fn on_by_default_and_off_nothing_written_or_read() {
     let _g = SERIAL.lock().await;
-    let st = state("default");
-    // Fresh install, and a settings file from before this setting existed.
-    let (_, v) = call(&st, "GET", "/api/app/settings", None).await;
-    assert_eq!(v["learn_layouts"], false);
-    assert!(!server::Settings::default().learn_layouts);
+    // On by default (owner, 2026-11-10): a fresh install, and a settings file from before
+    // this setting existed.
+    let fresh = state("default-fresh");
+    let (_, v) = call(&fresh, "GET", "/api/app/settings", None).await;
+    assert_eq!(v["learn_layouts"], true);
+    assert!(server::Settings::default().learn_layouts);
     let old = root("default-old");
     let _ = std::fs::remove_dir_all(&old);
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("settings.json"), r#"{"lang":"ar","history":false}"#).unwrap();
-    let older = state_at(&old);
-    assert!(!older.settings.read().await.learn_layouts);
-    assert!(!older.templates_dir().exists());
+    assert!(state_at(&old).settings.read().await.learn_layouts);
+
+    // Switched off by the user: kept off after a restart, and the folder is never touched.
+    let off = root("default");
+    let _ = std::fs::remove_dir_all(&off);
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::write(off.join("settings.json"), r#"{"learn_layouts":false}"#).unwrap();
+    check_templates::install_learned(Vec::new());
+    let st = state_at(&off);
+    assert!(!st.settings.read().await.learn_layouts);
+    assert!(!st.templates_dir().exists());
+    set_learning(&st, false).await;
 
     let id = store(&st, "d", statement(&OWN_HEADERS, &ROLES[..3], None)).await;
     for (method, uri) in

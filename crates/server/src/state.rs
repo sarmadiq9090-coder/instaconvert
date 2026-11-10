@@ -26,8 +26,9 @@ pub struct Settings {
     pub history: bool,
     /// Default export format id.
     pub format: String,
-    /// Learn the layouts the user reviews and use them as hints. Off by default: while off
-    /// the learned-layouts folder is neither written nor read.
+    /// Learn the layouts the user reviews and use them as hints. On by default (owner,
+    /// 2026-11-10): they stay in the data folder, only give hints and raise flags, and never
+    /// change a value. While off the learned-layouts folder is neither written nor read.
     pub learn_layouts: bool,
     /// Offer online reading (the user's own key, or chat hand-off). Off by default: while off,
     /// no route saves a key, plans a sending or sends anything. Each document still needs its
@@ -36,6 +37,11 @@ pub struct Settings {
     /// The user's Azure resource address (not a secret); checked when saved.
     pub azure_endpoint: String,
     pub gemini_model: String,
+    /// "Help improve": anonymous error statistics (`platform::improve`). Off by default:
+    /// while off nothing is collected, and switching it off deletes what was kept.
+    pub improve_stats: bool,
+    /// The one-time card asking about `improve_stats` was answered or dismissed.
+    pub improve_prompted: bool,
 }
 
 impl Default for Settings {
@@ -47,10 +53,12 @@ impl Default for Settings {
             review: true,
             history: true,
             format: "xlsx".into(),
-            learn_layouts: false,
+            learn_layouts: true,
             online_enabled: false,
             azure_endpoint: String::new(),
             gemini_model: online::DEFAULT_GEMINI_MODEL.into(),
+            improve_stats: false,
+            improve_prompted: false,
         }
     }
 }
@@ -407,6 +415,7 @@ impl AppState {
         let (events, _) = tokio::sync::broadcast::channel(256);
         let settings = Settings::load(&paths.settings);
         let learn_layouts = settings.learn_layouts;
+        let improve_stats = settings.improve_stats;
         let online = Arc::new(OnlineEnv::system(&paths.root));
         let st = Self {
             token,
@@ -424,7 +433,16 @@ impl AppState {
         if learn_layouts {
             st.sync_learned(true);
         }
+        if !improve_stats {
+            // Off: nothing kept from an earlier run (or planted) stays.
+            let _ = platform::improve::clear(&st.improve_dir());
+        }
         st
+    }
+
+    /// The opt-in statistics queue (`platform::improve`), in the local data folder.
+    pub fn improve_dir(&self) -> PathBuf {
+        platform::improve::dir(&self.paths.root)
     }
 
     /// Learned layouts live here, in the local data folder and nowhere else.
