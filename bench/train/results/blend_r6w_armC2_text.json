@@ -1,0 +1,203 @@
+{
+ "anchor_sha256": "dbfdeb3c585ee98f42529328645e68e382876f96a4b7c74c0ad5428337914a8f",
+ "ft_sha256": "82251a64b12bcf5b15057f82c8e3345eb8a0585e7e0a645e24ef178d758fd67e",
+ "alphas": {
+  "0.3": {
+   "sha256": "3409926cb27c28da6f7aa3870b9dd9f9ba8e6c129c12e32eb72c9e9a4b8704d8",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.05141,
+     "rel": -0.0002
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00495,
+     "rel": -0.0725
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05354,
+     "rel": 0.0266
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00254,
+     "rel": 0.029
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06369,
+     "rel": -0.0045
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.10765,
+     "rel": -0.0732
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.0441,
+     "rel": -0.013
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.02055,
+     "rel": -0.0007
+    }
+   },
+   "families_worse": [],
+   "eligible": false,
+   "mean_real_gain": 0.0228
+  },
+  "0.5": {
+   "sha256": "4c80044400da6aad7372447438db0818716b932d95fc2b2c8c71391f57c78a68",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.05191,
+     "rel": 0.0095
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00475,
+     "rel": -0.1097
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05484,
+     "rel": 0.0517
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00256,
+     "rel": 0.0362
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06385,
+     "rel": -0.002
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.10177,
+     "rel": -0.1238
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.04468,
+     "rel": 0.0
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01968,
+     "rel": -0.0429
+    }
+   },
+   "families_worse": [],
+   "eligible": false,
+   "mean_real_gain": 0.0422
+  },
+  "0.7": {
+   "sha256": "caad09c5da90fb2306f43bee56505952a1719b17be3f5e370e14ad119868cd4b",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.05252,
+     "rel": 0.0213
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00435,
+     "rel": -0.1859
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05675,
+     "rel": 0.0883
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.0026,
+     "rel": 0.0507
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06424,
+     "rel": 0.0041
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.09643,
+     "rel": -0.1698
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.0441,
+     "rel": -0.013
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01818,
+     "rel": -0.1156
+    }
+   },
+   "families_worse": [],
+   "eligible": false,
+   "mean_real_gain": 0.0736
+  },
+  "1.0": {
+   "sha256": "6ff40ef21669dd5c0f0cc4e309c93968b5e505af408cd86ffb8d81b27603e4e3",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.0538,
+     "rel": 0.0462
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.004,
+     "rel": -0.2509
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.06038,
+     "rel": 0.1578
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00272,
+     "rel": 0.1014
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06616,
+     "rel": 0.034
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.09063,
+     "rel": -0.2197
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.04372,
+     "rel": -0.0216
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01696,
+     "rel": -0.1753
+    }
+   },
+   "families_worse": [
+    "devf:ar/letter",
+    "devf:ar/memo"
+   ],
+   "eligible": false,
+   "mean_real_gain": 0.0957
+  }
+ },
+ "eligible": [],
+ "selected": null
+}
