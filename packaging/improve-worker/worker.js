@@ -2,25 +2,34 @@
 // Not deployed. The app ships with an empty endpoint (platform::improve::ENDPOINT), so nothing
 // reaches this until the owner deploys it and a release sets the endpoint.
 //
-// - POST only, gzip JSON `{schema, records}`, at most 256 KiB on the wire, 4 MiB unpacked.
-// - Strict validation that mirrors platform::improve::Record::valid: exact keys, enums,
-//   single-character pairs from the allowed set. One bad record refuses the whole upload.
-// - Only aggregate counts are stored (no row per upload, so records of one PC cannot be
-//   linked), with the ISO week of receipt. No IP, header, user agent or time finer than a week.
+// - POST only, gzip JSON `{schema, batch, corrections, confusions}`: the PC's own aggregate,
+//   two count maps sorted by key (no records, no order). At most 256 KiB on the wire, 4 MiB
+//   unpacked, MAX_KEYS keys per map, each count 1..MAX_COUNT (the PC's own caps).
+// - Strict validation that mirrors platform::improve: exact keys, enums, known-format reader
+//   ids, single characters from the allowed set, no duplicate keys. One bad entry refuses the
+//   whole upload.
+// - One D1 batch (a transaction): the batch id, the daily counter and every count. A retried
+//   batch (same id, kept 8 days) is answered 204 and stored once.
+// - Only aggregate counts are stored, with the ISO week of receipt. No IP, header, user agent
+//   or time finer than a week.
 // - Rate limit per IP in this isolate's memory only, keyed by a salted hash whose salt is
-//   random, never stored and replaced daily. A daily global cap of uploads (D1 counter).
+//   random, never stored and replaced daily. A daily global cap of uploads.
+// - Reading the results: only through the *_public views, which hide counts under 5
+//   (k-threshold); never publish the raw tables.
 // - Nothing is logged (no console.* calls; observability is off in wrangler.toml).
 
 const SCHEMA = "instaconvert/improve@1";
 const MAX_BODY = 256 * 1024;
 const MAX_UNPACKED = 4 * 1024 * 1024;
-const MAX_RECORDS = 20000;
-const MAX_PAIRS = 8;
+const MAX_KEYS = 1024;
+const MAX_COUNT = 20;
 const MAX_READERS = 4;
 const PER_IP_PER_HOUR = 3;
 const DEFAULT_DAILY_CAP = 5000;
+const KEEP_BATCH_DAYS = 8;
 
-const KEYS = ["schema", "app", "readers", "script", "kind", "pairs", "layout", "cols", "pages"];
+const CORR_KEYS = ["app", "readers", "script", "kind", "layout", "cols", "pages", "n"];
+const CONF_KEYS = ["app", "readers", "script", "kind", "read", "fixed", "n"];
 const ENUMS = {
   script: ["arabic-indic", "western", "latin", "arabic"],
   kind: ["amount", "date", "serial", "text-token"],
@@ -32,7 +41,7 @@ const ENUMS = {
 // Digits (western, Arabic-Indic, Persian), Arabic and Latin letters, separators and signs:
 // the same set as platform::improve::pair_char.
 function pairChar(c) {
-  if ([...c].length !== 1) return false;
+  if (typeof c !== "string" || [...c].length !== 1) return false;
   const p = c.codePointAt(0);
   return (
     (p >= 0x30 && p <= 0x39) ||
@@ -41,7 +50,7 @@ function pairChar(c) {
     (p >= 0x621 && p <= 0x64a) ||
     (p >= 0x41 && p <= 0x5a) ||
     (p >= 0x61 && p <= 0x7a) ||
-    ",./:-+()%٫٬،−".includes(c)
+    ",./:-+()%\u066B\u066C\u060C\u2212".includes(c)
   );
 }
 
@@ -49,22 +58,35 @@ function readerOk(id) {
   return typeof id === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(id) && !/[0-9]{2}/.test(id);
 }
 
-function validRecord(r) {
-  if (!r || typeof r !== "object" || Array.isArray(r)) return false;
-  const keys = Object.keys(r);
-  if (keys.length !== KEYS.length || !KEYS.every((k) => keys.includes(k))) return false;
-  if (r.schema !== SCHEMA) return false;
-  if (typeof r.app !== "string" || !/^[0-9]\.[0-9]{1,2}\.[0-9]{1,3}$/.test(r.app)) return false;
-  for (const [k, ok] of Object.entries(ENUMS)) if (!ok.includes(r[k])) return false;
-  if (!Array.isArray(r.readers) || r.readers.length > MAX_READERS || !r.readers.every(readerOk)) return false;
-  for (let i = 1; i < r.readers.length; i++) if (!(r.readers[i - 1] < r.readers[i])) return false;
-  if (!Array.isArray(r.pairs) || r.pairs.length > MAX_PAIRS) return false;
-  for (const p of r.pairs) {
-    if (!Array.isArray(p) || p.length !== 2) return false;
-    const [a, b] = p;
-    if (typeof a !== "string" || typeof b !== "string" || a === b || !pairChar(a) || !pairChar(b)) return false;
-  }
-  return true;
+function exactKeys(o, keys) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  const k = Object.keys(o);
+  return k.length === keys.length && keys.every((x) => k.includes(x));
+}
+
+function common(e) {
+  if (typeof e.app !== "string" || !/^[0-9]{1,3}\.[0-9]{1,3}$/.test(e.app)) return false;
+  if (!ENUMS.script.includes(e.script) || !ENUMS.kind.includes(e.kind)) return false;
+  if (!Array.isArray(e.readers) || e.readers.length > MAX_READERS || !e.readers.every(readerOk)) return false;
+  for (let i = 1; i < e.readers.length; i++) if (!(e.readers[i - 1] < e.readers[i])) return false;
+  return Number.isInteger(e.n) && e.n >= 1 && e.n <= MAX_COUNT;
+}
+
+function validCorrection(e) {
+  return exactKeys(e, CORR_KEYS) && common(e) && ENUMS.layout.includes(e.layout) && ENUMS.cols.includes(e.cols) && ENUMS.pages.includes(e.pages);
+}
+
+function validConfusion(e) {
+  return exactKeys(e, CONF_KEYS) && common(e) && pairChar(e.read) && pairChar(e.fixed) && e.read !== e.fixed;
+}
+
+const corrKey = (e) => JSON.stringify([e.app, e.readers.join(","), e.script, e.kind, e.layout, e.cols, e.pages]);
+const confKey = (e) => JSON.stringify([e.app, e.readers.join(","), e.script, e.kind, e.read, e.fixed]);
+
+// Every entry valid and every key once.
+function validList(list, valid, key) {
+  if (!Array.isArray(list) || list.length > MAX_KEYS || !list.every(valid)) return false;
+  return new Set(list.map(key)).size === list.length;
 }
 
 // ISO week of a date, e.g. "2026-W46".
@@ -151,53 +173,49 @@ export default {
       return answer(400);
     }
     if (!unpacked) return answer(413);
-    let payload;
+    let p;
     try {
-      payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(unpacked));
+      p = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(unpacked));
     } catch {
       return answer(400);
     }
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return answer(400);
-    const pk = Object.keys(payload);
-    if (pk.length !== 2 || payload.schema !== SCHEMA || !Array.isArray(payload.records)) return answer(400);
-    if (payload.records.length === 0 || payload.records.length > MAX_RECORDS) return answer(400);
-    if (!payload.records.every(validRecord)) return answer(400);
+    if (!exactKeys(p, ["schema", "batch", "corrections", "confusions"]) || p.schema !== SCHEMA) return answer(400);
+    if (typeof p.batch !== "string" || !/^[0-9a-f]{32}$/.test(p.batch)) return answer(400);
+    if (!validList(p.corrections, validCorrection, corrKey) || !validList(p.confusions, validConfusion, confKey)) return answer(400);
+    if (p.corrections.length + p.confusions.length === 0) return answer(400);
 
-    // Daily global cap: counted before anything is stored.
-    const cap = Number(env.DAILY_CAP || DEFAULT_DAILY_CAP);
+    // A retry of a batch already stored: nothing more.
+    if (await env.DB.prepare("SELECT 1 AS x FROM batches WHERE batch = ?1").bind(p.batch).first()) return answer(204);
     const day = new Date().toISOString().slice(0, 10);
-    const row = await env.DB.prepare(
-      "INSERT INTO daily (day, uploads) VALUES (?1, 1) ON CONFLICT(day) DO UPDATE SET uploads = uploads + 1 RETURNING uploads",
-    )
-      .bind(day)
-      .first();
-    if (!row || row.uploads > cap) return answer(503, { "Retry-After": "86400" });
+    const cap = Number(env.DAILY_CAP || DEFAULT_DAILY_CAP);
+    const today = await env.DB.prepare("SELECT uploads FROM daily WHERE day = ?1").bind(day).first();
+    if (today && today.uploads >= cap) return answer(503, { "Retry-After": "86400" });
 
-    // Aggregate in memory: one count per combination, no per-upload row.
     const week = isoWeek(new Date());
-    const corrections = new Map();
-    const confusions = new Map();
-    for (const r of payload.records) {
-      const readers = r.readers.join(",");
-      const ck = JSON.stringify([r.app, readers, r.script, r.kind, r.layout, r.cols, r.pages]);
-      corrections.set(ck, (corrections.get(ck) || 0) + 1);
-      for (const [a, b] of r.pairs) {
-        const pk2 = JSON.stringify([r.app, readers, r.script, r.kind, a, b]);
-        confusions.set(pk2, (confusions.get(pk2) || 0) + 1);
-      }
-    }
-    const stmts = [];
+    const old = new Date(Date.now() - KEEP_BATCH_DAYS * 86400000).toISOString().slice(0, 10);
+    const stmts = [
+      // Fails the whole transaction if the same batch arrives twice at once.
+      env.DB.prepare("INSERT INTO batches (batch, day) VALUES (?1, ?2)").bind(p.batch, day),
+      env.DB.prepare("DELETE FROM batches WHERE day < ?1").bind(old),
+      env.DB.prepare("INSERT INTO daily (day, uploads) VALUES (?1, 1) ON CONFLICT(day) DO UPDATE SET uploads = uploads + 1").bind(day),
+    ];
     const upC = env.DB.prepare(
       "INSERT INTO corrections (week, app, readers, script, kind, layout, cols, pages, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) " +
         "ON CONFLICT(week, app, readers, script, kind, layout, cols, pages) DO UPDATE SET n = n + excluded.n",
     );
-    for (const [k, n] of corrections) stmts.push(upC.bind(week, ...JSON.parse(k), n));
+    for (const e of p.corrections) stmts.push(upC.bind(week, e.app, e.readers.join(","), e.script, e.kind, e.layout, e.cols, e.pages, e.n));
     const upP = env.DB.prepare(
       "INSERT INTO confusions (week, app, readers, script, kind, read_char, fixed_char, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) " +
         "ON CONFLICT(week, app, readers, script, kind, read_char, fixed_char) DO UPDATE SET n = n + excluded.n",
     );
-    for (const [k, n] of confusions) stmts.push(upP.bind(week, ...JSON.parse(k), n));
-    for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+    for (const e of p.confusions) stmts.push(upP.bind(week, e.app, e.readers.join(","), e.script, e.kind, e.read, e.fixed, e.n));
+    try {
+      // D1 runs a batch as one transaction: all of it is stored, or none.
+      await env.DB.batch(stmts);
+    } catch {
+      if (await env.DB.prepare("SELECT 1 AS x FROM batches WHERE batch = ?1").bind(p.batch).first()) return answer(204);
+      return answer(503, { "Retry-After": "86400" });
+    }
     return answer(204);
   },
 };

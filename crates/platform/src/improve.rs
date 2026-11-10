@@ -1,19 +1,30 @@
 //! "Help improve InstaConvert" (Level 1 learning): opt-in, off by default, anonymous
 //! error statistics. Parent process only: the worker never builds, reads or sends these.
 //!
-//! - [`derive`] turns a value the user corrected into [`Record`]s (`instaconvert/improve@1`):
-//!   a strict allowlist of enums, single-character confusion pairs and the app version.
-//!   Never an amount, a whole string, a name, an account number, a file name, a path, a time
-//!   or any device or install id.
-//! - [`append`] keeps them in `<data>\improve\queue.jsonl`, at most [`MAX_QUEUE`] bytes,
-//!   oldest dropped. [`clear`] deletes the folder (the setting switched off, or the user asked).
-//! - [`send_due`] posts the queue, gzip-compressed and at most [`MAX_UPLOAD`] bytes, at most
-//!   once per [`SEND_EVERY`], with failed attempts no more than once per [`RETRY_EVERY`], and
-//!   only to [`ENDPOINT`], which ships empty: nothing is ever sent until a receiver exists.
-//!   A failed send keeps the queue.
+//! - [`derive`] turns a value the user corrected into an [`Observation`]: enums, buckets,
+//!   known reader ids and at most [`MAX_PAIRS`] single-character confusion pairs, only for a
+//!   small misreading (a different value gives no pairs: they would spell it out). Never an
+//!   amount, a whole string, a name, an account number, a file name, a path, a time or any
+//!   device or install id.
+//! - Observations are not kept one by one: [`add`] counts them into one aggregate,
+//!   `<data>\improve\pending.json` ([`Payload`]: two count maps, `corrections` and
+//!   `confusions`), each count capped at [`MAX_COUNT`] and each map at [`MAX_KEYS`] keys,
+//!   sorted by key. No record, no document grouping, no order of decisions.
+//!   [`clear`] deletes the folder (the setting switched off, or the user asked).
+//! - [`send_due`] seals the aggregate into `sending.json` with a random batch id, then posts
+//!   it gzip-compressed (at most [`MAX_UPLOAD`] bytes), at most once per [`SEND_EVERY`],
+//!   attempts at most once per [`RETRY_EVERY`], only to [`ENDPOINT`], which ships empty:
+//!   nothing is ever sent until a receiver exists. A failed or interrupted send keeps the
+//!   sealed batch and posts the very same one (same batch id) next time; new counts go to a
+//!   fresh `pending.json` meanwhile and are never merged into it.
 //!
-//! The data folder is not only ours (a packaged worker can reach it), so every line read
-//! back is parsed strictly and checked again ([`Record::valid`]); anything else is dropped.
+//! The data folder is not only ours (a packaged worker can reach it), so every file read
+//! back is parsed strictly and every entry checked again; anything else is dropped, and a
+//! file that cannot be read that way is deleted.
+//!
+//! Follow-up before [`ENDPOINT`] is ever set: sign what is kept here with a DPAPI-held key
+//! of the parent process, so that a compromised worker cannot plant counts that would be
+//! sent as the user's.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -27,14 +38,18 @@ use crate::http::{Header, Http, Method, Request};
 pub const SCHEMA: &str = "instaconvert/improve@1";
 /// Where statistics go. Empty: no receiver exists yet, so nothing is ever sent.
 pub const ENDPOINT: &str = "";
-/// Largest queue file kept (oldest records dropped first).
-pub const MAX_QUEUE: u64 = 1024 * 1024;
+/// Largest file of this folder read back.
+pub const MAX_FILE: u64 = 1024 * 1024;
 /// Largest compressed upload.
 pub const MAX_UPLOAD: usize = 256 * 1024;
-/// Confusion pairs kept per record.
-pub const MAX_PAIRS: usize = 8;
-/// Readers named per record.
+/// Confusion pairs taken from one corrected value.
+pub const MAX_PAIRS: usize = 2;
+/// Readers named per key.
 pub const MAX_READERS: usize = 4;
+/// Largest count of one key in one aggregate (an aggregate covers at least a week).
+pub const MAX_COUNT: u32 = 20;
+/// Keys per map in one aggregate.
+pub const MAX_KEYS: usize = 1024;
 /// Strings longer than this are not aligned (no pairs).
 const MAX_ALIGN: usize = 64;
 /// Successful sends: at most one per week.
@@ -44,12 +59,12 @@ pub const RETRY_EVERY: u64 = 24 * 3600;
 /// Readers the pipeline itself names (the OCR and online readers are `model::ENGINES`).
 const PIPELINE_READERS: &[&str] = &["text-layer", "text-layer-ink"];
 
-const QUEUE: &str = "queue.jsonl";
-const SENDING: &str = "sending.jsonl";
+const PENDING: &str = "pending.json";
+const SENDING: &str = "sending.json";
 const STATE: &str = "state.json";
 
-/// Every file operation on the queue folder, so that a send in flight and a new record or a
-/// delete never interleave.
+/// Every file operation on the folder, so that a send in flight and new counts or a delete
+/// never interleave.
 static LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -61,7 +76,7 @@ pub fn endpoint() -> Option<&'static str> {
     Some(ENDPOINT).filter(|e| !e.is_empty())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Script {
     ArabicIndic,
@@ -70,7 +85,7 @@ pub enum Script {
     Arabic,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     Amount,
@@ -79,7 +94,7 @@ pub enum Kind {
     TextToken,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Layout {
     Statement,
@@ -89,7 +104,7 @@ pub enum Layout {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Cols {
     #[serde(rename = "0")]
     None,
@@ -103,7 +118,7 @@ pub enum Cols {
     Lots,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Pages {
     #[serde(rename = "1")]
     One,
@@ -115,29 +130,171 @@ pub enum Pages {
     Many,
 }
 
-/// One corrected value, anonymously. Every field is an enum, a bucket, a known reader id,
-/// the app version or a single character.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// How many corrected values had this context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Record {
-    pub schema: String,
+pub struct Correction {
+    /// `major.minor` of the app that counted them.
     pub app: String,
     pub readers: Vec<String>,
     pub script: Script,
     pub kind: Kind,
-    /// (read, corrected), one character each, sorted (their order in the value is not kept).
-    pub pairs: Vec<(char, char)>,
     pub layout: Layout,
     pub cols: Cols,
     pub pages: Pages,
+    pub n: u32,
 }
 
-/// What is posted: `{schema, records}`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// How many times `read` was corrected to `fixed` in this context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Confusion {
+    pub app: String,
+    pub readers: Vec<String>,
+    pub script: Script,
+    pub kind: Kind,
+    pub read: char,
+    pub fixed: char,
+    pub n: u32,
+}
+
+/// The aggregate kept on the PC and posted: `{schema, batch?, corrections, confusions}`.
+/// `batch` (32 hex characters, random) is set when it is sealed for sending.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Payload {
     pub schema: String,
-    pub records: Vec<Record>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
+    pub corrections: Vec<Correction>,
+    pub confusions: Vec<Confusion>,
+}
+
+/// One corrected value, before it is counted (never stored as such).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observation {
+    pub readers: Vec<String>,
+    pub script: Script,
+    pub kind: Kind,
+    pub layout: Layout,
+    pub cols: Cols,
+    pub pages: Pages,
+    pub pairs: Vec<(char, char)>,
+}
+
+fn version_of(v: &str) -> Option<(u32, u32)> {
+    let mut it = v.split('.');
+    let (a, b) = (it.next()?, it.next()?);
+    let ok = |s: &str| (1..=3).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
+    (ok(a) && ok(b)).then(|| Some((a.parse().ok()?, b.parse().ok()?))).flatten()
+}
+
+/// `major.minor` of this build.
+pub fn app() -> String {
+    let (a, b) = version_of(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0));
+    format!("{a}.{b}")
+}
+
+/// A well-formed `major.minor` no newer than this build (counts survive an update).
+fn app_ok(v: &str) -> bool {
+    v.split('.').count() == 2 && version_of(v).is_some_and(|x| Some(x) <= version_of(env!("CARGO_PKG_VERSION")))
+}
+
+fn readers_ok(r: &[String]) -> bool {
+    r.len() <= MAX_READERS && r.iter().all(|x| known_reader(x)) && r.windows(2).all(|w| w[0] < w[1])
+}
+
+type CKey<'a> = (&'a str, &'a [String], Script, Kind, Layout, Cols, Pages);
+type PKey<'a> = (&'a str, &'a [String], Script, Kind, char, char);
+
+impl Correction {
+    fn key(&self) -> CKey<'_> {
+        (&self.app, &self.readers, self.script, self.kind, self.layout, self.cols, self.pages)
+    }
+    fn valid(&self) -> bool {
+        app_ok(&self.app) && readers_ok(&self.readers) && (1..=MAX_COUNT).contains(&self.n)
+    }
+}
+
+impl Confusion {
+    fn key(&self) -> PKey<'_> {
+        (&self.app, &self.readers, self.script, self.kind, self.read, self.fixed)
+    }
+    fn valid(&self) -> bool {
+        app_ok(&self.app)
+            && readers_ok(&self.readers)
+            && (1..=MAX_COUNT).contains(&self.n)
+            && self.read != self.fixed
+            && pair_char(self.read)
+            && pair_char(self.fixed)
+    }
+}
+
+fn batch_ok(b: &str) -> bool {
+    b.len() == 32 && b.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+impl Payload {
+    pub fn empty() -> Self {
+        Self { schema: SCHEMA.into(), batch: None, corrections: Vec::new(), confusions: Vec::new() }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.corrections.is_empty() && self.confusions.is_empty()
+    }
+    /// Only valid entries, duplicates merged (capped), sorted by key, at most [`MAX_KEYS`]
+    /// per map. `None` when the schema or the batch id is wrong.
+    fn checked(mut self) -> Option<Self> {
+        if self.schema != SCHEMA || self.batch.as_deref().is_some_and(|b| !batch_ok(b)) {
+            return None;
+        }
+        let corrections = std::mem::take(&mut self.corrections);
+        let confusions = std::mem::take(&mut self.confusions);
+        for c in corrections.into_iter().filter(Correction::valid) {
+            self.count_correction(c);
+        }
+        for c in confusions.into_iter().filter(Confusion::valid) {
+            self.count_confusion(c);
+        }
+        Some(self)
+    }
+    fn count_correction(&mut self, c: Correction) {
+        match self.corrections.binary_search_by(|x| x.key().cmp(&c.key())) {
+            Ok(i) => self.corrections[i].n = (self.corrections[i].n + c.n).min(MAX_COUNT),
+            Err(i) if self.corrections.len() < MAX_KEYS => self.corrections.insert(i, Correction { n: c.n.min(MAX_COUNT), ..c }),
+            Err(_) => {}
+        }
+    }
+    fn count_confusion(&mut self, c: Confusion) {
+        match self.confusions.binary_search_by(|x| x.key().cmp(&c.key())) {
+            Ok(i) => self.confusions[i].n = (self.confusions[i].n + c.n).min(MAX_COUNT),
+            Err(i) if self.confusions.len() < MAX_KEYS => self.confusions.insert(i, Confusion { n: c.n.min(MAX_COUNT), ..c }),
+            Err(_) => {}
+        }
+    }
+    /// Count observations in.
+    pub fn count(&mut self, obs: &[Observation]) {
+        let app = app();
+        for o in obs {
+            if !readers_ok(&o.readers) {
+                continue;
+            }
+            self.count_correction(Correction {
+                app: app.clone(),
+                readers: o.readers.clone(),
+                script: o.script,
+                kind: o.kind,
+                layout: o.layout,
+                cols: o.cols,
+                pages: o.pages,
+                n: 1,
+            });
+            for &(read, fixed) in o.pairs.iter().take(MAX_PAIRS) {
+                if read != fixed && pair_char(read) && pair_char(fixed) {
+                    self.count_confusion(Confusion { app: app.clone(), readers: o.readers.clone(), script: o.script, kind: o.kind, read, fixed, n: 1 });
+                }
+            }
+        }
+    }
 }
 
 /// Digits (western, Arabic-Indic, Persian), Arabic and Latin letters, separators and signs.
@@ -166,20 +323,6 @@ fn known_reader(id: &str) -> bool {
     }
     let base = id.strip_prefix("online-").unwrap_or(id);
     PIPELINE_READERS.contains(&id) || model::ENGINES.iter().any(|e| e.id() == base)
-}
-
-impl Record {
-    /// The checks a record read back from disk must pass before it is shown or sent.
-    pub fn valid(&self) -> bool {
-        self.schema == SCHEMA
-            && self.app == env!("CARGO_PKG_VERSION")
-            && self.readers.len() <= MAX_READERS
-            && self.readers.iter().all(|r| known_reader(r))
-            && self.readers.windows(2).all(|w| w[0] < w[1])
-            && self.pairs.len() <= MAX_PAIRS
-            && self.pairs.iter().all(|(a, b)| a != b && pair_char(*a) && pair_char(*b))
-            && self.pairs.windows(2).all(|w| w[0] <= w[1])
-    }
 }
 
 /// The script of what was read.
@@ -245,14 +388,18 @@ fn pages_bucket(n: usize) -> Pages {
     }
 }
 
-/// Single-character substitutions between what was read and what the user kept, from a
-/// minimal edit alignment. None when the strings are long, or when so much changed that
-/// this is a different value rather than a misreading (its pairs would spell it out).
-pub fn confusions(read: &str, fixed: &str) -> Vec<(char, char)> {
-    let a: Vec<char> = read.chars().collect();
-    let b: Vec<char> = fixed.chars().collect();
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Same,
+    Sub(char, char),
+    Gap,
+}
+
+/// Isolated single-character substitutions of a small edit, or `None` when the edit is not
+/// small: its distance must be at most a quarter of the shorter length (at least 1).
+fn align(a: &[char], b: &[char]) -> Option<Vec<(char, char)>> {
     if a.is_empty() || b.is_empty() || a.len() > MAX_ALIGN || b.len() > MAX_ALIGN {
-        return Vec::new();
+        return None;
     }
     let (n, m) = (a.len(), b.len());
     let mut d = vec![vec![0usize; m + 1]; n + 1];
@@ -268,33 +415,65 @@ pub fn confusions(read: &str, fixed: &str) -> Vec<(char, char)> {
             d[i][j] = sub.min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
         }
     }
+    if d[n][m] > (n.min(m) / 4).max(1) {
+        return None;
+    }
     let (mut i, mut j) = (n, m);
-    let mut subs = Vec::new();
-    while i > 0 && j > 0 {
-        if d[i][j] == d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]) {
-            if a[i - 1] != b[j - 1] {
-                subs.push((a[i - 1], b[j - 1]));
-            }
+    let mut steps = Vec::new();
+    while i > 0 || j > 0 {
+        if i > 0 && j > 0 && d[i][j] == d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]) {
+            steps.push(if a[i - 1] == b[j - 1] { Step::Same } else { Step::Sub(a[i - 1], b[j - 1]) });
             i -= 1;
             j -= 1;
-        } else if d[i][j] == d[i - 1][j] + 1 {
+        } else if i > 0 && d[i][j] == d[i - 1][j] + 1 {
+            steps.push(Step::Gap);
             i -= 1;
         } else {
+            steps.push(Step::Gap);
             j -= 1;
         }
     }
-    if subs.len() > (n.min(m) / 2).max(1) {
-        return Vec::new();
+    // A run of two or more substitutions side by side is dropped whole.
+    let is_sub = |k: usize| steps.get(k).is_some_and(|s| matches!(s, Step::Sub(..)));
+    Some(
+        (0..steps.len())
+            .filter_map(|k| match steps[k] {
+                Step::Sub(x, y) if !is_sub(k + 1) && (k == 0 || !is_sub(k - 1)) => Some((x, y)),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// Confusion pairs between what was read and what the user kept: isolated single-character
+/// substitutions of a small edit, of the whole value, or of each word for text (the same
+/// number of words, each with a small edit). At most [`MAX_PAIRS`], sorted.
+pub fn confusions(read: &str, fixed: &str, text: bool) -> Vec<(char, char)> {
+    let mut pairs = Vec::new();
+    if text {
+        let (ra, fa): (Vec<&str>, Vec<&str>) = (read.split_whitespace().collect(), fixed.split_whitespace().collect());
+        if ra.len() != fa.len() {
+            return Vec::new();
+        }
+        for (x, y) in ra.iter().zip(&fa).filter(|(x, y)| x != y) {
+            match align(&x.chars().collect::<Vec<_>>(), &y.chars().collect::<Vec<_>>()) {
+                Some(p) => pairs.extend(p),
+                None => return Vec::new(),
+            }
+        }
+    } else {
+        let Some(p) = align(&read.chars().collect::<Vec<_>>(), &fixed.chars().collect::<Vec<_>>()) else { return Vec::new() };
+        pairs = p;
     }
-    let mut pairs: Vec<(char, char)> = subs.into_iter().filter(|(x, y)| pair_char(*x) && pair_char(*y)).collect();
+    pairs.retain(|(x, y)| pair_char(*x) && pair_char(*y));
     pairs.sort_unstable();
     pairs.truncate(MAX_PAIRS);
     pairs
 }
 
-/// Records for the given flags' fixes (a suggestion accepted, a value edited). A flag whose
-/// target has no fix, or whose fix keeps the text that was read, gives none.
-pub fn derive(doc: &Document, flag_ids: &[String]) -> Vec<Record> {
+/// Observations for the given flags' fixes (a suggestion accepted, a value edited). A flag
+/// whose target has no fix, or whose fix keeps the text that was read, gives none.
+pub fn derive(doc: &Document, flag_ids: &[String]) -> Vec<Observation> {
     let pages = pages_bucket(doc.pages.len().max(doc.source.pages as usize));
     let doc_readers: Vec<&str> = doc.readers.iter().map(|r| r.id.as_str()).collect();
     let mut out = Vec::new();
@@ -325,64 +504,38 @@ pub fn derive(doc: &Document, flag_ids: &[String]) -> Vec<Record> {
             Some(t) => (layout_of(t), cols_bucket(t.columns.len())),
             None => (Layout::Other, Cols::None),
         };
-        out.push(Record {
-            schema: SCHEMA.into(),
-            app: env!("CARGO_PKG_VERSION").into(),
-            readers,
-            script,
-            kind: kind_of(role, &fix.value),
-            pairs: confusions(&fix.original, &fix.raw),
-            layout,
-            cols,
-            pages,
-        });
+        let kind = kind_of(role, &fix.value);
+        out.push(Observation { readers, script, kind, layout, cols, pages, pairs: confusions(&fix.original, &fix.raw, kind == Kind::TextToken) });
     }
     out
 }
 
-fn line(r: &Record) -> Option<String> {
-    serde_json::to_string(r).ok()
+/// A payload file of this folder, checked. A file that is there but cannot be read that
+/// way (too big, not ours, wrong schema) is deleted, never silently kept.
+fn read_payload(p: &Path) -> Option<Payload> {
+    if !p.exists() {
+        return None;
+    }
+    let got = crate::data::read_capped(p, MAX_FILE).and_then(|b| serde_json::from_slice::<Payload>(&b).ok()).and_then(Payload::checked);
+    if got.is_none() {
+        let _ = std::fs::remove_file(p);
+    }
+    got
 }
 
-/// The valid records of a queue file (anything else on a line is dropped).
-fn read_lines(p: &Path) -> Vec<Record> {
-    let Some(b) = crate::data::read_capped(p, MAX_QUEUE) else { return Vec::new() };
-    String::from_utf8_lossy(&b).lines().filter_map(|l| serde_json::from_str::<Record>(l).ok()).filter(Record::valid).collect()
-}
-
-/// Write `records` as the queue, keeping the newest that fit in [`MAX_QUEUE`].
-fn write_queue(dir: &Path, records: &[Record]) -> std::io::Result<()> {
-    let lines: Vec<String> = records.iter().filter_map(line).collect();
-    let mut total = 0u64;
-    let mut start = lines.len();
-    // Each line with its newline.
-    let size = |l: &String| l.len() as u64 + 1;
-    while start > 0 && total + size(&lines[start - 1]) <= MAX_QUEUE {
-        start -= 1;
-        total += size(&lines[start]);
-    }
-    let p = dir.join(QUEUE);
-    if start == lines.len() {
-        return match std::fs::remove_file(&p) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
-    }
-    let tmp = dir.join("queue.jsonl.tmp");
+fn write_json(dir: &Path, name: &str, v: &impl Serialize) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
     let mut f = std::fs::File::create(&tmp)?;
-    for l in &lines[start..] {
-        f.write_all(l.as_bytes())?;
-        f.write_all(b"\n")?;
-    }
+    f.write_all(&serde_json::to_vec(v).map_err(std::io::Error::other)?)?;
     f.sync_all()?;
     drop(f);
-    std::fs::rename(tmp, p)
+    std::fs::rename(tmp, dir.join(name))
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 struct SendState {
-    /// Unix seconds of the last successful send (or of the first record, so the first send
+    /// Unix seconds of the last successful send (or of the first count, so the first send
     /// waits a week too).
     last_sent: u64,
     /// Unix seconds of the last attempt.
@@ -393,41 +546,28 @@ fn load_state(dir: &Path) -> Option<SendState> {
     crate::data::read_capped(&dir.join(STATE), 4096).and_then(|b| serde_json::from_slice(&b).ok())
 }
 
-fn save_state(dir: &Path, s: SendState) -> std::io::Result<()> {
-    let tmp = dir.join("state.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&s).unwrap_or_default())?;
-    std::fs::rename(tmp, dir.join(STATE))
-}
-
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Add records to the queue in `dir` (created when needed). The caller has checked that the
-/// setting is on, and holds it so that a switch to off cannot come in between.
-pub fn append(dir: &Path, records: &[Record], now: u64) -> std::io::Result<()> {
-    let records: Vec<&Record> = records.iter().filter(|r| r.valid()).collect();
-    if records.is_empty() {
+/// Count observations into the aggregate in `dir` (created when needed). The caller has
+/// checked that the setting is on, and holds it so that a switch to off cannot come between.
+pub fn add(dir: &Path, obs: &[Observation], now: u64) -> std::io::Result<()> {
+    if obs.is_empty() {
         return Ok(());
     }
     let _g = lock();
     std::fs::create_dir_all(dir)?;
     if load_state(dir).is_none() {
-        save_state(dir, SendState { last_sent: now, last_attempt: 0 })?;
+        write_json(dir, STATE, &SendState { last_sent: now, last_attempt: 0 })?;
     }
-    let p = dir.join(QUEUE);
-    let add: String = records.iter().filter_map(|r| line(r)).map(|l| l + "\n").collect();
-    let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-    if size + add.len() as u64 <= MAX_QUEUE {
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p)?;
-        return f.write_all(add.as_bytes());
-    }
-    let mut all = read_lines(&p);
-    all.extend(records.into_iter().cloned());
-    write_queue(dir, &all)
+    let mut p = read_payload(&dir.join(PENDING)).unwrap_or_else(Payload::empty);
+    p.batch = None;
+    p.count(obs);
+    if p.is_empty() { Ok(()) } else { write_json(dir, PENDING, &p) }
 }
 
-/// Delete everything kept for statistics (queue, a send in progress, the schedule).
+/// Delete everything kept for statistics (the counts, a sealed batch, the schedule).
 pub fn clear(dir: &Path) -> std::io::Result<()> {
     let _g = lock();
     match std::fs::remove_dir_all(dir) {
@@ -436,42 +576,68 @@ pub fn clear(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Every queued record, oldest first (a send in progress included).
-pub fn queued(dir: &Path) -> Vec<Record> {
-    let _g = lock();
-    let mut v = read_lines(&dir.join(SENDING));
-    v.extend(read_lines(&dir.join(QUEUE)));
-    v
-}
-
 fn gzip(b: &[u8]) -> Vec<u8> {
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     let _ = e.write_all(b);
     e.finish().unwrap_or_default()
 }
 
-fn payload_json(records: &[Record]) -> Vec<u8> {
-    serde_json::to_vec(&Payload { schema: SCHEMA.into(), records: records.to_vec() }).unwrap_or_default()
+/// The upload body of a payload.
+pub fn body(p: &Payload) -> Vec<u8> {
+    gzip(&serde_json::to_vec(p).unwrap_or_default())
 }
 
-/// The next upload: the oldest records whose compressed payload fits [`MAX_UPLOAD`].
-/// Returns (payload, gzip bytes, how many records).
-pub fn batch(records: &[Record]) -> (Payload, Vec<u8>, usize) {
-    let fits = |k: usize| gzip(&payload_json(&records[..k])).len() <= MAX_UPLOAD;
-    // The largest prefix that fits (the compressed size grows with the prefix).
-    let (mut lo, mut hi) = (0usize, records.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if fits(mid) { lo = mid } else { hi = mid - 1 }
+/// Split `p` into what fits one upload and the rest (the least counted keys go to the rest).
+fn fit(mut p: Payload) -> (Payload, Payload) {
+    let mut rest = Payload::empty();
+    while body(&p).len() > MAX_UPLOAD && !p.is_empty() {
+        // Move out a tenth of the keys with the smallest counts.
+        let take = |n: usize| (n / 10).max(1);
+        let mut idx: Vec<usize> = (0..p.confusions.len()).collect();
+        idx.sort_by_key(|&i| p.confusions[i].n);
+        let k = take(p.confusions.len()).min(p.confusions.len());
+        let mut out: Vec<usize> = idx[..k].to_vec();
+        out.sort_unstable_by(|a, b| b.cmp(a));
+        for i in out {
+            rest.count_confusion(p.confusions.remove(i));
+        }
+        if p.confusions.is_empty() {
+            let mut idx: Vec<usize> = (0..p.corrections.len()).collect();
+            idx.sort_by_key(|&i| p.corrections[i].n);
+            let k = take(p.corrections.len()).min(p.corrections.len());
+            let mut out: Vec<usize> = idx[..k].to_vec();
+            out.sort_unstable_by(|a, b| b.cmp(a));
+            for i in out {
+                rest.count_correction(p.corrections.remove(i));
+            }
+        }
     }
-    let best = gzip(&payload_json(&records[..lo]));
-    (Payload { schema: SCHEMA.into(), records: records[..lo].to_vec() }, best, lo)
+    (p, rest)
 }
 
-/// Exactly what the next send would post.
-pub fn preview(dir: &Path) -> (Payload, usize) {
-    let (p, z, _) = batch(&queued(dir));
-    (p, z.len())
+/// A random batch id: the receiver drops a batch it already stored (a retried send).
+fn batch_id() -> Option<String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).ok()?;
+    Some(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// What the next send would post (`batch` is set when it is sealed), its size, and the
+/// counts that wait for the send after it.
+pub fn preview(dir: &Path) -> (Payload, usize, Payload) {
+    let _g = lock();
+    let pending = read_payload(&dir.join(PENDING)).unwrap_or_else(Payload::empty);
+    match read_payload(&dir.join(SENDING)).filter(|s| s.batch.is_some()) {
+        Some(s) => {
+            let n = body(&s).len();
+            (s, n, pending)
+        }
+        None => {
+            let (next, rest) = fit(pending);
+            let n = if next.is_empty() { 0 } else { body(&next).len() };
+            (next, n, rest)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,73 +647,74 @@ pub enum Sent {
     /// Not yet: the last send was less than a week ago, or the last attempt less than a day.
     NotDue,
     Empty,
-    /// Posted and cleared this many records.
+    /// Posted and cleared this many keys.
     Sent(usize),
-    /// The receiver did not take it; the queue is kept.
+    /// The receiver did not take it; the sealed batch is kept and sent again as it is.
     Failed,
 }
 
-/// Send the queue if it is due. The caller has checked the setting; `endpoint` is
-/// [`endpoint`] in the app and a local mock server in tests.
+/// Seal the pending counts as the batch to send, unless one is already sealed. Keys that
+/// do not fit one upload stay pending.
+fn seal(dir: &Path) -> Option<Payload> {
+    if let Some(s) = read_payload(&dir.join(SENDING)).filter(|s| s.batch.is_some()) {
+        return Some(s);
+    }
+    let pending = read_payload(&dir.join(PENDING))?;
+    let (mut next, rest) = fit(pending);
+    if next.is_empty() {
+        return None;
+    }
+    next.batch = Some(batch_id()?);
+    write_json(dir, SENDING, &next).ok()?;
+    let done = if rest.is_empty() { std::fs::remove_file(dir.join(PENDING)) } else { write_json(dir, PENDING, &rest) };
+    if done.is_err() {
+        // Never counted twice: without the pending file updated, nothing is sealed.
+        let _ = std::fs::remove_file(dir.join(SENDING));
+        return None;
+    }
+    Some(next)
+}
+
+/// Send the sealed batch (sealing the pending counts first) if it is due. The caller has
+/// checked the setting; `endpoint` is [`endpoint`] in the app and a local mock in tests.
 pub fn send_due(dir: &Path, endpoint: Option<&str>, http: &dyn Http, now: u64) -> Sent {
     let Some(url) = endpoint else { return Sent::NoEndpoint };
-    let records = {
+    let batch = {
         let _g = lock();
         let Some(mut st) = load_state(dir) else { return Sent::Empty };
         if now < st.last_sent.saturating_add(SEND_EVERY) || now < st.last_attempt.saturating_add(RETRY_EVERY) {
             return Sent::NotDue;
         }
-        // What was queued moves aside: new records go to a fresh queue meanwhile.
-        let mut all = read_lines(&dir.join(SENDING));
-        all.extend(read_lines(&dir.join(QUEUE)));
-        if all.is_empty() {
-            return Sent::Empty;
-        }
-        let lines: String = all.iter().filter_map(line).map(|l| l + "\n").collect();
-        if std::fs::write(dir.join(SENDING), lines).is_err() {
-            return Sent::Failed;
-        }
-        if let Err(e) = std::fs::remove_file(dir.join(QUEUE))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            let _ = std::fs::remove_file(dir.join(SENDING));
-            return Sent::Failed;
-        }
+        let Some(b) = seal(dir) else { return Sent::Empty };
         st.last_attempt = now;
-        if save_state(dir, st).is_err() {
+        if write_json(dir, STATE, &st).is_err() {
             return Sent::Failed;
         }
-        all
+        b
     };
-    let (_, body, n) = batch(&records);
+    let body = body(&batch);
     let no = || false;
-    let ok = n > 0
-        && http
-            .send(&Request {
-                method: Method::Post,
-                url: url.to_string(),
-                headers: vec![("Content-Type", Header::Plain("application/json")), ("Content-Encoding", Header::Plain("gzip"))],
-                body: &body,
-                max_response: 4096,
-                cancelled: &no,
-            })
-            .is_ok_and(|r| (200..300).contains(&r.status));
+    let ok = http
+        .send(&Request {
+            method: Method::Post,
+            url: url.to_string(),
+            headers: vec![("Content-Type", Header::Plain("application/json")), ("Content-Encoding", Header::Plain("gzip"))],
+            body: &body,
+            max_response: 4096,
+            cancelled: &no,
+        })
+        .is_ok_and(|r| (200..300).contains(&r.status));
+    if !ok {
+        return Sent::Failed;
+    }
     let _g = lock();
-    // Switched off (or deleted) while sending: nothing is put back.
-    if !dir.join(SENDING).exists() {
-        return if ok { Sent::Sent(n) } else { Sent::Failed };
-    }
-    let mut keep: Vec<Record> = if ok { records[n..].to_vec() } else { records };
-    keep.extend(read_lines(&dir.join(QUEUE)));
-    let _ = write_queue(dir, &keep);
-    let _ = std::fs::remove_file(dir.join(SENDING));
-    if ok {
+    // The same batch only: switched off (deleted) meanwhile, nothing is recreated.
+    if read_payload(&dir.join(SENDING)).is_some_and(|s| s.batch == batch.batch) {
+        let _ = std::fs::remove_file(dir.join(SENDING));
         let st = load_state(dir).unwrap_or_default();
-        let _ = save_state(dir, SendState { last_sent: now, ..st });
-        Sent::Sent(n)
-    } else {
-        Sent::Failed
+        let _ = write_json(dir, STATE, &SendState { last_sent: now, ..st });
     }
+    Sent::Sent(batch.corrections.len() + batch.confusions.len())
 }
 
 /// `<data>\improve`.
@@ -591,9 +758,16 @@ mod tests {
         d.flags.push(f);
     }
 
-    /// The values left once keys and allowlisted enum values are taken out.
+    fn money(m: &str) -> Value {
+        Value::Money { minor: m.into(), scale: 2 }
+    }
+
+    /// The values left once keys, allowlisted enum values, the version and counts are taken
+    /// out; every key is checked against the allowlist on the way.
     fn free_text(v: &serde_json::Value) -> String {
-        const KEYS: [&str; 9] = ["schema", "app", "readers", "script", "kind", "pairs", "layout", "cols", "pages"];
+        const TOP: [&str; 3] = ["schema", "corrections", "confusions"];
+        const CORR: [&str; 8] = ["app", "readers", "script", "kind", "layout", "cols", "pages", "n"];
+        const CONF: [&str; 7] = ["app", "readers", "script", "kind", "read", "fixed", "n"];
         const ENUMS: [&str; 22] = [
             "arabic-indic",
             "western",
@@ -619,27 +793,36 @@ mod tests {
             "21+",
         ];
         let o = v.as_object().unwrap();
+        assert_eq!(o.len(), TOP.len());
         for k in o.keys() {
-            assert!(KEYS.contains(&k.as_str()), "key not allowlisted: {k}");
+            assert!(TOP.contains(&k.as_str()), "key not allowlisted: {k}");
         }
-        assert_eq!(o.len(), KEYS.len());
         assert_eq!(o["schema"], SCHEMA);
-        assert_eq!(o["app"], env!("CARGO_PKG_VERSION"));
-        for k in ["script", "kind", "layout", "cols", "pages"] {
-            assert!(ENUMS.contains(&o[k].as_str().unwrap()), "{k}: {}", o[k]);
-        }
         let mut rest = String::new();
-        for r in o["readers"].as_array().unwrap() {
-            assert!(known_reader(r.as_str().unwrap()));
-        }
-        for p in o["pairs"].as_array().unwrap() {
-            let p = p.as_array().unwrap();
-            assert_eq!(p.len(), 2);
-            for c in p {
-                assert_eq!(c.as_str().unwrap().chars().count(), 1, "a pair is one character each");
-                // Each character on its own, so no two of them ever form a sequence.
-                rest.push_str(c.as_str().unwrap());
-                rest.push(' ');
+        for (list, keys) in [(&o["corrections"], &CORR[..]), (&o["confusions"], &CONF[..])] {
+            for e in list.as_array().unwrap() {
+                let e = e.as_object().unwrap();
+                assert_eq!(e.len(), keys.len());
+                for k in e.keys() {
+                    assert!(keys.contains(&k.as_str()), "key not allowlisted: {k}");
+                }
+                assert_eq!(e["app"], app().as_str());
+                assert!((1..=MAX_COUNT as u64).contains(&e["n"].as_u64().unwrap()));
+                for r in e["readers"].as_array().unwrap() {
+                    assert!(known_reader(r.as_str().unwrap()));
+                }
+                for k in ["script", "kind", "layout", "cols", "pages"] {
+                    if let Some(x) = e.get(k) {
+                        assert!(ENUMS.contains(&x.as_str().unwrap()), "{k}: {x}");
+                    }
+                }
+                for k in ["read", "fixed"] {
+                    if let Some(c) = e.get(k) {
+                        assert_eq!(c.as_str().unwrap().chars().count(), 1, "one character each");
+                        rest.push_str(c.as_str().unwrap());
+                        rest.push(' ');
+                    }
+                }
             }
         }
         rest
@@ -655,89 +838,113 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_fix_gives_an_anonymous_record() {
+    fn a_statement_fix_gives_anonymous_counts() {
         let mut d = statement();
         // ٨,٤٥٠.٠٠ read where the statement says ٣,٤٥٠.٠٠; 1,250.00 corrected to 1,750.00.
-        fix(&mut d, 0, 3, "٣,٤٥٠.٠٠", Value::Money { minor: "345000".into(), scale: 2 }, FixBy::Accepted, "f1");
-        fix(&mut d, 1, 4, "1,750.00", Value::Money { minor: "175000".into(), scale: 2 }, FixBy::User, "f2");
-        // A name and an account number edited: text tokens, pairs only.
+        fix(&mut d, 0, 3, "٣,٤٥٠.٠٠", money("345000"), FixBy::Accepted, "f1");
+        fix(&mut d, 1, 4, "1,750.00", money("175000"), FixBy::User, "f2");
+        // An account number with one digit misread: a text token, one pair.
         fix(&mut d, 1, 2, "Transfer ACME TRADING LLC acct 9921004418", Value::Text { s: "x".into() }, FixBy::User, "f3");
-        let recs = derive(&d, &["f1".into(), "f2".into(), "f3".into(), "missing".into()]);
-        assert_eq!(recs.len(), 3);
-        let r = &recs[0];
-        assert_eq!((r.script, r.kind, r.layout, r.cols, r.pages), (Script::ArabicIndic, Kind::Amount, Layout::Statement, Cols::Some, Pages::Few));
-        assert_eq!(r.pairs, vec![('٨', '٣')]);
-        assert_eq!(r.readers, vec!["text-layer".to_string()], "a reader id that is not a known reader is dropped");
-        assert_eq!((recs[1].script, recs[1].pairs.clone()), (Script::Western, vec![('2', '7')]));
-        assert_eq!((recs[2].kind, recs[2].pairs.clone()), (Kind::TextToken, vec![('7', '8')]));
-        let all = serde_json::to_string(&recs).unwrap();
+        let obs = derive(&d, &["f1".into(), "f2".into(), "f3".into(), "missing".into()]);
+        assert_eq!(obs.len(), 3);
+        let o = &obs[0];
+        assert_eq!((o.script, o.kind, o.layout, o.cols, o.pages), (Script::ArabicIndic, Kind::Amount, Layout::Statement, Cols::Some, Pages::Few));
+        assert_eq!(o.pairs, vec![('٨', '٣')]);
+        assert_eq!(o.readers, vec!["text-layer".to_string()], "a reader id that is not a known reader is dropped");
+        assert_eq!((obs[1].script, obs[1].pairs.clone()), (Script::Western, vec![('2', '7')]));
+        assert_eq!((obs[2].kind, obs[2].pairs.clone()), (Kind::TextToken, vec![('7', '8')]));
+        let mut p = Payload::empty();
+        p.count(&obs);
+        p.count(&obs);
+        assert_eq!(p.corrections.len(), 3);
+        assert!(p.corrections.iter().all(|c| c.n == 2));
+        let all = serde_json::to_string(&p).unwrap();
         for leak in ["8,450", "٨,٤٥٠", "٤٥٠", "123", "١٢٣", "9921", "4417", "ACME", "النخيل", "statement-jan", "Users", "2026", "٢٠٢٦", "345000"]
         {
             assert!(!all.contains(leak), "leaked {leak}: {all}");
         }
-        for r in &recs {
-            let v = serde_json::to_value(r).unwrap();
-            let rest = free_text(&v);
-            assert!(runs(&rest, |c| c.is_numeric()) <= 1, "{rest}");
-            assert!(runs(&rest, |c| c.is_alphabetic()) <= 1, "{rest}");
-            assert!(r.valid());
-        }
+        let rest = free_text(&serde_json::to_value(&p).unwrap());
+        assert!(runs(&rest, |c| c.is_numeric()) <= 1, "{rest}");
+        assert!(runs(&rest, |c| c.is_alphabetic()) <= 1, "{rest}");
     }
 
     #[test]
-    fn a_rewrite_is_not_a_misreading() {
-        // A whole different value: its pairs would spell it out, so there are none.
-        assert!(confusions("1,250.00", "9,876.54").is_empty());
-        assert!(confusions(&"1".repeat(65), &"7".repeat(65)).is_empty());
-        assert_eq!(confusions("٨", "٣"), vec![('٨', '٣')]);
+    fn a_different_value_gives_no_pairs() {
+        // Both account numbers, and an amount changed in four places (privacy review).
+        assert!(confusions("Transfer ACME TRADING LLC acct 9921004417", "Transfer ACME TRADING LLC acct 4400271938", true).is_empty());
+        assert!(confusions("٨,٤٥٠.٠٠", "٣,٤٩٠.٧٥", false).is_empty());
+        assert!(confusions("1,250.00", "9,876.54", false).is_empty());
+        assert!(confusions(&"1".repeat(65), &"7".repeat(65), false).is_empty());
+        // Two substitutions side by side are dropped whole, even in a small edit.
+        assert!(confusions("1,250.00", "1,370.00", false).is_empty());
+        // A different number of words is not a misreading.
+        assert!(confusions("acct 9921004417", "acct 99210 04417", true).is_empty());
+        // One small edit per word.
+        assert_eq!(confusions("acct 9921004417 ref 77", "acct 9921004418 ref 77", true), vec![('7', '8')]);
+        assert_eq!(confusions("٨", "٣", false), vec![('٨', '٣')]);
         // Insertions and deletions are not pairs; neither are characters outside the set.
-        assert!(confusions("1250", "12500").is_empty());
-        assert!(confusions("a€b", "a$b").is_empty());
-        // At most eight pairs, sorted.
-        let p = confusions("12345678901234567890", "92345678101234567891");
-        assert!(p.len() <= MAX_PAIRS && p.windows(2).all(|w| w[0] <= w[1]));
+        assert!(confusions("1250", "12500", false).is_empty());
+        assert!(confusions("a€b", "a$b", false).is_empty());
+        // At most two pairs, sorted.
+        let p = confusions("1234567890123456", "9234567810123457", false);
+        assert_eq!(p, vec![('1', '9'), ('6', '7')]);
+        assert!(p.len() == MAX_PAIRS && p.windows(2).all(|w| w[0] <= w[1]), "{p:?}");
     }
 
     #[test]
     fn nothing_for_a_kept_or_unchanged_value() {
         let mut d = statement();
-        fix(&mut d, 0, 3, "٨,٤٥٠.٠٠", Value::Money { minor: "845000".into(), scale: 2 }, FixBy::User, "f1");
+        fix(&mut d, 0, 3, "٨,٤٥٠.٠٠", money("845000"), FixBy::User, "f1");
         let mut f = Flag::new("numbers", "x").at(&model::CellRef::new("t0", "r1", "cr"));
         f.id = "f2".into();
         d.flags.push(f);
         assert!(derive(&d, &["f1".into(), "f2".into()]).is_empty());
     }
 
-    #[test]
-    fn the_queue_is_capped_and_read_back_strictly() {
-        let dir = tmp("cap");
+    fn one_obs() -> Vec<Observation> {
         let mut d = statement();
-        fix(&mut d, 0, 3, "٣,٤٥٠.٠٠", Value::Money { minor: "345000".into(), scale: 2 }, FixBy::Accepted, "f1");
-        let rec = derive(&d, &["f1".into()]).remove(0);
-        append(&dir, std::slice::from_ref(&rec), 1000).unwrap();
-        // Planted lines (unknown key, bad pair, long pair, other version) are never read back.
-        let mut planted = std::fs::OpenOptions::new().append(true).open(dir.join(QUEUE)).unwrap();
-        let mut bad = serde_json::to_value(&rec).unwrap();
-        bad["amount"] = "8450".into();
-        writeln!(planted, "{bad}").unwrap();
-        let mut bad = serde_json::to_value(&rec).unwrap();
-        bad["pairs"] = serde_json::json!([["84", "34"]]);
-        writeln!(planted, "{bad}").unwrap();
-        let mut bad = serde_json::to_value(&rec).unwrap();
-        bad["app"] = "9.9.9".into();
-        writeln!(planted, "{bad}\nnot json").unwrap();
-        drop(planted);
-        assert_eq!(queued(&dir), vec![rec.clone()]);
-        // Past the cap the oldest go first.
-        let one = line(&rec).unwrap().len() as u64 + 1;
-        let many = vec![rec.clone(); (MAX_QUEUE / one) as usize + 50];
-        append(&dir, &many, 1000).unwrap();
-        let size = std::fs::metadata(dir.join(QUEUE)).unwrap().len();
-        assert!(size <= MAX_QUEUE, "{size}");
-        assert_eq!(queued(&dir).len() as u64, MAX_QUEUE / one);
+        fix(&mut d, 0, 3, "٣,٤٥٠.٠٠", money("345000"), FixBy::Accepted, "f1");
+        derive(&d, &["f1".into()])
+    }
+
+    #[test]
+    fn counts_are_capped_checked_and_survive_an_update() {
+        let dir = tmp("cap");
+        let obs = one_obs();
+        for _ in 0..30 {
+            add(&dir, &obs, 1000).unwrap();
+        }
+        let (p, _, _) = preview(&dir);
+        assert_eq!((p.corrections.len(), p.corrections[0].n, p.confusions[0].n), (1, MAX_COUNT, MAX_COUNT), "{p:?}");
+        // Counts from an older version are kept; a newer, a malformed version or a planted
+        // key is not; a planted pair longer than one character fails the whole file.
+        let mut v = serde_json::to_value(&p).unwrap();
+        let mut old = v["corrections"][0].clone();
+        old["app"] = "0.0".into();
+        old["n"] = 3.into();
+        let mut newer = old.clone();
+        newer["app"] = "999.0".into();
+        let mut odd = old.clone();
+        odd["app"] = "0.1.0".into();
+        v["corrections"].as_array_mut().unwrap().extend([old, newer, odd]);
+        std::fs::write(dir.join(PENDING), v.to_string()).unwrap();
+        let (p2, _, _) = preview(&dir);
+        assert_eq!(p2.corrections.iter().map(|c| c.app.as_str()).collect::<Vec<_>>(), vec!["0.0", app().as_str()]);
+        v["corrections"][0]["amount"] = "8450".into();
+        std::fs::write(dir.join(PENDING), v.to_string()).unwrap();
+        assert!(preview(&dir).0.is_empty());
+        assert!(!dir.join(PENDING).exists(), "a file that is not ours is deleted");
+        // Too many keys: the map stops growing.
+        let mut many = Payload::empty();
+        for i in 0..(MAX_KEYS + 10) {
+            let c = char::from_u32('a' as u32 + (i % 26) as u32).unwrap();
+            let f = char::from_u32('A' as u32 + ((i / 26) % 26) as u32).unwrap();
+            let readers = if i / 676 == 0 { vec![] } else { vec!["text-layer".to_string()] };
+            many.count_confusion(Confusion { app: app(), readers, script: Script::Latin, kind: Kind::TextToken, read: c, fixed: f, n: 1 });
+        }
+        assert_eq!(many.confusions.len(), MAX_KEYS);
         clear(&dir).unwrap();
         assert!(!dir.exists());
-        assert!(queued(&dir).is_empty());
     }
 
     /// A loopback receiver answering `status` to every request, returning the bodies.
@@ -772,85 +979,103 @@ mod tests {
         (url, t)
     }
 
+    fn unpack(body: &[u8]) -> Payload {
+        let mut json = Vec::new();
+        flate2::read::GzDecoder::new(body).read_to_end(&mut json).unwrap();
+        serde_json::from_slice(&json).unwrap()
+    }
+
     #[test]
-    fn the_sender_posts_weekly_keeps_the_queue_on_failure_and_never_without_an_endpoint() {
+    fn the_sender_posts_weekly_and_resends_the_same_batch() {
         assert_eq!(endpoint(), None, "the app ships with no receiver");
         let dir = tmp("send");
-        let mut d = statement();
-        fix(&mut d, 0, 3, "٣,٤٥٠.٠٠", Value::Money { minor: "345000".into(), scale: 2 }, FixBy::Accepted, "f1");
-        let rec = derive(&d, &["f1".into()]).remove(0);
+        let obs = one_obs();
         let http = crate::http::Client::loopback_for_tests();
         let t0 = 1_000_000;
-        append(&dir, &[rec.clone(), rec.clone()], t0).unwrap();
+        add(&dir, &obs, t0).unwrap();
+        add(&dir, &obs, t0).unwrap();
         assert_eq!(send_due(&dir, None, &http, t0 + SEND_EVERY), Sent::NoEndpoint);
-        // The first send waits a week after the first record.
+        // The first send waits a week after the first count.
         assert_eq!(send_due(&dir, Some("http://127.0.0.1:1/x"), &http, t0 + 10), Sent::NotDue);
 
-        // A failed send keeps everything and waits a day.
+        // A failed send keeps the sealed batch; new counts wait apart from it.
         let (url, t) = mock(503, 1);
         assert_eq!(send_due(&dir, Some(&url), &http, t0 + SEND_EVERY), Sent::Failed);
-        t.join().unwrap();
-        assert_eq!(queued(&dir).len(), 2);
-        assert!(!dir.join(SENDING).exists());
+        let first = t.join().unwrap().remove(0).1;
+        let sealed = unpack(&first);
+        assert!(sealed.batch.as_deref().is_some_and(batch_ok));
+        assert_eq!(sealed.corrections[0].n, 2);
+        add(&dir, &obs, t0 + SEND_EVERY + 60).unwrap();
+        let (next, bytes, waiting) = preview(&dir);
+        assert_eq!((next.clone(), bytes), (sealed.clone(), first.len()), "the preview is the batch to be sent");
+        assert_eq!(waiting.corrections[0].n, 1);
         assert_eq!(send_due(&dir, Some(&url), &http, t0 + SEND_EVERY + 3600), Sent::NotDue, "no retry within a day");
-        // An unreachable receiver is a failure too.
-        assert_eq!(send_due(&dir, Some("http://127.0.0.1:1/x"), &http, t0 + SEND_EVERY + RETRY_EVERY), Sent::Failed);
-        assert_eq!(queued(&dir).len(), 2);
 
-        // Accepted: gzip JSON of exactly the preview, then the queue is empty.
-        let (preview_payload, preview_bytes) = preview(&dir);
+        // Interrupted or failed: the very same batch, same id, nothing merged into it.
+        assert_eq!(send_due(&dir, Some("http://127.0.0.1:1/x"), &http, t0 + SEND_EVERY + RETRY_EVERY), Sent::Failed);
         let (url, t) = mock(204, 1);
         let at = t0 + SEND_EVERY + 2 * RETRY_EVERY;
         assert_eq!(send_due(&dir, Some(&url), &http, at), Sent::Sent(2));
-        let got = t.join().unwrap();
-        let (head, body) = &got[0];
+        let (head, body) = t.join().unwrap().remove(0);
         assert!(head.starts_with("POST /v1/improve "), "{head}");
         assert!(head.contains("Content-Encoding: gzip") && head.contains("Content-Type: application/json"), "{head}");
-        assert_eq!(body.len(), preview_bytes);
-        let mut json = Vec::new();
-        flate2::read::GzDecoder::new(&body[..]).read_to_end(&mut json).unwrap();
-        let sent: Payload = serde_json::from_slice(&json).unwrap();
-        assert_eq!(sent, preview_payload);
-        assert_eq!(sent.records, vec![rec.clone(), rec.clone()]);
-        assert!(queued(&dir).is_empty());
-        // Not again within the week.
-        append(&dir, std::slice::from_ref(&rec), at).unwrap();
+        assert_eq!(body, first, "resent byte for byte");
+        assert!(!dir.join(SENDING).exists());
+        // The waiting counts go next week, under a new batch id.
         assert_eq!(send_due(&dir, Some(&url), &http, at + 2 * RETRY_EVERY), Sent::NotDue);
+        let (url, t) = mock(200, 1);
+        assert_eq!(send_due(&dir, Some(&url), &http, at + SEND_EVERY), Sent::Sent(2));
+        let later = unpack(&t.join().unwrap().remove(0).1);
+        assert_ne!(later.batch, sealed.batch);
+        assert_eq!(later.corrections[0].n, 1);
+        assert!(preview(&dir).0.is_empty());
         clear(&dir).unwrap();
-        assert_eq!(send_due(&dir, Some(&url), &http, at + 2 * SEND_EVERY), Sent::Empty);
+        assert_eq!(send_due(&dir, Some(&url), &http, at + 3 * SEND_EVERY), Sent::Empty);
         assert!(!dir.exists(), "nothing recreated after a delete");
     }
 
     #[test]
+    fn a_crash_after_sealing_resends_that_batch() {
+        let dir = tmp("crash");
+        add(&dir, &one_obs(), 0).unwrap();
+        let sealed = {
+            let _g = lock();
+            seal(&dir).unwrap()
+        };
+        assert!(!dir.join(PENDING).exists());
+        let http = crate::http::Client::loopback_for_tests();
+        let (url, t) = mock(204, 1);
+        assert_eq!(send_due(&dir, Some(&url), &http, SEND_EVERY), Sent::Sent(2));
+        assert_eq!(unpack(&t.join().unwrap().remove(0).1), sealed);
+        clear(&dir).unwrap();
+    }
+
+    #[test]
     fn an_upload_is_at_most_256_kib() {
-        // Records that compress poorly: every reader and pair mix.
+        // Keys that compress poorly; what does not fit stays pending.
         let chars: Vec<char> = "0123456789٠١٢٣٤٥٦٧٨٩abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".chars().collect();
+        let mut p = Payload::empty();
         let mut s = 12345u32;
         let mut next = || {
             s = s.wrapping_mul(1103515245).wrapping_add(12345);
             chars[(s >> 8) as usize % chars.len()]
         };
-        let recs: Vec<Record> = (0..20000)
-            .map(|_| {
-                let mut pairs: Vec<(char, char)> = (0..MAX_PAIRS).map(|_| (next(), next())).filter(|(a, b)| a != b).collect();
-                pairs.sort_unstable();
-                Record {
-                    schema: SCHEMA.into(),
-                    app: env!("CARGO_PKG_VERSION").into(),
+        while p.confusions.len() < MAX_KEYS {
+            let (a, b) = (next(), next());
+            if a != b {
+                p.count_confusion(Confusion {
+                    app: app(),
                     readers: vec!["text-layer".into()],
                     script: Script::Western,
                     kind: Kind::Amount,
-                    pairs,
-                    layout: Layout::Ledger,
-                    cols: Cols::Few,
-                    pages: Pages::One,
-                }
-            })
-            .collect();
-        let (p, z, n) = batch(&recs);
-        assert!(z.len() <= MAX_UPLOAD && n > 0 && n < recs.len(), "{} bytes for {n}", z.len());
-        assert_eq!(p.records.len(), n);
-        let (_, z2, n2) = batch(&recs[..n]);
-        assert_eq!((z2.len(), n2), (z.len(), n));
+                    read: a,
+                    fixed: b,
+                    n: 1,
+                });
+            }
+        }
+        let (fits, rest) = fit(p.clone());
+        assert!(body(&fits).len() <= MAX_UPLOAD);
+        assert_eq!(fits.confusions.len() + rest.confusions.len(), p.confusions.len());
     }
 }

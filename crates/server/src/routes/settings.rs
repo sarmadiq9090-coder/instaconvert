@@ -28,8 +28,9 @@ async fn write(State(st): State<AppState>, Json(mut s): Json<Settings>) -> Resul
         st.sync_learned(s.learn_layouts);
     }
     if stats_off {
-        // Unticked: what was kept goes at once (no record can be added meanwhile, the
-        // collector checks the setting under this lock).
+        // Unticked: what was kept goes at once, and nothing derived before now is ever kept
+        // (the collector checks the setting and this generation under this lock).
+        st.improve_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = st.improve_dir();
         tokio::task::spawn_blocking(move || platform::improve::clear(&dir))
             .await

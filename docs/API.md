@@ -50,8 +50,8 @@ Each file in `crates/server/src/routes/` registers its router in `server::ROUTES
 | GET | `/report` | | text of a problem report (no document content) for fastkiwi.app/support |
 | GET | `/crashes` | | `{count, latest, support_url}` |
 | POST | `/open-exports` | | opens the export folder in Explorer |
-| GET | `/improve/preview` | | exactly what the next statistics upload would post: `{enabled, endpoint, queued, bytes, payload: {schema: "instaconvert/improve@1", records: [Record]}}`. `endpoint`: a receiver is configured (none yet: nothing is ever sent). `queued`: records kept; `payload`: the oldest that fit one upload of `bytes` (gzip). Off: `{enabled: false, endpoint, queued: 0, bytes: 0, payload: {schema, records: []}}` |
-| DELETE | `/improve/queue` | | deletes every kept record (setting on or off): 204 |
+| GET | `/improve/preview` | | exactly what the next statistics upload would post: `{enabled, endpoint, bytes, payload, waiting}`, each payload `{schema: "instaconvert/improve@1", batch?, corrections: [{app, readers, script, kind, layout, cols, pages, n}], confusions: [{app, readers, script, kind, read, fixed, n}]}`. `batch` appears once the payload is sealed for sending; `waiting`: counts for the send after it. `endpoint`: a receiver is configured (none yet: nothing is ever sent). Off: `enabled: false`, `bytes: 0`, empty payloads |
+| DELETE | `/improve/queue` | | deletes every kept count (setting on or off): 204 |
 
 Learned layouts (`learn_layouts`) are stored as JSON in `<data folder>\templates` and nowhere else:
 column roles and folded headers, direction, date order, currency and confused-character counts,
@@ -65,17 +65,23 @@ Online reading (`online_enabled`, off by default). Requests go from the parent p
 Images are fetched with the token and shown through `blob:` URLs (the CSP allows `img-src 'self' blob: data:`).
 
 "Help improve" statistics (`improve_stats`, off by default; `platform::improve`, parent process only).
-While on, a decision that changes a value (`decide` accept or edit, `user-edit`, `accept-all`)
-adds one record per changed value to `<data folder>\improve\queue.jsonl` (at most 1 MiB, oldest
-dropped). A record (`instaconvert/improve@1`) has only these keys: `schema`, `app` (version),
-`readers` (known reader ids), `script` (`arabic-indic|western|latin|arabic`), `kind`
-(`amount|date|serial|text-token`), `pairs` (at most 8 `[read, corrected]` pairs of single
-characters from digits, Arabic/Latin letters, separators and signs, sorted; none when most of the
-value changed), `layout` (`statement|ledger|invoice|table|other`), `cols` (`0|1-3|4-6|7-9|10+`) and
-`pages` (`1|2-5|6-20|21+`). Never an amount, a whole string, a name, an account number, a file
-name, a path, a time or any device or install id. Records read back from the folder are parsed
-strictly; anything else is dropped. The sender posts the queue (gzip, at most 256 KiB, HTTPS
-through `platform::http`, no redirects) at most once a week, attempts at most once a day, to a
-compiled-in receiver that ships empty, so nothing is sent yet. A failed send keeps the queue.
-Switching the setting off, or `DELETE /improve/queue`, deletes the folder; with the setting off,
-the next start deletes it too.
+While on, a decision that changes a value (`decide` accept or edit, `user-edit`, `accept-all`) is
+counted, never kept as a record, into one aggregate in `<data folder>\improve\pending.json`: two
+count maps sorted by key, `corrections` (`app` major.minor, `readers` known reader ids, `script`
+`arabic-indic|western|latin|arabic`, `kind` `amount|date|serial|text-token`, `layout`
+`statement|ledger|invoice|table|other`, `cols` `0|1-3|4-6|7-9|10+`, `pages` `1|2-5|6-20|21+`) and
+`confusions` (`app`, `readers`, `script`, `kind`, `read` and `fixed`: single characters from digits,
+Arabic/Latin letters, separators and signs). Each count is at most 20 and each map at most 1024 keys.
+Pairs come only from a small misreading: at most 2 isolated single-character substitutions per value,
+an edit distance of at most a quarter of the length (per word for text), never two substitutions side
+by side. Never an amount, a whole string, a name, an account number, a file name, a path, a time or
+any device or install id. Files read back from the folder are parsed strictly; a file that fails is
+deleted. The sender seals the aggregate with a random batch id into `sending.json` and posts it (gzip,
+at most 256 KiB, HTTPS through `platform::http`, no redirects) at most once a week, attempts at most
+once a day, to a compiled-in receiver that ships empty, so nothing is sent yet. A failed or interrupted
+send posts the same batch (same id) again; new counts wait in `pending.json`. Switching the setting
+off, or `DELETE /improve/queue`, deletes the folder, and nothing derived before the switch is kept
+after it; with the setting off, the next start deletes it too.
+
+Settings files saved before 2026-11-10 hold `learn_layouts: false` and keep it (there are no
+released users yet, so there is no migration).

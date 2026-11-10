@@ -1,6 +1,7 @@
 //! "Help improve" (`improve_stats`): off by default and nothing collected while off; on,
-//! a decision that changes a value adds an anonymous record; unticking or the delete route
-//! removes them; the preview is exactly the next upload. Synthetic documents only.
+//! a decision that changes a value adds to anonymous counts; unticking or the delete route
+//! removes them, and nothing derived before an untick is kept after it; the preview is
+//! exactly the next upload. Synthetic documents only.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,6 +56,11 @@ async fn call(st: &server::AppState, method: &str, uri: &str, body: Option<Value
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// Corrected values counted (next upload and waiting).
+fn counted(v: &Value) -> u64 {
+    ["payload", "waiting"].iter().flat_map(|k| v[*k]["corrections"].as_array().unwrap().iter()).map(|c| c["n"].as_u64().unwrap()).sum()
+}
+
 async fn set(st: &server::AppState, key: &str, on: bool) {
     let (_, mut s) = call(st, "GET", "/api/app/settings", None).await;
     s[key] = json!(on);
@@ -99,7 +105,8 @@ async fn off_by_default_nothing_collected() {
     assert!(!st.improve_dir().exists(), "off: nothing written");
     let (code, v) = call(&st, "GET", "/api/app/improve/preview", None).await;
     assert_eq!(code, StatusCode::OK);
-    assert_eq!(v, json!({ "enabled": false, "endpoint": false, "queued": 0, "bytes": 0, "payload": { "schema": "instaconvert/improve@1", "records": [] } }));
+    let empty = json!({ "schema": "instaconvert/improve@1", "corrections": [], "confusions": [] });
+    assert_eq!(v, json!({ "enabled": false, "endpoint": false, "bytes": 0, "payload": empty, "waiting": empty }));
     // The one-time card's answer is kept on its own.
     set(&st, "improve_prompted", true).await;
     assert!(!st.settings.read().await.improve_stats);
@@ -113,12 +120,13 @@ async fn on_collects_value_changes_and_unticking_deletes_them() {
     let (code, v) = call(&st, "POST", &format!("/api/app/docs/{id}/decide"), Some(json!({ "flag": "g1", "action": "accept" }))).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     let (_, v) = call(&st, "GET", "/api/app/improve/preview", None).await;
-    assert_eq!((&v["enabled"], &v["endpoint"], &v["queued"]), (&json!(true), &json!(false), &json!(1)), "{v}");
-    let rec = &v["payload"]["records"][0];
+    assert_eq!((&v["enabled"], &v["endpoint"], counted(&v)), (&json!(true), &json!(false), 1), "{v}");
+    let app = platform::improve::app();
     assert_eq!(
-        rec,
-        &json!({ "schema": "instaconvert/improve@1", "app": env!("CARGO_PKG_VERSION"), "readers": ["text-layer"], "script": "arabic-indic",
-                 "kind": "amount", "pairs": [["٨", "٣"]], "layout": "statement", "cols": "4-6", "pages": "1" })
+        v["payload"],
+        json!({ "schema": "instaconvert/improve@1",
+                "corrections": [{ "app": app, "readers": ["text-layer"], "script": "arabic-indic", "kind": "amount", "layout": "statement", "cols": "4-6", "pages": "1", "n": 1 }],
+                "confusions": [{ "app": app, "readers": ["text-layer"], "script": "arabic-indic", "kind": "amount", "read": "٨", "fixed": "٣", "n": 1 }] })
     );
     assert!(v["bytes"].as_u64().unwrap() > 0);
 
@@ -154,8 +162,8 @@ async fn on_collects_value_changes_and_unticking_deletes_them() {
         assert_eq!(code, StatusCode::OK, "{v}");
     }
     let (_, v) = call(&st, "GET", "/api/app/improve/preview", None).await;
-    assert_eq!(v["queued"], 3, "{v}");
-    let text = std::fs::read_to_string(st.improve_dir().join("queue.jsonl")).unwrap();
+    assert_eq!(counted(&v), 3, "{v}");
+    let text = std::fs::read_to_string(st.improve_dir().join("pending.json")).unwrap();
     for leak in ["4400", "اختبار", "٨٥٠", "350", "١٢", "2026"] {
         assert!(!text.contains(leak), "leaked {leak}: {text}");
     }
@@ -175,18 +183,50 @@ async fn the_queue_can_be_deleted_and_off_at_start_removes_it() {
     set(&st, "improve_stats", true).await;
     let id = with_doc(&st).await;
     call(&st, "POST", &format!("/api/app/docs/{id}/decide"), Some(json!({ "flag": "g1", "action": "accept" }))).await;
-    assert!(st.improve_dir().join("queue.jsonl").exists());
+    assert!(st.improve_dir().join("pending.json").exists());
     let (code, _) = call(&st, "DELETE", "/api/app/improve/queue", None).await;
     assert_eq!(code, StatusCode::NO_CONTENT);
     assert!(!st.improve_dir().exists());
     let (_, v) = call(&st, "GET", "/api/app/improve/preview", None).await;
-    assert_eq!((&v["enabled"], &v["queued"]), (&json!(true), &json!(0)));
+    assert_eq!((&v["enabled"], counted(&v)), (&json!(true), 0));
 
     // A queue left in the folder while the setting is off is removed at the next start.
     let r = root("planted");
     let _ = std::fs::remove_dir_all(&r);
     std::fs::create_dir_all(r.join("improve")).unwrap();
-    std::fs::write(r.join("improve").join("queue.jsonl"), "{}\n").unwrap();
+    std::fs::write(r.join("improve").join("pending.json"), "{}").unwrap();
     let st = state_at(&r);
+    assert!(!st.improve_dir().exists());
+}
+
+#[tokio::test]
+async fn nothing_derived_before_an_untick_is_kept_after_it() {
+    let st = state("generation");
+    set(&st, "improve_stats", true).await;
+    let id = with_doc(&st).await;
+    // A decision takes its ticket, then the user unticks and ticks again before it is kept.
+    let ticket = st.improve_ticket().await;
+    assert!(ticket.is_some());
+    let obs = {
+        let docs = st.docs.lock().await;
+        let mut e = docs.get(&id).unwrap().write().await;
+        model::apply_decision(&mut e.doc, "g1", model::Decision::Accept).unwrap();
+        platform::improve::derive(&e.doc, &["g1".to_string()])
+    };
+    assert_eq!(obs.len(), 1);
+    set(&st, "improve_stats", false).await;
+    set(&st, "improve_stats", true).await;
+    st.improve_keep(ticket, obs.clone()).await;
+    assert!(!st.improve_dir().exists(), "derived before the withdrawal: never kept");
+    // A ticket taken now works.
+    let fresh = st.improve_ticket().await;
+    assert_ne!(fresh, ticket);
+    st.improve_keep(fresh, obs.clone()).await;
+    let (_, v) = call(&st, "GET", "/api/app/improve/preview", None).await;
+    assert_eq!(counted(&v), 1, "{v}");
+    // Off: no ticket at all.
+    set(&st, "improve_stats", false).await;
+    assert_eq!(st.improve_ticket().await, None);
+    st.improve_keep(fresh, obs).await;
     assert!(!st.improve_dir().exists());
 }

@@ -1,5 +1,6 @@
 -- DRAFT D1 schema for the "help improve" receiver (worker.js). Not deployed.
 -- Aggregate counts only: no row per upload, no IP, no time finer than the ISO week of receipt.
+-- Read results ONLY through the *_public views: they hide every count under 5 (k-threshold).
 
 CREATE TABLE IF NOT EXISTS corrections (
   week    TEXT NOT NULL,              -- e.g. 2026-W46 (receipt)
@@ -31,3 +32,16 @@ CREATE TABLE IF NOT EXISTS daily (
   day     TEXT PRIMARY KEY,           -- YYYY-MM-DD
   uploads INTEGER NOT NULL
 );
+
+-- Batch ids already stored (a retried upload is answered without storing it twice); deleted
+-- after 8 days. A batch id is random per upload and says nothing about the PC.
+CREATE TABLE IF NOT EXISTS batches (
+  batch TEXT PRIMARY KEY CHECK (length(batch) = 32),
+  day   TEXT NOT NULL
+);
+
+-- k-threshold: only combinations counted at least 5 times in a week are shown.
+CREATE VIEW IF NOT EXISTS corrections_public AS
+  SELECT week, app, readers, script, kind, layout, cols, pages, n FROM corrections WHERE n >= 5;
+CREATE VIEW IF NOT EXISTS confusions_public AS
+  SELECT week, app, readers, script, kind, read_char, fixed_char, n FROM confusions WHERE n >= 5;

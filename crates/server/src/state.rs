@@ -403,6 +403,9 @@ pub struct AppState {
     /// Server-sent events for the UI (`GET /api/app/events`).
     pub events: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub online: Arc<OnlineEnv>,
+    /// Bumped each time `improve_stats` is switched off: what a decision derived under an
+    /// earlier generation is never kept (`AppState::improve_ticket`).
+    pub improve_gen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AppState {
@@ -429,6 +432,7 @@ impl AppState {
             jobs: Default::default(),
             events,
             online,
+            improve_gen: Default::default(),
         };
         if learn_layouts {
             st.sync_learned(true);
