@@ -1,0 +1,305 @@
+{
+ "sources": {
+  "tatoeba/sentences_CC0.tar.bz2": {
+   "url": "https://downloads.tatoeba.org/exports/sentences_CC0.tar.bz2",
+   "licence": "CC0-1.0",
+   "sha256": "7e4251d06edd949db9e47cc360b472873da6c054af5dc4b9d2c9e06d024cd710",
+   "retrieved": "2026-11-10T11:26:46Z"
+  },
+  "commonvoice/sentence-collector.txt": {
+   "url": "https://raw.githubusercontent.com/common-voice/common-voice/release-v1.130.0/server/data/ar/sentence-collector.txt",
+   "licence": "CC0-1.0",
+   "sha256": "438817d8a0de050edfe4d1da10c7b3d9d77702db44d446f9e08e53f012f6e27e",
+   "retrieved": "2026-11-10T11:26:46Z"
+  },
+  "cldr/cldr-localenames-full-49.0.0.tgz": {
+   "url": "https://registry.npmjs.org/cldr-localenames-full/-/cldr-localenames-full-49.0.0.tgz",
+   "licence": "Unicode-3.0",
+   "sha256": "d00bafb534848f142b3645d6046be81a1094fb00e809cd2c519f5e031198ba11",
+   "retrieved": "2026-11-10T11:26:46Z"
+  },
+  "cldr/cldr-dates-full-49.0.0.tgz": {
+   "url": "https://registry.npmjs.org/cldr-dates-full/-/cldr-dates-full-49.0.0.tgz",
+   "licence": "Unicode-3.0",
+   "sha256": "3e194fae3317cfceb1548a223f849407d4f97c827015c1280ddd981eca4214a6",
+   "retrieved": "2026-11-10T11:26:47Z"
+  },
+  "cldr/cldr-numbers-full-49.0.0.tgz": {
+   "url": "https://registry.npmjs.org/cldr-numbers-full/-/cldr-numbers-full-49.0.0.tgz",
+   "licence": "Unicode-3.0",
+   "sha256": "753da9481ac5c0d0566a23ab89c3945d7e4cb1dae6f6d5a87c0329a8640e7593",
+   "retrieved": "2026-11-10T11:26:47Z"
+  },
+  "cldr/cldr-units-full-49.0.0.tgz": {
+   "url": "https://registry.npmjs.org/cldr-units-full/-/cldr-units-full-49.0.0.tgz",
+   "licence": "Unicode-3.0",
+   "sha256": "682630b8d892ed5d7aacc072d56b4f7828a6ed919741f4d0bbac2396c39eef07",
+   "retrieved": "2026-11-10T11:26:47Z"
+  },
+  "geonames/IQ.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/IQ.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "eb13f52b08c3c07597e75f7777f40d6e28039e1dd356dfa33a0acc19ff739ec1",
+   "retrieved": "2026-11-10T11:26:49Z"
+  },
+  "geonames/SA.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/SA.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "8de70b26ea0e5cafb770129bec6ad0817387e4f6cbddcad4f1ff04fb910e2f87",
+   "retrieved": "2026-11-10T11:26:50Z"
+  },
+  "geonames/AE.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/AE.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "fe6abb14e57d3830c900041a3fa0fb3cb157df4e02b71c1e9cf3e70eec3576d1",
+   "retrieved": "2026-11-10T11:26:50Z"
+  },
+  "geonames/KW.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/KW.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "e2df412faf8344b32d8f82f06dd83a8f2ecc7d213d398504c8c83539ec363da6",
+   "retrieved": "2026-11-10T11:26:51Z"
+  },
+  "geonames/QA.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/QA.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "fe8d6a2cb16dfba2a0a18e046144fce1382efb434f99b30e00441203cbf9a291",
+   "retrieved": "2026-11-10T11:26:52Z"
+  },
+  "geonames/BH.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/BH.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "04c421997e21357d61a5a4c6fdccbc67a674cca6968975342fb4b04bc76a6640",
+   "retrieved": "2026-11-10T11:26:52Z"
+  },
+  "geonames/OM.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/OM.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "ea3f5e09f339b547d51597ff626c83f330451468df3bfc4615527769f9ee0921",
+   "retrieved": "2026-11-10T11:26:53Z"
+  },
+  "geonames/JO.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/JO.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "fb3f8fa3e94175ef4d4d6c6b124c327f4aece6f2d03735a4dacd9b5d5bfb4120",
+   "retrieved": "2026-11-10T11:26:54Z"
+  },
+  "geonames/SY.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/SY.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "50b81efb220157704b846ec1c69d127b0bdd6435335df8dcc9021c53dc8706f3",
+   "retrieved": "2026-11-10T11:26:55Z"
+  },
+  "geonames/LB.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/LB.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "8a785eaf5393645742f547e42439f03c457967dc6f5220189cd720dee8d3515f",
+   "retrieved": "2026-11-10T11:26:56Z"
+  },
+  "geonames/EG.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/EG.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "cc6b7eafa0c00e62af173111a7a88c994961c60ebc196635b89008ec593275b5",
+   "retrieved": "2026-11-10T11:26:57Z"
+  },
+  "geonames/YE.zip": {
+   "url": "https://download.geonames.org/export/dump/alternatenames/YE.zip",
+   "licence": "CC-BY-4.0 (GeoNames, geonames.org)",
+   "sha256": "7e64d0c8a2f1d87ec70360b2c421e96ef6c9e61167e0a0107a86a6615e47bcd4",
+   "retrieved": "2026-11-10T11:26:59Z"
+  },
+  "wikidata/occupation.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q28640 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "5653d33dbed101e4ad0a583717a53ef368fee563b83ce82e8b643af006161f16",
+   "retrieved": "2026-11-10T11:36:10Z"
+  },
+  "wikidata/disease.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q12136 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "adc2115d728e1e3d92189ebf84f2a70a079b03ebb3d2adcb04b16037afb59dea",
+   "retrieved": "2026-11-10T11:36:13Z"
+  },
+  "wikidata/medication.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q12140 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "76642331aee6d4ccde1f378f7cee25f7bfa86ea94bea5e82c6b0de733479ed8c",
+   "retrieved": "2026-11-10T11:36:16Z"
+  },
+  "wikidata/chemical_element.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q11344 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "d9ea5390499639d43e35dfcd9919437685dd14bd622fb074f34d7e917d7b6a36",
+   "retrieved": "2026-11-10T11:36:31Z"
+  },
+  "wikidata/unit.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q47574 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "f625b265c200e06e1debda2106f151067192143719dbf637689b94bebffaf1ba",
+   "retrieved": "2026-11-10T11:36:34Z"
+  },
+  "wikidata/food.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q2095 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "cbb4407d2a6c6876081aedff4e38d2311f0f93f85efb303ce59814432cc1de0c",
+   "retrieved": "2026-11-10T11:36:36Z"
+  },
+  "wikidata/academic_discipline.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q11862829 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "649c12ff03763d562bc34c15f78c5d24f914b2a34b2abf68b6093f0c465dcff5",
+   "retrieved": "2026-11-10T11:36:40Z"
+  },
+  "wikidata/tool.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q39546 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "4b8f5964529fe4e220c7dc02e8bb608a88183efc7b9f5a3de316ea299a890b16",
+   "retrieved": "2026-11-10T11:36:43Z"
+  },
+  "wikidata/building_material.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q206615 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "f370ef8a3c624c3d69796af25acc98976fb5dab08397c8b12dfedea8a6db3d9e",
+   "retrieved": "2026-11-10T11:36:45Z"
+  },
+  "wikidata/currency.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q8142 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "b596147454e0c00665652d242d63c9fb85f2f912eac8ff3aa118f1b7607050c6",
+   "retrieved": "2026-11-10T11:36:49Z"
+  },
+  "wikidata/university.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q3918 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "eb3057fb38497e781690adda40b78743903eddd3d5ad6cfcb48962918bf6fba2",
+   "retrieved": "2026-11-10T11:37:08Z"
+  },
+  "wikidata/hospital.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q16917 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 20000",
+   "licence": "CC0-1.0",
+   "sha256": "ce6e7157ea8300b4ea11de4a225b740cc906fd135e211ff66618559674151ad1",
+   "retrieved": "2026-11-10T11:37:25Z"
+  },
+  "wikidata/city.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar ?en WHERE { ?item wdt:P31 wd:Q515 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . ?item rdfs:label ?en FILTER(LANG(?en)=\"en\") } LIMIT 8000",
+   "licence": "CC0-1.0",
+   "sha256": "a832731cf7d9f6756989ed1d33dd0d0b4fb2220259ca2c3b73752bbddc61c676",
+   "retrieved": "2026-11-10T11:38:08Z"
+  },
+  "wikidata/male_given_name.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar WHERE { ?item wdt:P31 wd:Q12308941 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . } LIMIT 3000",
+   "licence": "CC0-1.0",
+   "sha256": "adad8f89261c1a4798995391acd447b4bb7dcebe9ecc68b65ee3968d33505250",
+   "retrieved": "2026-11-10T11:38:52Z"
+  },
+  "wikidata/female_given_name.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar WHERE { ?item wdt:P31 wd:Q11879590 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . } LIMIT 800",
+   "licence": "CC0-1.0",
+   "sha256": "7248af7e7f50924a177060e5fefd2aff20d8479a91ea8e7de68626653e93c722",
+   "retrieved": "2026-11-10T11:41:34Z"
+  },
+  "wikidata/family_name.json": {
+   "url": "https://query.wikidata.org/sparql",
+   "query": "SELECT ?item ?ar WHERE { ?item wdt:P31 wd:Q101352 . ?item rdfs:label ?ar FILTER(LANG(?ar)=\"ar\") . } LIMIT 3000",
+   "licence": "CC0-1.0",
+   "sha256": "571449182fbf8ddf18ba93e19f800515a9ea9f78d25d3f631bbe47fa6cfe7309",
+   "retrieved": "2026-11-10T11:42:33Z"
+  }
+ },
+ "counts": {
+  "ar_academic_discipline": 1598,
+  "ar_building_material": 24,
+  "ar_chemical_element": 118,
+  "ar_city": 3641,
+  "ar_currency": 384,
+  "ar_currency_name": 229,
+  "ar_disease": 157,
+  "ar_family_name": 2827,
+  "ar_female_given_name": 712,
+  "ar_food": 188,
+  "ar_hospital": 648,
+  "ar_male_given_name": 2537,
+  "ar_medication": 206,
+  "ar_occupation": 1909,
+  "ar_place": 150132,
+  "ar_sentence": 46081,
+  "ar_territory": 295,
+  "ar_tool": 22,
+  "ar_unit": 57,
+  "ar_unit_name": 190,
+  "ar_university": 3371,
+  "en_academic_discipline": 1590,
+  "en_building_material": 24,
+  "en_chemical_element": 118,
+  "en_city": 3607,
+  "en_currency": 385,
+  "en_currency_name": 244,
+  "en_disease": 153,
+  "en_food": 186,
+  "en_hospital": 656,
+  "en_medication": 204,
+  "en_occupation": 1988,
+  "en_sentence": 23875,
+  "en_territory": 300,
+  "en_tool": 22,
+  "en_unit": 54,
+  "en_unit_name": 203,
+  "en_university": 3367
+ },
+ "removed_for_disjointness": {
+  "ar_academic_discipline": 0,
+  "ar_building_material": 1,
+  "ar_chemical_element": 3,
+  "ar_city": 19,
+  "ar_currency": 7,
+  "ar_currency_name": 6,
+  "ar_disease": 0,
+  "ar_family_name": 2,
+  "ar_female_given_name": 1,
+  "ar_food": 7,
+  "ar_hospital": 5,
+  "ar_male_given_name": 8,
+  "ar_medication": 1,
+  "ar_occupation": 219,
+  "ar_place": 25868,
+  "ar_sentence": 1330,
+  "ar_territory": 8,
+  "ar_tool": 0,
+  "ar_unit": 0,
+  "ar_unit_name": 7,
+  "ar_university": 18,
+  "en_academic_discipline": 20,
+  "en_building_material": 1,
+  "en_chemical_element": 3,
+  "en_city": 61,
+  "en_currency": 5,
+  "en_currency_name": 5,
+  "en_disease": 4,
+  "en_food": 9,
+  "en_hospital": 8,
+  "en_medication": 3,
+  "en_occupation": 184,
+  "en_sentence": 1807,
+  "en_territory": 6,
+  "en_tool": 0,
+  "en_unit": 3,
+  "en_unit_name": 10,
+  "en_university": 54
+ },
+ "vocab_sha256": "602e57ac7c22e958def6972c5b07d38db5685c08fcd38a97b36a8c6e399ce1ac"
+}
