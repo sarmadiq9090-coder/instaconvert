@@ -31,11 +31,14 @@ deny = [
 [advisories]
 version = 2
 yanked = "deny"
-# Vulnerabilities always fail. These three are "unmaintained" notices with no safe upgrade,
+# Vulnerabilities always fail. These four are "unmaintained" notices with no safe upgrade,
 # reviewed 2026-11-08 (claude/ci-hygiene); revisit when krilla moves to harfrust/skrifa.
 ignore = [
   # gtk-rs build-time macro, Linux only (tao/wry on Linux); not in the Windows binaries.
   { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained, compile-time only, Linux GUI deps" },
+  # glib 0.18 is pinned by gtk 0.18 (gtk-rs, tao/wry on Linux only; Windows build does not link it).
+  # 0.20 needs a gtk4/gtk-rs 0.20 migration in tao/wry upstream; we never call VariantStrIter.
+  { id = "RUSTSEC-2024-0429", reason = "glib VariantStrIter unsound: Linux GUI deps only, API unused" },
   # krilla (searchable PDF writer) shapes and subsets our two bundled OFL fonts only;
   # user PDFs are read by pdfium, never by these crates.
   { id = "RUSTSEC-2026-0206", reason = "rustybuzz: unmaintained, via krilla, bundled fonts only" },
