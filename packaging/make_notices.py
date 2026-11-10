@@ -60,6 +60,8 @@ MODEL_HOLDERS = {
     "indic_crnn_v1.onnx": "FastKiwi (Sarmad), this repository (engines/indic-digits/train)",
     "libonnxruntime.so.1.23.2": "Microsoft Corporation (ONNX Runtime)",
     "onnxruntime.dll": "Microsoft Corporation (ONNX Runtime)",
+    "tessdata_best_eng.traineddata": "Tesseract contributors (tesseract-ocr/tessdata_best 4.1.0)",
+    "tessdata_best_ara.traineddata": "Tesseract contributors (tesseract-ocr/tessdata_best 4.1.0)",
 }
 OTHER = [
     ("Fluent UI System Icons", "MIT", "Microsoft Corporation", "https://github.com/microsoft/fluentui-system-icons",

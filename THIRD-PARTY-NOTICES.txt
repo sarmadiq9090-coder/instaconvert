@@ -39,6 +39,16 @@ indic_crnn_v1.onnx (indic-crnn; core)
   Source: https://github.com/sarmadiq9090-coder/instaconvert/releases/download/models-v1/indic_crnn_v1.onnx
   Licence: Apache-2.0, text [3] below
 
+tessdata_best_eng.traineddata (tessdata-best-eng; download)
+  By: Tesseract contributors (tesseract-ocr/tessdata_best 4.1.0)
+  Source: https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/eng.traineddata
+  Licence: Apache-2.0, text [3] below
+
+tessdata_best_ara.traineddata (tessdata-best-ara; download)
+  By: Tesseract contributors (tesseract-ocr/tessdata_best 4.1.0)
+  Source: https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/ara.traineddata
+  Licence: Apache-2.0, text [3] below
+
 libonnxruntime.so.1.23.2 (onnxruntime; core, linux only)
   By: Microsoft Corporation (ONNX Runtime)
   Source: https://files.pythonhosted.org/packages/ef/88/9cc25d2bafe6bc0d4d3c1db3ade98196d5b355c0b273e6a5dc09c5d5d0d5/onnxruntime-1.23.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
