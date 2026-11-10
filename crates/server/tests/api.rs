@@ -336,6 +336,10 @@ fn page_images_must_match_their_pages() {
     assert!(check_page_images(&d, &[png(41, 30)]).is_err(), "size differs from the page");
     assert!(check_page_images(&d, &[]).is_err(), "one image per page");
     assert!(check_page_images(&d, &[b"not a png".to_vec()]).is_err());
+    // A small page followed by megabytes that are not the page: refused at intake.
+    let mut long = png(40, 30);
+    long.resize(4 * 1024 * 1024, 0);
+    assert!(check_page_images(&d, &[long]).is_err(), "longer than a 40x30 page can be");
     // A header claiming a huge image: refused before decoding.
     let mut huge = png(40, 30);
     huge[16..20].copy_from_slice(&(MAX_PAGE_PX + 1).to_be_bytes());

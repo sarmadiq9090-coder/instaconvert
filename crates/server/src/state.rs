@@ -94,15 +94,16 @@ pub const DECODED_PAGES: usize = 3;
 pub const DECODED_BYTES: usize = 384 * 1024 * 1024;
 
 /// Every page image from the worker is an 8-bit grayscale PNG whose IHDR size equals its
-/// page's size and is at most [`MAX_PAGE_PX`] on each side, one per page.
+/// page's size and is at most [`MAX_PAGE_PX`] on each side, one per page, and no longer than
+/// such a page can honestly be ([`worker::page_png_fits`]).
 pub fn check_page_images(doc: &Document, pages: &[Vec<u8>]) -> Result<(), String> {
     if pages.len() != doc.pages.len() {
         return Err(format!("{} images for {} pages", pages.len(), doc.pages.len()));
     }
     for (i, (png, p)) in pages.iter().zip(&doc.pages).enumerate() {
-        match worker::gray_png_size(png) {
-            Some((w, h)) if w == p.width && h == p.height => {}
-            other => return Err(format!("page {i}: image {other:?} for a {}x{} page", p.width, p.height)),
+        if !worker::page_png_fits(png, p.width, p.height) {
+            let got = worker::gray_png_size(png);
+            return Err(format!("page {i}: image {got:?} of {} bytes for a {}x{} page", png.len(), p.width, p.height));
         }
     }
     Ok(())

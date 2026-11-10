@@ -735,10 +735,24 @@ pub fn gray_png_size(png: &[u8]) -> Option<(u32, u32)> {
     ok.then_some((w, ht))
 }
 
+/// The most bytes an honest PNG of a `width` x `height` 8-bit grayscale page takes: its raw
+/// rows (one filter byte each) plus deflate's worst case, chunk headers and some slack. A
+/// page image longer than this carries something that is not the page.
+pub fn max_page_png_len(width: u32, height: u32) -> usize {
+    let raw = (width as usize + 1).saturating_mul(height as usize);
+    raw.saturating_add(raw / 8).saturating_add(64 * 1024)
+}
+
+/// The output cap per page: `png` is the worker's format, says exactly `width` x `height`
+/// in its IHDR, and is no longer than such a page can honestly be.
+pub fn page_png_fits(png: &[u8], width: u32, height: u32) -> bool {
+    gray_png_size(png) == Some((width, height)) && png.len() <= max_page_png_len(width, height)
+}
+
 /// Decode a page image under limits: the header must say exactly `width` x `height`, and the
 /// decoder may not allocate more than that image needs.
 pub fn decode_page_png(png: &[u8], width: u32, height: u32) -> Option<image::GrayImage> {
-    if gray_png_size(png)? != (width, height) {
+    if !page_png_fits(png, width, height) {
         return None;
     }
     let mut limits = image::Limits::default();
@@ -1005,8 +1019,8 @@ pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: 
             if let Some(i) = doc.pages.iter().enumerate().position(|(i, p)| p.i != i as u32) {
                 return Err(internal(format!("page {} is out of place in the document", i + 1)));
             }
-            // Headers only: the server decodes later, under the same limits.
-            if let Some(i) = pages.iter().zip(&doc.pages).position(|(png, pg)| gray_png_size(png) != Some((pg.width, pg.height))) {
+            // Headers and lengths only: the server decodes later, under the same limits.
+            if let Some(i) = pages.iter().zip(&doc.pages).position(|(png, pg)| !page_png_fits(png, pg.width, pg.height)) {
                 return Err(internal(format!("page image {i} does not match its page")));
             }
             Ok(Output { pages, doc })
@@ -1303,6 +1317,31 @@ mod tests {
         assert_eq!(gray_png_size(b"\x89PNG\r\n\x1a\nshort"), None);
         // A header that lies about the size fails in the decoder, it does not over-allocate.
         assert!(decode_page_png(&with_header(p, 4000, 4000, 8, 0), 4000, 4000).is_none());
+    }
+
+    #[test]
+    fn a_page_image_is_no_longer_than_its_page_can_be() {
+        let p = gray_png(40, 30);
+        assert!(page_png_fits(&p, 40, 30));
+        assert!(!page_png_fits(&p, 30, 40));
+        // Noise does not compress: the bound still holds for an honest encoder.
+        let mut seed = 0x2545_f491_u32;
+        let noise = image::GrayImage::from_fn(300, 200, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            image::Luma([seed as u8])
+        });
+        let n = png(&noise);
+        assert!(n.len() > 300 * 200, "incompressible: {}", n.len());
+        assert!(page_png_fits(&n, 300, 200));
+        // A tiny page with megabytes after it: not a page image, and never decoded.
+        let mut big = p.clone();
+        big.resize(max_page_png_len(40, 30) + 1, 0);
+        assert!(!page_png_fits(&big, 40, 30));
+        assert!(decode_page_png(&big, 40, 30).is_none());
+        // The largest page's bound still fits in one frame.
+        assert!(max_page_png_len(MAX_PAGE_SIDE, MAX_PAGE_SIDE) <= MAX_FRAME);
     }
 
     #[test]
