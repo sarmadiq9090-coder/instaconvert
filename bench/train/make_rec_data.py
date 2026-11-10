@@ -22,9 +22,12 @@ SEED_BASE = {"train": 0, "calib": 1_000_000, "gate": 2_000_000, "gate_vocab": 3_
              "dev": 4_000_000, "dev_vocab": 5_000_000,  # dev: calib fonts, fresh seeds (rules v2; replaced by devf)
              # rules v3 (2026-11-06)
              "devf": 6_000_000, "devf_vocab": 6_500_000, "calibB": 7_000_000,
-             "gateB": 8_000_000, "gateB_num": 8_300_000, "gateB_vocab": 8_600_000}
+             "gateB": 8_000_000, "gateB_num": 8_300_000, "gateB_vocab": 8_600_000,
+             # arm C (2026-11-10): per-family dev slice, devf fonts, phase-3 families
+             "devf2": 6_800_000}
 FONT_POOL = {"gate_vocab": "gate", "dev": "calib", "dev_vocab": "calib", "devf": "devf", "devf_vocab": "devf",
-             "calibB": ("calib", "calibB"), "gateB": "gate", "gateB_num": "gate", "gateB_vocab": "gate"}
+             "calibB": ("calib", "calibB"), "gateB": "gate", "gateB_num": "gate", "gateB_vocab": "gate",
+             "devf2": "devf"}
 VOCAB_SPLITS = ("gate_vocab", "dev_vocab", "devf_vocab", "gateB_vocab")
 _b = sorted(SEED_BASE.values())  # rng seeds are base*7 + i*7919: bases must not collide modulo 7919
 assert len({(b * 7) % 7919 for b in _b}) == len(_b), "seed bases collide"
@@ -169,7 +172,10 @@ def random_doc(rng, lang):
 
 def check_heldout_disjoint():
     from synth import content as C
-    train_text = " ".join(" ".join(v) for k, v in vars(C).items() if k.isupper() and isinstance(v, list) and not k.startswith("HELDOUT"))
+    from synth import arm_c as A
+    lists = [v for k, v in list(vars(C).items()) + list(vars(A).items()) if k.isupper() and isinstance(v, list) and not k.startswith("HELDOUT")]
+    lists += list(A.vocab().values())  # arm C corpus vocabulary (IC_VOCAB), when set
+    train_text = " ".join(" ".join(v) for v in lists)
     train_words = set(train_text.split())
     clash = [w for w in C.HELDOUT_AR + C.HELDOUT_EN if w in train_words]
     assert not clash, f"held-out words also in training lists: {clash}"

@@ -3,7 +3,7 @@ per language: line exact, CER, WER, digit error rate (Western and Arabic-Indic s
 on the digit subsequence / digits in truth) and ECE of the line confidence (10 equal-width bins).
 Dev sets only (devf, realdev ...); never run it to tune on calibB or gateB.
 
-usage: python bench/train/metrics_v3.py MODEL.onnx DATA SPLIT [--cache DIR] [--out OUT.json]
+usage: python bench/train/metrics_v3.py MODEL.onnx DATA SPLIT [--by doc_type] [--cache DIR] [--out OUT.json]
 """
 import argparse, json, pathlib, sys
 
@@ -37,10 +37,11 @@ def ece(pairs, bins=10):
     return tot
 
 
-def metrics(rows, reads):
+def metrics(rows, reads, by=None):
     out = {}
-    for L in sorted({r["lang"] for r in rows}):
-        rs = [r for r in rows if r["lang"] == L and r["id"] in reads]
+    groups = sorted({(r["lang"], r.get(by, "")) if by else (r["lang"], "") for r in rows})
+    for L, grp in groups:
+        rs = [r for r in rows if r["lang"] == L and (not by or r.get(by, "") == grp) and r["id"] in reads]
         ce = cn = we = wn = 0
         dig = {"western": [0, 0], "indic": [0, 0]}
         pairs = []
@@ -54,7 +55,7 @@ def metrics(rows, reads):
                 if gd:
                     dig[k][0] += lev([ch for ch in p if ch in S], gd); dig[k][1] += len(gd)
             pairs.append((float(reads[r["id"]]["conf"]), p == g))
-        out[L] = {"n": len(rs), "exact": round(sum(ok for _, ok in pairs) / max(1, len(rs)), 4),
+        out[f"{L}/{grp}" if by else L] = {"n": len(rs), "exact": round(sum(ok for _, ok in pairs) / max(1, len(rs)), 4),
                   "cer": round(ce / max(1, cn), 5), "wer": round(we / max(1, wn), 5),
                   "digit_err_western": round(dig["western"][0] / dig["western"][1], 5) if dig["western"][1] else None,
                   "digit_err_indic": round(dig["indic"][0] / dig["indic"][1], 5) if dig["indic"][1] else None,
@@ -67,11 +68,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model"); ap.add_argument("data"); ap.add_argument("split")
     ap.add_argument("--cache", default="/home/user/ic-models/reads"); ap.add_argument("--out")
+    ap.add_argument("--by", help="also split by this label field, e.g. doc_type")
     a = ap.parse_args()
     if a.split.startswith(("calib", "gate")):
         sys.exit("metrics_v3 is for dev sets only")
     rows = V.load_rows(a.data, a.split)
-    res = {"model_sha256": V.sha_file(a.model), "split": a.split, "metrics": metrics(rows, V.reads_single(a.model, a.data, a.split, 4, a.cache))}
+    res = {"model_sha256": V.sha_file(a.model), "split": a.split, "metrics": metrics(rows, V.reads_single(a.model, a.data, a.split, 4, a.cache), a.by)}
     print(json.dumps(res, ensure_ascii=False, indent=1))
     if a.out:
         json.dump(res, open(a.out, "w"), ensure_ascii=False, indent=1)

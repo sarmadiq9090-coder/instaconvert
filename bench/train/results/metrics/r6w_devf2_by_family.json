@@ -1,0 +1,270 @@
+{
+ "model_sha256": "dbfdeb3c585ee98f42529328645e68e382876f96a4b7c74c0ad5428337914a8f",
+ "split": "devf2",
+ "metrics": {
+  "ar/academic": {
+   "n": 618,
+   "exact": 0.6359,
+   "cer": 0.0739,
+   "wer": 0.32718,
+   "digit_err_western": 0.00727,
+   "digit_err_indic": 0.07951,
+   "digits_western": 1376,
+   "digits_indic": 654,
+   "ece": 0.1771
+  },
+  "ar/boq": {
+   "n": 617,
+   "exact": 0.7472,
+   "cer": 0.05075,
+   "wer": 0.22917,
+   "digit_err_western": 0.00482,
+   "digit_err_indic": 0.0997,
+   "digits_western": 1869,
+   "digits_indic": 1013,
+   "ece": 0.0917
+  },
+  "ar/govform": {
+   "n": 584,
+   "exact": 0.536,
+   "cer": 0.04662,
+   "wer": 0.25839,
+   "digit_err_western": 0.01182,
+   "digit_err_indic": 0.03887,
+   "digits_western": 1015,
+   "digits_indic": 283,
+   "ece": 0.1158
+  },
+  "ar/gradesheet": {
+   "n": 586,
+   "exact": 0.6092,
+   "cer": 0.05895,
+   "wer": 0.30443,
+   "digit_err_western": 0.0086,
+   "digit_err_indic": 0.06231,
+   "digits_western": 930,
+   "digits_indic": 321,
+   "ece": 0.1694
+  },
+  "ar/invoice": {
+   "n": 604,
+   "exact": 0.793,
+   "cer": 0.03535,
+   "wer": 0.1714,
+   "digit_err_western": 0.00624,
+   "digit_err_indic": 0.0873,
+   "digits_western": 1762,
+   "digits_indic": 1008,
+   "ece": 0.0269
+  },
+  "ar/labresult": {
+   "n": 582,
+   "exact": 0.6357,
+   "cer": 0.06165,
+   "wer": 0.32713,
+   "digit_err_western": 0.00931,
+   "digit_err_indic": 0.07203,
+   "digits_western": 1503,
+   "digits_indic": 708,
+   "ece": 0.1221
+  },
+  "ar/letter": {
+   "n": 587,
+   "exact": 0.5315,
+   "cer": 0.05435,
+   "wer": 0.27512,
+   "digit_err_western": 0.02433,
+   "digit_err_indic": 0.05646,
+   "digits_western": 863,
+   "digits_indic": 673,
+   "ece": 0.1055
+  },
+  "ar/memo": {
+   "n": 598,
+   "exact": 0.6154,
+   "cer": 0.0492,
+   "wer": 0.26247,
+   "digit_err_western": 0.01415,
+   "digit_err_indic": 0.06006,
+   "digits_western": 1201,
+   "digits_indic": 666,
+   "ece": 0.0875
+  },
+  "ar/payroll": {
+   "n": 597,
+   "exact": 0.7621,
+   "cer": 0.04527,
+   "wer": 0.21714,
+   "digit_err_western": 0.00665,
+   "digit_err_indic": 0.09715,
+   "digits_western": 1954,
+   "digits_indic": 1122,
+   "ece": 0.0526
+  },
+  "ar/pricelist": {
+   "n": 621,
+   "exact": 0.6973,
+   "cer": 0.06072,
+   "wer": 0.32075,
+   "digit_err_western": 0.01034,
+   "digit_err_indic": 0.07051,
+   "digits_western": 1741,
+   "digits_indic": 851,
+   "ece": 0.1226
+  },
+  "ar/receipt": {
+   "n": 602,
+   "exact": 0.7342,
+   "cer": 0.04619,
+   "wer": 0.2123,
+   "digit_err_western": 0.00692,
+   "digit_err_indic": 0.10993,
+   "digits_western": 2024,
+   "digits_indic": 1128,
+   "ece": 0.0523
+  },
+  "ar/statement": {
+   "n": 598,
+   "exact": 0.7742,
+   "cer": 0.04251,
+   "wer": 0.20121,
+   "digit_err_western": 0.00766,
+   "digit_err_indic": 0.08214,
+   "digits_western": 1959,
+   "digits_indic": 1120,
+   "ece": 0.0576
+  },
+  "en/academic": {
+   "n": 623,
+   "exact": 0.9117,
+   "cer": 0.0128,
+   "wer": 0.06613,
+   "digit_err_western": 0.00625,
+   "digit_err_indic": null,
+   "digits_western": 2080,
+   "digits_indic": 0,
+   "ece": 0.0417
+  },
+  "en/boq": {
+   "n": 603,
+   "exact": 0.9469,
+   "cer": 0.00731,
+   "wer": 0.04394,
+   "digit_err_western": 0.00361,
+   "digit_err_indic": null,
+   "digits_western": 2773,
+   "digits_indic": 0,
+   "ece": 0.0615
+  },
+  "en/govform": {
+   "n": 587,
+   "exact": 0.9302,
+   "cer": 0.00512,
+   "wer": 0.0355,
+   "digit_err_western": 0.00517,
+   "digit_err_indic": null,
+   "digits_western": 1160,
+   "digits_indic": 0,
+   "ece": 0.1468
+  },
+  "en/gradesheet": {
+   "n": 591,
+   "exact": 0.9628,
+   "cer": 0.00443,
+   "wer": 0.0264,
+   "digit_err_western": 0.00233,
+   "digit_err_indic": null,
+   "digits_western": 1289,
+   "digits_indic": 0,
+   "ece": 0.0576
+  },
+  "en/invoice": {
+   "n": 607,
+   "exact": 0.9852,
+   "cer": 0.00187,
+   "wer": 0.00956,
+   "digit_err_western": 0.00136,
+   "digit_err_indic": null,
+   "digits_western": 2937,
+   "digits_indic": 0,
+   "ece": 0.0809
+  },
+  "en/labresult": {
+   "n": 609,
+   "exact": 0.867,
+   "cer": 0.01428,
+   "wer": 0.0892,
+   "digit_err_western": 0.00311,
+   "digit_err_indic": null,
+   "digits_western": 2249,
+   "digits_indic": 0,
+   "ece": 0.0924
+  },
+  "en/letter": {
+   "n": 609,
+   "exact": 0.9721,
+   "cer": 0.00404,
+   "wer": 0.01187,
+   "digit_err_western": 0.00315,
+   "digit_err_indic": null,
+   "digits_western": 1585,
+   "digits_indic": 0,
+   "ece": 0.2093
+  },
+  "en/memo": {
+   "n": 583,
+   "exact": 0.976,
+   "cer": 0.00142,
+   "wer": 0.01113,
+   "digit_err_western": 0.0,
+   "digit_err_indic": null,
+   "digits_western": 1446,
+   "digits_indic": 0,
+   "ece": 0.16
+  },
+  "en/payroll": {
+   "n": 616,
+   "exact": 0.9708,
+   "cer": 0.00301,
+   "wer": 0.02629,
+   "digit_err_western": 0.00123,
+   "digit_err_indic": null,
+   "digits_western": 3250,
+   "digits_indic": 0,
+   "ece": 0.0569
+  },
+  "en/pricelist": {
+   "n": 581,
+   "exact": 0.9346,
+   "cer": 0.00843,
+   "wer": 0.05388,
+   "digit_err_western": 0.00685,
+   "digit_err_indic": null,
+   "digits_western": 2335,
+   "digits_indic": 0,
+   "ece": 0.0476
+  },
+  "en/receipt": {
+   "n": 600,
+   "exact": 0.9583,
+   "cer": 0.00606,
+   "wer": 0.02909,
+   "digit_err_western": 0.00613,
+   "digit_err_indic": null,
+   "digits_western": 3100,
+   "digits_indic": 0,
+   "ece": 0.0693
+  },
+  "en/statement": {
+   "n": 597,
+   "exact": 0.9799,
+   "cer": 0.00263,
+   "wer": 0.01731,
+   "digit_err_western": 0.00153,
+   "digit_err_indic": null,
+   "digits_western": 3275,
+   "digits_indic": 0,
+   "ece": 0.0738
+  }
+ }
+}
