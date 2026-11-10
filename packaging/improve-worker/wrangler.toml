@@ -1,0 +1,24 @@
+# DRAFT template for the "help improve" receiver. Not deployed; no account id here.
+# Deploying needs the owner's approval (it receives data from users' PCs), a Cloudflare
+# account (`CLOUDFLARE_ACCOUNT_ID` / API token as GitHub secrets, never in this file), a D1
+# database created from schema.sql, and then a release that sets platform::improve::ENDPOINT
+# to https://<host>/v1/improve.
+name = "instaconvert-improve"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+# No request logs, traces or log push: the receiver keeps nothing about who sent what.
+logpush = false
+[observability]
+enabled = false
+
+[vars]
+# Uploads accepted per UTC day across all users.
+DAILY_CAP = "5000"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "instaconvert-improve"
+# Filled in at deploy time (wrangler d1 create); not committed.
+database_id = "00000000-0000-0000-0000-000000000000"

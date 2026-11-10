@@ -9,11 +9,13 @@
 //! | `signed`, `fetch`, `models`, `update` | signed manifest, resumable downloads, models, portable updater |
 //! | `http`, `keys` | online modes: requests with no redirects and capped answers; API keys under DPAPI |
 //! | `crash` | crash log + "Report a problem" |
+//! | `improve` | opt-in anonymous error statistics: records, capped queue, weekly sender (no receiver yet) |
 
 pub mod crash;
 pub mod data;
 pub mod fetch;
 pub mod http;
+pub mod improve;
 pub mod job;
 pub mod keys;
 pub mod lang;

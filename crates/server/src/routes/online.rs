@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
-use crate::routes::docs::{JobGuard, entry, recheck};
+use crate::routes::docs::{JobGuard, entry, on_blocking, recheck};
 use crate::state::{Entry, OnlinePlan};
 use crate::{AppState, ROUTES};
 
@@ -427,19 +427,27 @@ async fn handoff_answer(State(st): State<AppState>, Path((id, page)): Path<(Stri
         Err(x) => return fail(x),
     };
     let Some(e) = entry(&st, &id).await else { return not_found() };
-    let mut e = e.write().await;
-    // Only after `start`: the user saw what this means.
-    if e.doc.provider.as_deref() != Some(r.id()) {
-        return fail(OnlineError::Consent);
+    // The re-check is CPU work: off the async threads, under the document's write lock.
+    let res = on_blocking(e, move |e| {
+        // Only after `start`: the user saw what this means.
+        if e.doc.provider.as_deref() != Some(r.id()) {
+            return Err(fail(OnlineError::Consent));
+        }
+        if !e.doc.pages.iter().any(|p| p.i == page) {
+            return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "no such page" }))).into_response());
+        }
+        online::merge::apply_page(&mut e.doc, page, r.reader_id(), &reading);
+        online::merge::mark_read(&mut e.doc, r.reader_id());
+        recheck(&mut e.doc);
+        let was_held = std::mem::take(&mut e.held_for_online);
+        Ok((e.doc.clone(), was_held))
+    });
+    let (doc, was_held) = match res.await {
+        Ok(Ok(x)) => x,
+        Ok(Err(resp)) | Err(resp) => return resp,
+    };
+    if was_held {
+        crate::routes::history::record(&st, &id, &doc).await;
     }
-    if !e.doc.pages.iter().any(|p| p.i == page) {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such page" }))).into_response();
-    }
-    online::merge::apply_page(&mut e.doc, page, r.reader_id(), &reading);
-    online::merge::mark_read(&mut e.doc, r.reader_id());
-    recheck(&mut e.doc);
-    if std::mem::take(&mut e.held_for_online) {
-        crate::routes::history::record(&st, &id, &e.doc).await;
-    }
-    Json(json!({ "doc": e.doc })).into_response()
+    Json(json!({ "doc": doc })).into_response()
 }

@@ -91,6 +91,7 @@ pub fn request_exit() {
 pub async fn run(state: AppState, port: u16, port_tx: mpsc::Sender<u16>) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listener.local_addr()?.port();
+    routes::improve::spawn_sender(state.clone());
     let app = app(state, port);
     port_tx.send(port)?;
     axum::serve(listener, app).await?;

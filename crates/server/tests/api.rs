@@ -60,6 +60,23 @@ async fn with_doc(st: &server::AppState) -> String {
     id
 }
 
+/// A retried user-edit (the first finished after its request went away) records nothing new.
+#[tokio::test]
+async fn the_same_user_edit_twice_is_one_edit() {
+    let st = state("edit-twice");
+    let id = with_doc(&st).await;
+    let row = st.docs.lock().await.get(&id).unwrap().read().await.doc.tables[0].rows[0].id.clone();
+    let body = json!({ "target": format!("t0/{row}/amount"), "raw": "12.50" });
+    let (s, first) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(body.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    let (s, second) = call(&st, "POST", &format!("/api/app/docs/{id}/user-edit"), Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{second}");
+    assert_eq!(first["flag"], second["flag"]);
+    assert_eq!(first["doc"], second["doc"]);
+    let users = second["doc"]["flags"].as_array().unwrap().iter().filter(|f| f["check"] == "user").count();
+    assert_eq!(users, 1);
+}
+
 #[tokio::test]
 async fn user_edit_cells_and_fields() {
     let st = state("edit");
@@ -336,6 +353,10 @@ fn page_images_must_match_their_pages() {
     assert!(check_page_images(&d, &[png(41, 30)]).is_err(), "size differs from the page");
     assert!(check_page_images(&d, &[]).is_err(), "one image per page");
     assert!(check_page_images(&d, &[b"not a png".to_vec()]).is_err());
+    // A small page followed by megabytes that are not the page: refused at intake.
+    let mut long = png(40, 30);
+    long.resize(4 * 1024 * 1024, 0);
+    assert!(check_page_images(&d, &[long]).is_err(), "longer than a 40x30 page can be");
     // A header claiming a huge image: refused before decoding.
     let mut huge = png(40, 30);
     huge[16..20].copy_from_slice(&(MAX_PAGE_PX + 1).to_be_bytes());

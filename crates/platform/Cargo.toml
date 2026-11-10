@@ -22,6 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 minisign-verify = "0.3.0"
+getrandom.workspace = true
+# Gzip for the opt-in statistics upload (`improve`).
+flate2.workspace = true
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = [
