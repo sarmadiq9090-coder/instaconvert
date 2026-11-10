@@ -264,6 +264,22 @@ fn starts_with_any(t: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| l.starts_with(k) || l.contains(&format!(" {k}")))
 }
 
+/// Ink in `seg` that no character of the layer stands on: a word drawn as a picture or as
+/// outlines, or glyphs the file gives no Unicode for, beside text the layer has.
+fn ink_without_text(img: &GrayImage, chars: &[TextChar], seg: [u32; 4]) -> bool {
+    let [_, sy, _, sh] = seg.map(|v| v as f32);
+    let on_line: Vec<&TextChar> = chars.iter().filter(|c| !c.ch.is_whitespace() && c.bbox[1] < sy + sh && c.bbox[1] + c.bbox[3] > sy).collect();
+    word_boxes(img, seg).iter().any(|b| {
+        let [bx, _, bw, _] = b.map(|v| v as f32);
+        !on_line.iter().any(|c| c.bbox[0] <= bx + bw && c.bbox[0] + c.bbox[2] >= bx)
+    })
+}
+
+/// The digits of each number in `text`, whatever their script: "١٢٥٬٠٠٠" and "125,000" agree.
+fn number_digits(text: &str) -> Vec<String> {
+    number_tokens(text).iter().map(|t| t.chars().filter_map(numparse::digit_value).map(|(d, _)| char::from(b'0' + d)).collect()).collect()
+}
+
 /// Read one-line segments with the Text reader, cross-check their numbers and look for slips at
 /// their edges: per segment, (text, confidence), the number guard's doubt and a confirmed slip.
 /// `None` when the Text reader is missing or failed.
@@ -299,6 +315,19 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
     // a logo): it is read like a scan, never dropped as if it were blank.
     let mut texts: Vec<(String, f32)> = segs.iter().map(|b| if chars.is_empty() { (String::new(), 0.0) } else { (cell_text(chars, *b), 1.0) }).collect();
     let ocr: Vec<bool> = texts.iter().map(|t| t.0.trim().is_empty()).collect();
+    // A line the layer has text for, with ink beside it that no character stands on, is read too:
+    // a number found only in the ink puts the line in doubt. The layer's text stays.
+    let partial: Vec<usize> = if chars.is_empty() { vec![] } else { (0..segs.len()).filter(|&i| !ocr[i] && ink_without_text(img, chars, segs[i])).collect() };
+    if !partial.is_empty() {
+        let jobs: Vec<CellJob> = partial.iter().enumerate().map(|(k, &i)| CellJob { idx: k, bbox: segs[i], role: Role::Details }).collect();
+        let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
+        for (k, &i) in partial.iter().enumerate() {
+            let have = number_digits(&texts[i].0);
+            // No reader to look at the ink: the line cannot be said to be whole.
+            doubts[i].number = !r.missing.is_empty()
+                || r.by_cell.get(k).and_then(|v| v.first()).is_some_and(|x| number_digits(&x.raw).iter().any(|d| !d.is_empty() && !have.contains(d)));
+        }
+    }
     let todo: Vec<usize> = (0..segs.len()).filter(|&i| ocr[i]).collect();
     let sub: Vec<[u32; 4]> = todo.iter().map(|&i| segs[i]).collect();
     match (!todo.is_empty()).then(|| ocr_lines(page, dpi, img, &sub)).flatten() {
