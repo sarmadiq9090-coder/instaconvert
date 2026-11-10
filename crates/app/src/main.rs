@@ -78,8 +78,8 @@ fn main() -> anyhow::Result<()> {
 /// single-instance mutex (and platform::update::recover also takes the install
 /// lock, so it never touches a swap that is still running).
 #[cfg(feature = "updater")]
-fn recover_update(_mutex: &platform::single_instance::Guard) -> platform::update::Recovery {
-    platform::update::recover(&exe_dir())
+fn recover_update(mutex: &platform::single_instance::Guard) -> platform::update::Recovery {
+    platform::update::recover(&exe_dir(), mutex)
 }
 
 /// Command-line modes recover only when asked (`--after-update`, CI) and only
