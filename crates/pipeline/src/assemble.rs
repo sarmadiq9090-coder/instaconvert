@@ -115,6 +115,8 @@ struct PCell {
     bbox: [u32; 4],
     /// High accuracy: the text layer has a number here, but the page shows no ink.
     unseen: bool,
+    /// A text cell's slip at an edge, confirmed by reading it again trimmed (`spans`).
+    span: Option<crate::spans::SpanFix>,
 }
 
 struct PTable {
@@ -322,10 +324,32 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         reads,
                         bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)),
                         unseen: unseen.contains(&(ri, li)),
+                        span: None,
                     }
                 })
                 .collect();
             rows.push((RowKind::Data, cells));
+        }
+        // Text cells with a slip at an edge are read again with that edge trimmed.
+        if !text_layer {
+            let t = std::time::Instant::now();
+            let todo: Vec<(usize, usize)> = rows
+                .iter()
+                .enumerate()
+                .flat_map(|(ri, (_, cells))| cells.iter().enumerate().map(move |(li, _)| (ri, li)))
+                .filter(|&(ri, li)| matches!(roles[li], Role::Details | Role::Other) && boxes[ri + first][order[li]].is_some())
+                .collect();
+            let found: Vec<((usize, usize), crate::spans::SpanFix)> = todo
+                .par_iter()
+                .filter_map(|&(ri, li)| {
+                    let c = &rows[ri].1[li];
+                    crate::spans::reread(p.i, p.dpi, &img, c.bbox, c.reads.first()?).map(|f| ((ri, li), f))
+                })
+                .collect();
+            for ((ri, li), f) in found {
+                rows[ri].1[li].span = Some(f);
+            }
+            prof(p.i, "span re-reads", t);
         }
         // Special rows: opening (first), total / carried (last).
         let label = |cells: &Vec<PCell>| -> String {
@@ -1052,6 +1076,11 @@ impl Collected {
                             }
                             if c.unseen {
                                 unseen.push((id.clone(), k.clone()));
+                            }
+                            if let Some(f) = &c.span {
+                                let at = model::CellRef::new(&format!("t{ti}"), &id, k);
+                                let crop = CropRef { page: seg.page, bbox: c.bbox, sha256: None };
+                                flags.push(f.cell_flag(&c.raw, Some(&crop)).at(&at));
                             }
                             Cell {
                                 col: k.clone(),

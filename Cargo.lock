@@ -61,6 +61,7 @@ dependencies = [
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-text-spans",
  "check-total-row",
  "check-totals",
  "check-words",
@@ -535,6 +536,14 @@ dependencies = [
  "linkme",
  "model",
  "numparse",
+]
+
+[[package]]
+name = "check-text-spans"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
 ]
 
 [[package]]
@@ -2782,6 +2791,7 @@ dependencies = [
  "check-outliers",
  "check-serials",
  "check-subtotals",
+ "check-text-spans",
  "check-total-row",
  "check-totals",
  "engine-indic-digits",
@@ -4464,6 +4474,7 @@ dependencies = [
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-text-spans",
  "check-total-row",
  "check-totals",
  "check-words",

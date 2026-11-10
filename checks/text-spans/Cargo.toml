@@ -1,0 +1,13 @@
+[package]
+name = "check-text-spans"
+description = "OCR text-span slips: a stray glyph at a span's edge, extra characters after a token, dropped spaces in English"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+model.workspace = true
+linkme.workspace = true
+
+[lints]
+workspace = true

@@ -267,6 +267,7 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
     // Read every segment: from the text layer when present, else with the Text reader.
     let segs: Vec<[u32; 4]> = lines.iter().flat_map(|l| l.segments.iter().copied()).collect();
     let mut doubts = vec![LineDoubt::default(); segs.len()];
+    let mut slips: Vec<Option<crate::spans::SpanFix>> = vec![None; segs.len()];
     let texts: Vec<(String, f32)> = if !chars.is_empty() {
         segs.iter().map(|b| (cell_text(chars, *b), 1.0)).collect()
     } else if segs.is_empty() || model::engine(Slot::Text).is_none() {
@@ -278,6 +279,11 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
             .collect();
         doubts = guard_numbers(page, dpi, img, &segs, &reads);
+        // A slip at a line's edge is read again with that edge trimmed.
+        {
+            use rayon::prelude::*;
+            slips = segs.par_iter().zip(&reads).map(|(b, r)| crate::spans::reread(page, dpi, img, *b, r)).collect();
+        }
         reads.into_iter().map(|x| (x.raw, x.p_min)).collect()
     };
     // Content margins for alignment.
@@ -330,6 +336,9 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
                 out.flags.push(Flag::new("pipeline", "pipe_text_stamp").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
             } else if chars.is_empty() && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
                 out.flags.push(Flag::new("pipeline", "pipe_text_unclear").arg("raw", &text).crop(Some(&crop)).warn());
+            }
+            if let Some(f) = slips.get(si - 1).and_then(Option::as_ref) {
+                out.flags.push(f.line_flag(page, &text, out.words.len(), &crop));
             }
             out.words.extend(words_in(img, &text, *seg));
             raw_blocks.push((Block { page, kind, text, bbox: Some(*seg), align, table: None, crop_ref: Some(crop) }, l.x_height));
