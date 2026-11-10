@@ -93,6 +93,106 @@ pub fn runs(s: &str) -> Vec<(bool, String)> {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Bidi {
+    R,
+    L,
+    /// Digits with the signs and separators that belong to them.
+    Num,
+    Neutral,
+}
+
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
+}
+
+/// Which characters of a paragraph go in right-to-left runs (`w:rtl`), for a paragraph whose
+/// direction is `para_rtl`. A small form of the Unicode bidi rules (UAX #9 W4, W7, N1, N2):
+/// - Arabic letters, RLM and ALM are strong right-to-left; other letters and LRM strong
+///   left-to-right;
+/// - a number (digits, the `, . ٫ ٬ / :` between them, a sign right before it and `% ٪` right
+///   after it) is never right-to-left, so "-125,000" keeps its sign where it was read;
+/// - spaces and punctuation take the direction of the strong text on both sides when it
+///   agrees, else the paragraph's (a number counts as right-to-left next to Arabic, and as
+///   left-to-right after Latin text).
+pub fn rtl_chars(s: &str, para_rtl: bool) -> Vec<bool> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut k: Vec<Bidi> = cs
+        .iter()
+        .map(|&c| match c {
+            '\u{200F}' | '\u{061C}' => Bidi::R,
+            '\u{200E}' => Bidi::L,
+            c if is_digit(c) => Bidi::Num,
+            // The Arabic percent sign belongs to its number (joined below).
+            '\u{066A}' => Bidi::Neutral,
+            c if is_arabic(c) => Bidi::R,
+            c if c.is_alphabetic() => Bidi::L,
+            _ => Bidi::Neutral,
+        })
+        .collect();
+    for i in 0..cs.len() {
+        if k[i] != Bidi::Neutral {
+            continue;
+        }
+        let next_digit = cs.get(i + 1).copied().is_some_and(is_digit);
+        let prev_num = i > 0 && k[i - 1] == Bidi::Num;
+        let joins = match cs[i] {
+            ',' | '.' | '\u{066B}' | '\u{066C}' | '/' | ':' => prev_num && next_digit,
+            '-' | '+' | '\u{2212}' => next_digit,
+            '%' | '\u{066A}' => prev_num,
+            _ => false,
+        };
+        if joins {
+            k[i] = Bidi::Num;
+        }
+    }
+    // For the spaces around it a number is right-to-left, unless Latin text comes before it.
+    let mut strong = if para_rtl { Bidi::R } else { Bidi::L };
+    let infl: Vec<Bidi> = k
+        .iter()
+        .map(|&x| match x {
+            Bidi::R | Bidi::L => {
+                strong = x;
+                x
+            }
+            Bidi::Num if strong == Bidi::L => Bidi::L,
+            Bidi::Num => Bidi::R,
+            Bidi::Neutral => Bidi::Neutral,
+        })
+        .collect();
+    let edge = if para_rtl { Bidi::R } else { Bidi::L };
+    let mut out = vec![false; cs.len()];
+    let mut i = 0;
+    while i < cs.len() {
+        if k[i] != Bidi::Neutral {
+            out[i] = k[i] == Bidi::R;
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cs.len() && k[i] == Bidi::Neutral {
+            i += 1;
+        }
+        let before = start.checked_sub(1).map_or(edge, |j| infl[j]);
+        let after = infl.get(i).copied().unwrap_or(edge);
+        let r = if before == after { before == Bidi::R } else { para_rtl };
+        out[start..i].iter_mut().for_each(|x| *x = r);
+    }
+    out
+}
+
+/// Split a paragraph into (right-to-left, text) runs by [`rtl_chars`].
+pub fn bidi_runs(s: &str, para_rtl: bool) -> Vec<(bool, String)> {
+    let mut out: Vec<(bool, String)> = Vec::new();
+    for (c, r) in s.chars().zip(rtl_chars(s, para_rtl)) {
+        match out.last_mut() {
+            Some(last) if last.0 == r => last.1.push(c),
+            _ => out.push((r, c.to_string())),
+        }
+    }
+    out
+}
+
 /// What a Review row shows for a flag: (where, original as read, value used). Works for
 /// cells, fields (`field/<key>`) and words (`word/<page>/<index>`); the value used is the
 /// fix when there is one, so the original is always next to it.
@@ -249,6 +349,27 @@ mod tests {
         assert_eq!(first_strong_rtl("٥٨٩"), None, "digits are not strong");
         let r = runs("Transfer to شركة النور");
         assert_eq!(r, vec![(false, "Transfer to ".into()), (true, "شركة النور".into())]);
+    }
+
+    /// Mixed Arabic and English: each run gets its own direction, numbers are never
+    /// right-to-left, and spaces and punctuation follow the text around them.
+    #[test]
+    fn mixed_runs_by_direction() {
+        let r = |s: &str, rtl: bool| crate::bidi_runs(s, rtl);
+        assert_eq!(r("Transfer to شركة النور", false), vec![(false, "Transfer to ".into()), (true, "شركة النور".into())]);
+        // In an Arabic paragraph the spaces between Arabic and Latin words are Arabic.
+        assert_eq!(r("شركة ABC للتجارة", true), vec![(true, "شركة ".into()), (false, "ABC".into()), (true, " للتجارة".into())]);
+        // A number and its sign stay one left-to-right run; the space before it is Arabic.
+        assert_eq!(r("المبلغ -125,000 دينار", true), vec![(true, "المبلغ ".into()), (false, "-125,000".into()), (true, " دينار".into())]);
+        assert_eq!(r("بنسبة ١٥٫٥٪ فقط", true), vec![(true, "بنسبة ".into()), (false, "١٥٫٥٪".into()), (true, " فقط".into())]);
+        // Latin before a number: the spaces around it are Latin, in either paragraph.
+        assert_eq!(r("Total 500 USD", false), vec![(false, "Total 500 USD".into())]);
+        assert_eq!(r("رقم الفاتورة INV 0042 بتاريخ", true)[1], (false, "INV 0042".into()));
+        // Brackets round Latin text in Arabic take the paragraph's direction.
+        assert_eq!(r("شركة (ABC)", true), vec![(true, "شركة (".into()), (false, "ABC".into()), (true, ")".into())]);
+        // RLM and ALM are right-to-left, LRM left-to-right.
+        assert_eq!(rtl_chars("\u{200F}\u{061C}\u{200E}", false), vec![true, true, false]);
+        assert!(crate::bidi_runs("", true).is_empty());
     }
 
     #[test]

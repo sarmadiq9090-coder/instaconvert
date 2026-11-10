@@ -17,14 +17,18 @@
 //!    inherits ONLY its two pipe ends (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`).
 //! 3. **stdio only**: stdin carries the request and the file bytes, stdout the
 //!    framed answer, stderr is closed. The working folder is `%SystemRoot%`.
-//! 4. **Its own window station and desktop** (`FastKiwi.InstaConvert.Worker.<pid>\Default`),
-//!    created once with a DACL for the user and the profile SID and a low
-//!    integrity label (as Chromium does for its sandboxed targets): the worker
-//!    sees none of the user's windows, clipboard or atoms, and USER32/GDI32 —
-//!    which `pdfium.dll` imports — can initialise even when the app runs on a
-//!    non-interactive window station (CI, services), where they otherwise fail
-//!    with STATUS_DLL_INIT_FAILED (0xC0000142). If it cannot be created, the
-//!    worker inherits the app's desktop. (Win32k lockdown is not possible while
+//! 4. **Its own desktop** (`<our window station>\FastKiwi.InstaConvert.Worker.<random>`),
+//!    created once with a DACL for the user, the profile SID and SYSTEM and a
+//!    low integrity label (as Chromium does for its sandboxed targets), and
+//!    given to the child through `STARTUPINFO.lpDesktop`: this process never
+//!    switches station or desktop (`SetProcessWindowStation` is process-wide).
+//!    The worker sees none of the user's windows or hooks; the clipboard and
+//!    global atoms its station shares are refused by the job
+//!    (`JOB_OBJECT_UILIMIT_*`). USER32/GDI32, which `pdfium.dll` imports, can
+//!    initialise even on a non-interactive window station (CI, services), where
+//!    they otherwise fail with STATUS_DLL_INIT_FAILED (0xC0000142). If the
+//!    desktop cannot be created, no AppContainer worker starts (fails closed,
+//!    never on the user's desktop). (Win32k lockdown is not possible while
 //!    pdfium imports USER32/GDI32.)
 //!
 //! **Fallback** (documented decision): if Windows refuses the AppContainer
@@ -238,6 +242,7 @@ pub fn quote_arg(a: &str) -> String {
 #[cfg(windows)]
 mod win {
     use super::*;
+    use crate::pipe::sid_string;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
     use std::sync::OnceLock;
@@ -577,22 +582,6 @@ mod win {
             }
             let info = &*(buf.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION);
             format!("appcontainer {}", sid_string(info.TokenAppContainer).unwrap_or_default())
-        }
-    }
-
-    fn sid_string(sid: PSID) -> Option<String> {
-        unsafe {
-            let mut s: windows_sys::core::PWSTR = std::ptr::null_mut();
-            if ConvertSidToStringSidW(sid, &mut s) == 0 {
-                return None;
-            }
-            let mut n = 0;
-            while *s.add(n) != 0 {
-                n += 1;
-            }
-            let out = String::from_utf16_lossy(std::slice::from_raw_parts(s, n));
-            LocalFree(s as HLOCAL);
-            Some(out)
         }
     }
 

@@ -3,7 +3,8 @@ name = "numparse"
 description = "Strict Arabic/English number, amount and date parsing (port of InstaWords normalize.ts)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

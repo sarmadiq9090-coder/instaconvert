@@ -3,7 +3,8 @@ name = "exporter-xlsx"
 description = "Exports the canonical document to .xlsx"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

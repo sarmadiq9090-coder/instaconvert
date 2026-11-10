@@ -3,7 +3,8 @@ name = "server"
 description = "Local HTTP server on 127.0.0.1: embedded UI, JSON API (token + Host/Origin guard)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 build = "build.rs"
 
 [dependencies]

@@ -10,6 +10,15 @@
 //! "corrected", except for the fixes the user made to its words, which are shaded like a fixed
 //! cell, with the original in the Review section. Tables no block points at follow at the end,
 //! so nothing is dropped.
+//!
+//! Text pages (`text.rs`): a paragraph is one Word paragraph (its printed lines joined, no
+//! hard breaks), headings found from the layout get Word heading styles, bullet lists are Word
+//! lists and numbered items keep their printed numbers (Word would renumber them), each
+//! paragraph is right-to-left (`w:bidi`) or not by its first strong character, and runs split
+//! by direction (`ooxml::rtl_chars`), Arabic runs tagged `w:rtl` and `w:lang w:bidi`. Tables
+//! stay Word tables. Every part is internal: styles and numbering, never fields or links.
+
+mod text;
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -17,7 +26,8 @@ use std::io::Write;
 use linkme::distributed_slice;
 use model::walk::{display_text, header, t};
 use model::{Block, BlockAlign, BlockKind, CropRef, Dir, Document, EXPORTERS, ExportOpts, Exporter, RowKind, Table, reason_text};
-use ooxml::{Line, Mark, Package, esc, first_strong_rtl, line_text, review_flags, review_texts, review_where, runs};
+use ooxml::{Line, Mark, Package, esc, first_strong_rtl, line_text, review_flags, review_texts, review_where, rtl_chars};
+use text::{Family, Para, Shape};
 
 pub struct Docx;
 
@@ -28,6 +38,9 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 const OPEN_FILL: &str = "FFE8B3";
+
+/// The language of Arabic runs (Word's default Arabic: every Arabic variant shares its proofing).
+const ARABIC_LANG: &str = "ar-SA";
 const FIXED_FILL: &str = "D9F2EF";
 
 /// Paragraph look beyond direction.
@@ -38,6 +51,28 @@ struct Style {
     jc: Option<&'static str>,
     /// Font size in half-points.
     size: Option<u32>,
+    /// Word heading style `Heading{n}`.
+    heading: Option<u8>,
+    list: Option<ListLook>,
+}
+
+/// How a list item is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListLook {
+    /// A Word bullet list (`numbering.xml` entry); the printed bullet is the list's glyph.
+    Bullet(usize),
+    /// The printed number stays in the text, with a hanging indent: Word's own numbering would
+    /// renumber "1, 2, 4" as "1, 2, 3".
+    Literal,
+}
+
+/// Font size (half-points) of heading levels 1..=3.
+fn heading_size(level: u8) -> u32 {
+    match level {
+        1 => 32,
+        2 => 28,
+        _ => 26,
+    }
 }
 
 /// One paragraph. `rtl_default` is used when the text has no strong character.
@@ -68,26 +103,62 @@ fn p_line(line: &Line, st: Style, rtl_default: bool) -> String {
 
 /// One paragraph of `parts`; `whole` is their text, which sets the direction.
 fn p_runs(whole: &str, parts: &[(String, Option<&str>)], st: Style, rtl_default: bool) -> String {
-    let rtl = first_strong_rtl(whole).unwrap_or(rtl_default);
+    // No strong character: a number ("-125,000", "28/04/2025") is a left-to-right paragraph, so
+    // its sign stays where it was read; anything else follows the document.
+    let numeric = whole.chars().any(|c| c.is_numeric());
+    let rtl = first_strong_rtl(whole).unwrap_or(rtl_default && !numeric);
     let jc = match st.jc {
         Some(j) => format!(r#"<w:jc w:val="{j}"/>"#),
         // An LTR paragraph (numbers, Latin) inside an RTL document lines up with the RTL text.
         None if !rtl && rtl_default => r#"<w:jc w:val="end"/>"#.to_string(),
         None => String::new(),
     };
-    let ppr = if rtl { format!("<w:bidi/>{jc}") } else { format!(r#"<w:bidi w:val="0"/>{jc}"#) };
+    // pPr children in schema order: pStyle, keepNext, numPr, bidi, ind, jc.
+    let mut ppr = String::new();
+    if let Some(n) = st.heading {
+        let _ = write!(ppr, r#"<w:pStyle w:val="Heading{n}"/><w:keepNext/>"#);
+    } else if st.list.is_some() {
+        ppr.push_str(r#"<w:pStyle w:val="ListParagraph"/>"#);
+    }
+    if let Some(ListLook::Bullet(id)) = st.list {
+        let _ = write!(ppr, r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{id}"/></w:numPr>"#);
+    }
+    ppr.push_str(if rtl { "<w:bidi/>" } else { r#"<w:bidi w:val="0"/>"# });
+    if st.list == Some(ListLook::Literal) {
+        ppr.push_str(r#"<w:ind w:start="720" w:hanging="360"/>"#);
+    }
+    ppr.push_str(&jc);
     let mut s = format!("<w:p><w:pPr>{ppr}</w:pPr>");
+    let all: String = parts.iter().map(|(t, _)| t.as_str()).collect();
+    let dirs = rtl_chars(&all, rtl);
+    let b = if st.bold { "<w:b/><w:bCs/>" } else { "" };
+    let sz = st.size.map(|n| format!(r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#)).unwrap_or_default();
+    let mut at = 0;
     for (text, fill) in parts {
         let shd = fill.map(|f| format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{f}"/>"#)).unwrap_or_default();
-        for (ar, txt) in runs(text) {
-            let b = if st.bold { "<w:b/><w:bCs/>" } else { "" };
-            let r = if ar { "<w:rtl/>" } else { "" };
-            let sz = st.size.map(|n| format!(r#"<w:sz w:val="{n}"/><w:szCs w:val="{n}"/>"#)).unwrap_or_default();
+        let mut run = |ar: bool, txt: &str| {
+            // rPr children in schema order: rFonts, b, bCs, sz, szCs, shd, rtl, lang.
+            let r = if ar { format!(r#"<w:rtl/><w:lang w:bidi="{ARABIC_LANG}"/>"#) } else { String::new() };
             let _ = write!(
                 s,
                 r#"<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/>{b}{sz}{shd}{r}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
-                esc(&txt)
+                esc(txt)
             );
+        };
+        let mut cur = String::new();
+        let mut cur_rtl = false;
+        for c in text.chars() {
+            let r = dirs.get(at).copied().unwrap_or(rtl);
+            at += 1;
+            if !cur.is_empty() && r != cur_rtl {
+                run(cur_rtl, &cur);
+                cur.clear();
+            }
+            cur_rtl = r;
+            cur.push(c);
+        }
+        if !cur.is_empty() {
+            run(cur_rtl, &cur);
         }
     }
     s.push_str("</w:p>");
@@ -122,6 +193,54 @@ fn image_xml(rid: &str, id: usize, w: u64, h: u64, jc: Option<&str>, rtl: bool) 
 fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     (png.len() > 24 && &png[1..4] == b"PNG")
         .then(|| (u32::from_be_bytes([png[16], png[17], png[18], png[19]]), u32::from_be_bytes([png[20], png[21], png[22], png[23]])))
+}
+
+/// The bullet glyphs of Word lists, by `numId - 1`.
+#[derive(Default)]
+struct Numbering(Vec<char>);
+
+impl Numbering {
+    fn bullet(&mut self, glyph: char) -> usize {
+        let i = self.0.iter().position(|&g| g == glyph).unwrap_or_else(|| {
+            self.0.push(glyph);
+            self.0.len() - 1
+        });
+        i + 1
+    }
+
+    fn xml(&self) -> String {
+        let mut s = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="{W}">"#);
+        for (i, g) in self.0.iter().enumerate() {
+            let _ = write!(
+                s,
+                r#"<w:abstractNum w:abstractNumId="{i}"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="{}"/><w:lvlJc w:val="start"/><w:pPr><w:ind w:start="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/></w:rPr></w:lvl></w:abstractNum>"#,
+                esc(&g.to_string())
+            );
+        }
+        for i in 0..self.0.len() {
+            let _ = write!(s, r#"<w:num w:numId="{}"><w:abstractNumId w:val="{i}"/></w:num>"#, i + 1);
+        }
+        s.push_str("</w:numbering>");
+        s
+    }
+}
+
+/// Styles the body uses: Normal (with the Arabic language for complex-script text), headings
+/// 1–3 (outline levels, so Word's navigation pane lists them) and List Paragraph.
+fn styles_xml() -> String {
+    let mut s = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="{ARABIC_LANG}"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>"#
+    );
+    for n in 1..=3u8 {
+        let _ = write!(
+            s,
+            r#"<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="{}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr></w:style>"#,
+            n - 1,
+            sz = heading_size(n)
+        );
+    }
+    s.push_str(r#"<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="34"/><w:qFormat/><w:pPr><w:ind w:start="720"/><w:contextualSpacing/></w:pPr></w:style></w:styles>"#);
+    s
 }
 
 /// Pictures collected while writing the body (relationship id, PNG bytes).
@@ -209,9 +328,16 @@ fn jc_of(a: BlockAlign) -> Option<&'static str> {
 /// Text width of the page body (A4 minus 2 cm margins) in EMU.
 const BODY_W_EMU: u64 = 6_120_000;
 
-fn block_xml(doc: &Document, b: &Block, lines: &[Line], opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
+/// Where a block's text goes, and how it is shaped.
+struct Out<'a> {
+    media: &'a mut Media,
+    numbering: &'a mut Numbering,
+    body: &'a mut String,
+}
+
+fn block_xml(doc: &Document, b: &Block, lines: &[Line], shape: &Shape, opts: &ExportOpts<'_>, rtl_doc: bool, out: &mut Out<'_>) {
     let jc = jc_of(b.align);
-    let st = |bold: bool, size: Option<u32>, jc: Option<&'static str>| Style { bold, jc, size };
+    let st = |bold: bool, size: Option<u32>, jc: Option<&'static str>| Style { bold, jc, size, ..Default::default() };
     let style = match b.kind {
         BlockKind::Letterhead => st(true, Some(28), jc.or(Some("center"))),
         BlockKind::Heading => st(true, Some(28), jc),
@@ -231,7 +357,7 @@ fn block_xml(doc: &Document, b: &Block, lines: &[Line], opts: &ExportOpts<'_>, r
             let dpi = u64::from(doc.pages.iter().find(|p| p.i == cr.page).map_or(150, |p| p.dpi.max(1)));
             let (w, h) = (u64::from(wpx) * 914_400 / dpi, u64::from(hpx) * 914_400 / dpi);
             let img_jc = style.jc.or(if b.kind == BlockKind::Stamp { Some("center") } else { None });
-            body.push_str(&media.picture(png, w, h, BODY_W_EMU, img_jc, rtl_doc));
+            out.body.push_str(&out.media.picture(png, w, h, BODY_W_EMU, img_jc, rtl_doc));
             if b.kind != BlockKind::Signature || b.text.trim().is_empty() {
                 return;
             }
@@ -240,9 +366,40 @@ fn block_xml(doc: &Document, b: &Block, lines: &[Line], opts: &ExportOpts<'_>, r
     if b.text.is_empty() && matches!(b.kind, BlockKind::Stamp | BlockKind::Image) {
         return;
     }
-    // Each printed line is its own paragraph with the same look.
-    for line in lines {
-        body.push_str(&p_line(line, style, rtl_doc));
+    match shape {
+        Shape::Heading(level, line) => {
+            let st = Style { bold: true, size: Some(heading_size(*level)), heading: Some(*level), ..style };
+            out.body.push_str(&p_line(line, st, rtl_doc));
+        }
+        Shape::Body(paras) => {
+            for para in paras {
+                match para {
+                    Para::Text(line) => out.body.push_str(&p_line(line, style, rtl_doc)),
+                    Para::Item { family, line, marker } => {
+                        // A bullet becomes the Word list's own glyph, unless the user fixed it.
+                        let plain_marker = line.first().is_some_and(|p| p.mark == Mark::Plain && p.text.len() >= *marker && *marker > 0);
+                        let (look, line) = match family {
+                            Family::Bullet(g) if plain_marker => {
+                                let mut line = line.clone();
+                                line[0].text.drain(..*marker);
+                                if line[0].text.is_empty() {
+                                    line.remove(0);
+                                }
+                                (ListLook::Bullet(out.numbering.bullet(*g)), line)
+                            }
+                            _ => (ListLook::Literal, line.clone()),
+                        };
+                        out.body.push_str(&p_line(&line, Style { list: Some(look), ..style }, rtl_doc));
+                    }
+                }
+            }
+        }
+        // Each printed line is its own paragraph with the same look.
+        Shape::Lines => {
+            for line in lines {
+                out.body.push_str(&p_line(line, style, rtl_doc));
+            }
+        }
     }
 }
 
@@ -261,25 +418,25 @@ fn same_line(blocks: &[Block]) -> usize {
 
 /// A borderless one-row table, cells in visual order (with `bidiVisual` in Arabic the
 /// first cell is the rightmost, so cells go right-to-left there).
-fn side_by_side(doc: &Document, blocks: &[Block], lines: &[Vec<Line>], opts: &ExportOpts<'_>, rtl_doc: bool, media: &mut Media, body: &mut String) {
-    let mut order: Vec<(&Block, &Vec<Line>)> = blocks.iter().zip(lines).collect();
+fn side_by_side(doc: &Document, blocks: &[Block], lines: &[Vec<Line>], shapes: &[Shape], opts: &ExportOpts<'_>, rtl_doc: bool, out: &mut Out<'_>) {
+    let mut order: Vec<(&Block, (&Vec<Line>, &Shape))> = blocks.iter().zip(lines.iter().zip(shapes)).collect();
     order.sort_by_key(|(b, _)| b.bbox.map_or(0, |x| x[0]));
     if rtl_doc {
         order.reverse();
     }
     let bv = if rtl_doc { "<w:bidiVisual/>" } else { "" };
-    body.push_str(&format!(
+    out.body.push_str(&format!(
         r#"<w:tbl><w:tblPr>{bv}<w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="nil"/><w:start w:val="nil"/><w:bottom w:val="nil"/><w:end w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tr>"#
     ));
-    for (b, lines) in order {
+    for (b, (lines, shape)) in order {
         let mut cell = String::new();
-        block_xml(doc, b, lines, opts, rtl_doc, media, &mut cell);
+        block_xml(doc, b, lines, shape, opts, rtl_doc, &mut Out { media: out.media, numbering: out.numbering, body: &mut cell });
         if !cell.contains("<w:p>") && !cell.contains("<w:p ") {
             cell.push_str("<w:p/>");
         }
-        body.push_str(&format!("<w:tc>{cell}</w:tc>"));
+        out.body.push_str(&format!("<w:tc>{cell}</w:tc>"));
     }
-    body.push_str("</w:tr></w:tbl>");
+    out.body.push_str("</w:tr></w:tbl>");
 }
 
 pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
@@ -287,6 +444,7 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     let rtl_doc = l == model::Lang::Ar;
     let mut body = String::new();
     let mut media = Media::default();
+    let mut numbering = Numbering::default();
     if doc.blocks.is_empty() {
         if let Some(name) = &doc.source.name {
             body.push_str(&p(name, true, rtl_doc));
@@ -299,6 +457,7 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     } else {
         let mut used = std::collections::HashSet::new();
         let lines = ooxml::block_lines(doc);
+        let shapes = text::shapes(doc, &lines);
         let mut i = 0;
         while i < doc.blocks.len() {
             let b = &doc.blocks[i];
@@ -315,11 +474,12 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
             // become one borderless row, so the header keeps its shape.
             let n = same_line(&doc.blocks[i..]);
             if n >= 2 {
-                side_by_side(doc, &doc.blocks[i..i + n], &lines[i..i + n], opts, rtl_doc, &mut media, &mut body);
+                let mut out = Out { media: &mut media, numbering: &mut numbering, body: &mut body };
+                side_by_side(doc, &doc.blocks[i..i + n], &lines[i..i + n], &shapes[i..i + n], opts, rtl_doc, &mut out);
                 i += n;
                 continue;
             }
-            block_xml(doc, b, &lines[i], opts, rtl_doc, &mut media, &mut body);
+            block_xml(doc, b, &lines[i], &shapes[i], opts, rtl_doc, &mut Out { media: &mut media, numbering: &mut numbering, body: &mut body });
             i += 1;
         }
         for (ti, tb) in doc.tables.iter().enumerate().filter(|(_, t)| !used.contains(&t.id)) {
@@ -374,11 +534,23 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     let document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>{sect_bidi}</w:sectPr></w:body></w:document>"#
     );
-    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#;
+    let ct = if numbering.0.is_empty() {
+        format!("{ct}</Types>")
+    } else {
+        format!(
+            r#"{ct}<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#
+        )
+    };
     let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
     let mut doc_rels = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
     );
+    if !numbering.0.is_empty() {
+        doc_rels.push_str(
+            r#"<Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>"#,
+        );
+    }
     for (i, (rid, _)) in media.0.iter().enumerate() {
         let _ = write!(
             doc_rels,
@@ -392,6 +564,10 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, String> {
     pkg.add("_rels/.rels", rels.as_bytes())?;
     pkg.add("word/document.xml", document.as_bytes())?;
     pkg.add("word/_rels/document.xml.rels", doc_rels.as_bytes())?;
+    pkg.add("word/styles.xml", styles_xml().as_bytes())?;
+    if !numbering.0.is_empty() {
+        pkg.add("word/numbering.xml", numbering.xml().as_bytes())?;
+    }
     for (i, (_, png)) in media.0.iter().enumerate() {
         pkg.add(&format!("word/media/image{}.png", i + 1), png)?;
     }

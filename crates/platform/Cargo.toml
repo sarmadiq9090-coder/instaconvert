@@ -3,7 +3,8 @@ name = "platform"
 description = "Windows integration: data folder, single instance + file pipe, worker sandbox (AppContainer + Job), Store mode, signed manifests, downloads, updater, crash log, UI language"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 build = "build.rs"
 
 [features]

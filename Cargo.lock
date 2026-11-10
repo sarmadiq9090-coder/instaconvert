@@ -56,10 +56,12 @@ dependencies = [
  "check-numbers",
  "check-online",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-total-row",
  "check-totals",
  "check-words",
  "engine-azure",
@@ -483,6 +485,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "check-separators"
+version = "0.1.0"
+dependencies = [
+ "check-common",
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
 name = "check-serials"
 version = "0.1.0"
 dependencies = [
@@ -517,6 +529,16 @@ dependencies = [
 
 [[package]]
 name = "check-text-order"
+version = "0.1.0"
+dependencies = [
+ "check-common",
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
+name = "check-total-row"
 version = "0.1.0"
 dependencies = [
  "check-common",
@@ -2635,10 +2657,12 @@ dependencies = [
  "check-totals",
  "exporter-pdf-ocr",
  "image",
+ "krilla",
  "linkme",
  "model",
  "pdfium-render",
  "pipeline",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2750,10 +2774,15 @@ version = "0.1.0"
 dependencies = [
  "check-agreement",
  "check-balance",
+ "check-columns",
  "check-completeness",
  "check-dates",
+ "check-duplicates",
  "check-numbers",
+ "check-outliers",
  "check-serials",
+ "check-subtotals",
+ "check-total-row",
  "check-totals",
  "engine-indic-digits",
  "engine-ppocr",
@@ -4430,10 +4459,12 @@ dependencies = [
  "check-numbers",
  "check-online",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-total-row",
  "check-totals",
  "check-words",
  "engine-indic-digits",

@@ -3,7 +3,8 @@ name = "exporter-pptx"
 description = "Exports the canonical document to .pptx: one slide per table page, columns in visual order"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

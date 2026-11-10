@@ -4,7 +4,7 @@
 use linkme::distributed_slice;
 use model::walk::cells_with;
 use model::{CHECKS, Check, Document, Flag, Money, Reason, Role, Shape, table_diff};
-use numparse::{CurrencyRules, parse_amount};
+use numparse::{CurrencyRules, Sides, parse_amount_in};
 
 pub struct Totals;
 
@@ -57,7 +57,8 @@ impl Check for Totals {
                 let rules = CurrencyRules::for_code(v.column.cur.as_deref());
                 let mut seen: Vec<Money> = Vec::new();
                 for alt in v.cell.reads.iter().flat_map(|r| std::iter::once(&r.raw).chain(r.alts.iter())) {
-                    let Ok(a) = parse_amount(alt, rules) else { continue };
+                    // Read like the column (Dr/Cr by role); an unconfirmed letter is an issue: skipped.
+                    let Ok(a) = parse_amount_in(alt, rules, Sides::column(role, false)) else { continue };
                     if !a.issues.is_empty() || seen.iter().any(|s| s.same_value(a.money)) {
                         continue;
                     }
@@ -65,7 +66,7 @@ impl Check for Totals {
                         seen.push(a.money);
                         // Shown like the printed cell ("845,000" → "865,000"), not as the reader wrote it.
                         // If the cell's shape cannot carry it, the reader's own clean reading is used.
-                        let shown = numparse::format_like(model::walk::display_text(v.cell), a.money).unwrap_or_else(|| alt.to_string());
+                        let shown = numparse::format_like_in(model::walk::display_text(v.cell), a.money, role).unwrap_or_else(|| alt.to_string());
                         cands.push((v.cref(), v.cell.crop_ref.clone(), shown, a.money));
                     }
                 }
@@ -160,5 +161,44 @@ mod tests {
         };
         let f = suggestion(&["100,000", "(845,000)"], "-765,000", 1, &["-865000"], neg);
         assert_eq!(f.suggestion.as_deref(), Some("(865,000)"));
+    }
+
+    fn signed(role: Role, raws: &[&str], printed: &str) -> model::Document {
+        let rows: Vec<Vec<&str>> = raws.iter().map(|r| vec![*r]).collect();
+        let rr: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        let mut t = table("t0", Shape::TotalsOnly, &[("amount", role)], &rr);
+        let read = |s: &str, letters| parse_amount_in(s, CurrencyRules { decimals: 2 }, Sides::column(role, letters)).unwrap().money;
+        for c in t.rows.iter_mut().map(|r| &mut r.cells[0]) {
+            let m = read(&c.raw, true);
+            c.value = Some(model::Value::Money { minor: m.minor_string(), scale: m.scale });
+        }
+        let p = read(printed, false);
+        t.printed_total =
+            Some(model::PrintedTotal { raw: printed.into(), minor: Some(p.minor_string()), scale: p.scale, col: Some("amount".into()), crop_ref: None });
+        doc(vec![t])
+    }
+
+    #[test]
+    fn dr_cr_markers_sum_by_side() {
+        // A signed amount column: Cr adds, Dr subtracts.
+        let d = signed(Role::Amount, &["1,500.00 Cr", "500.00 Dr", "٢٠٠٫٠٠ دائن"], "1,200.00 Cr");
+        assert!(Totals.run(&d).is_empty());
+        assert_eq!(d.summary.state, State::Consistent);
+        // A debit column: every amount (and its total) is positive.
+        let d = signed(Role::Debit, &["500 Dr", "٢٥٠ مدين", "250"], "1,000 Dr");
+        assert!(Totals.run(&d).is_empty());
+        assert_eq!(d.summary.state, State::Consistent);
+        // Read the signed way, a debit total would not match: the side matters.
+        let d = signed(Role::Amount, &["500 Dr", "250 Dr"], "750 Cr");
+        assert_eq!(d.summary.state, State::Mismatch);
+    }
+
+    #[test]
+    fn dr_cr_alternative_reading_keeps_the_marker() {
+        let mut d = signed(Role::Debit, &["100 Dr", "350 Dr"], "400 Dr");
+        d.tables[0].rows[1].cells[0].reads = vec![Read { reader: "a".into(), raw: "350 Dr".into(), p_min: 0.6, alts: vec!["300 Cr".into(), "300 Dr".into()] }];
+        let f: Vec<_> = Totals.run(&d).into_iter().filter(|f| f.reason == "tot_suggest").collect();
+        assert_eq!(f.len(), 1, "300 Cr is the other side in a debit column: no candidate");
+        assert_eq!(f[0].suggestion.as_deref(), Some("300 Dr"));
     }
 }

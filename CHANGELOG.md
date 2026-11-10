@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Licence: InstaConvert is now proprietary; third-party notices unchanged. الرخصة: «إنستا كونفرت» أصبح برنامجًا مملوكًا، وإشعارات المكوّنات الخارجية كما هي.
 - Licence changed from MIT to Apache-2.0 (owner decision, 2026-11-04; nothing had been released yet). Added NOTICE, TRADEMARKS.md and the OFL text for the bundled fonts.
 - Workspace scaffold: canonical document `instaconvert/doc@1`, self-registering checks/exporters/engines.
 - Strict Arabic/English number and date parsers (port of InstaWords `normalize.ts`, 70 shared vectors).
