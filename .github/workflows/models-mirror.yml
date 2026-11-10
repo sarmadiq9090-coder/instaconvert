@@ -1,0 +1,34 @@
+# Mirrors the pinned third-party OCR models into this repo's `models-v1` release, so CI on the
+# private repo fetches them with the job token instead of hitting modelscope (which returned 502
+# on runners). Manual only. fetch-models verifies every sha256 before anything is uploaded.
+name: models-mirror
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: fetch the pinned models (sha256-checked; retries on upstream 5xx)
+        env:
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
+        run: |
+          for i in 1 2 3 4 5; do
+            cargo run -q --release -p models --features fetch --bin fetch-models -- core && break
+            echo "attempt $i failed; retrying in $((i*30)) s"; sleep $((i*30))
+          done
+          ls -l "$INSTACONVERT_MODELS_DIR"
+      - name: upload to the models-v1 release (replaces same-named assets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
+        run: |
+          cd "$INSTACONVERT_MODELS_DIR"
+          gh release upload models-v1 --repo "$GITHUB_REPOSITORY" --clobber indic_crnn_v1.onnx PP-OCRv6_rec_small.onnx arabic_PP-OCRv5_rec_mobile.onnx
+          gh release view models-v1 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|"\(.name) \(.size)"'
