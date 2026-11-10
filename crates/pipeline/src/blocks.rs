@@ -28,6 +28,11 @@ static TEXT_REASONS: &[model::Reason] = &[
         ar: "الأرقام المتجاورة في السطر «{raw}» قد يكون ترتيبها مختلفًا؛ قارنها بالأصل",
         en: "The numbers next to each other in the line “{raw}” may be in another order; compare them with the original",
     },
+    model::Reason {
+        key: "pipe_text_unread",
+        ar: "في الصفحة {page} سطر مكتوب لم يُقرأ؛ قارنه بالأصل",
+        en: "A written line on page {page} could not be read; compare it with the original",
+    },
 ];
 
 /// A reading of a span counts as a number from this confidence (masked reads keep the unmasked
@@ -259,33 +264,59 @@ fn starts_with_any(t: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| l.starts_with(k) || l.contains(&format!(" {k}")))
 }
 
+/// Read one-line segments with the Text reader, cross-check their numbers and look for slips at
+/// their edges: per segment, (text, confidence), the number guard's doubt and a confirmed slip.
+/// `None` when the Text reader is missing or failed.
+#[allow(clippy::type_complexity)]
+fn ocr_lines(page: u32, dpi: u32, img: &GrayImage, segs: &[[u32; 4]]) -> Option<(Vec<(String, f32)>, Vec<LineDoubt>, Vec<Option<crate::spans::SpanFix>>)> {
+    let jobs: Vec<CellJob> = segs.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
+    let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
+    if !r.missing.is_empty() {
+        return None;
+    }
+    let reads: Vec<Read> = (0..segs.len())
+        .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
+        .collect();
+    let doubts = guard_numbers(page, dpi, img, segs, &reads);
+    // A slip at a line's edge is read again with that edge trimmed.
+    let slips = {
+        use rayon::prelude::*;
+        segs.par_iter().zip(&reads).map(|(b, r)| crate::spans::reread(page, dpi, img, *b, r)).collect()
+    };
+    Some((reads.into_iter().map(|x| (x.raw, x.p_min)).collect(), doubts, slips))
+}
+
 /// Read the text outside `grids` on one page and build its blocks (without table blocks).
 pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[TextChar], grids: &[[u32; 4]]) -> PageText {
     let (lines, marks) = page_text(img, grids);
     let (w, h) = (img.width(), img.height());
     let mut out = PageText { blocks: vec![], words: vec![], fields: vec![], flags: vec![], any_text: false };
-    // Read every segment: from the text layer when present, else with the Text reader.
     let segs: Vec<[u32; 4]> = lines.iter().flat_map(|l| l.segments.iter().copied()).collect();
     let mut doubts = vec![LineDoubt::default(); segs.len()];
     let mut slips: Vec<Option<crate::spans::SpanFix>> = vec![None; segs.len()];
-    let texts: Vec<(String, f32)> = if !chars.is_empty() {
-        segs.iter().map(|b| (cell_text(chars, *b), 1.0)).collect()
-    } else if segs.is_empty() || model::engine(Slot::Text).is_none() {
-        vec![(String::new(), 0.0); segs.len()]
-    } else {
-        let jobs: Vec<CellJob> = segs.iter().enumerate().map(|(i, b)| CellJob { idx: i, bbox: *b, role: Role::Details }).collect();
-        let r = read::run(&[Slot::Text], page, dpi, img, &jobs, Digits::Western);
-        let reads: Vec<Read> = (0..segs.len())
-            .map(|i| r.by_cell.get(i).and_then(|v| v.first()).cloned().unwrap_or(Read { reader: String::new(), raw: String::new(), p_min: 0.0, alts: vec![] }))
-            .collect();
-        doubts = guard_numbers(page, dpi, img, &segs, &reads);
-        // A slip at a line's edge is read again with that edge trimmed.
-        {
-            use rayon::prelude::*;
-            slips = segs.par_iter().zip(&reads).map(|(b, r)| crate::spans::reread(page, dpi, img, *b, r)).collect();
+    // Read every segment: from the text layer when present, else with the Text reader. A line the
+    // layer has no text for still shows ink (text drawn as a picture or as outlines, a pasted scan,
+    // a logo): it is read like a scan, never dropped as if it were blank.
+    let mut texts: Vec<(String, f32)> = segs.iter().map(|b| if chars.is_empty() { (String::new(), 0.0) } else { (cell_text(chars, *b), 1.0) }).collect();
+    let ocr: Vec<bool> = texts.iter().map(|t| t.0.trim().is_empty()).collect();
+    let todo: Vec<usize> = (0..segs.len()).filter(|&i| ocr[i]).collect();
+    let sub: Vec<[u32; 4]> = todo.iter().map(|&i| segs[i]).collect();
+    match (!todo.is_empty()).then(|| ocr_lines(page, dpi, img, &sub)).flatten() {
+        Some((t, d, s)) => {
+            for (k, &i) in todo.iter().enumerate() {
+                texts[i] = t[k].clone();
+                doubts[i] = d[k];
+                slips[i] = s[k].clone();
+            }
         }
-        reads.into_iter().map(|x| (x.raw, x.p_min)).collect()
-    };
+        // No reader for them, or it failed: each line stays an open question, never a blank.
+        None => {
+            for &i in &todo {
+                let crop = CropRef { page, bbox: segs[i], sha256: None };
+                out.flags.push(Flag::new("pipeline", "pipe_text_unread").arg("page", page + 1).crop(Some(&crop)).warn());
+            }
+        }
+    }
     // Content margins for alignment.
     let (left, right) = segs.iter().fold((w, 0), |(a, b), s| (a.min(s[0]), b.max(s[0] + s[2])));
     let mid = (left + right) / 2;
@@ -334,7 +365,7 @@ pub(crate) fn page_text_blocks(page: u32, dpi: u32, img: &GrayImage, chars: &[Te
             };
             if under_stamp(&marks, *seg) {
                 out.flags.push(Flag::new("pipeline", "pipe_text_stamp").arg("raw", &text).arg("page", page + 1).crop(Some(&crop)).warn());
-            } else if chars.is_empty() && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
+            } else if ocr.get(si - 1).copied().unwrap_or(false) && p < crate::assemble::TAU_TEXT && !doubt.confirmed {
                 out.flags.push(Flag::new("pipeline", "pipe_text_unclear").arg("raw", &text).crop(Some(&crop)).warn());
             }
             if let Some(f) = slips.get(si - 1).and_then(Option::as_ref) {
