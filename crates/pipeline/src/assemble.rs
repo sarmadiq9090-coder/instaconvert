@@ -18,6 +18,11 @@ use crate::validate::{column_dmy, parse_value, revalidate};
 
 pub(crate) static REASONS: &[model::Reason] = &[
     model::Reason {
+        key: "pipe_cell_no_layer",
+        ar: "في هذه الخلية كتابة في الصفحة ليس لها نص في الملف (قد تكون صورة)، فبقيت فارغة؛ قارنها بالأصل",
+        en: "This cell shows writing on the page that has no text in the file (it may be a picture), so it was left empty; compare it with the original",
+    },
+    model::Reason {
         key: "pipe_engine_missing",
         ar: "قارئ «{slot}» غير متوفر؛ لم تُقرأ بعض الخلايا",
         en: "The “{slot}” reader is not available; some cells were not read",
@@ -216,11 +221,12 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         let t = text_of(r, c);
                         if !t.is_empty() {
                             vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }]
-                        } else if (role.is_money() || role == Role::Other) && boxes[r][c].is_some() {
+                        } else if (role.is_money() || matches!(role, Role::Other | Role::Date | Role::Serial | Role::Quantity)) && boxes[r][c].is_some() {
                             // No text there, but the page shows ink: a number drawn as a picture.
                             // Without this the cell would look like one with nothing in it. `Other`
                             // is a column with no known header and no text at all, which is what a
-                            // whole column of such numbers looks like.
+                            // whole column of such numbers looks like. Dates, serials and quantities
+                            // say so themselves (`no_layer_flags`); money is the number check's.
                             vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }]
                         } else {
                             vec![]
@@ -821,6 +827,24 @@ fn col_keys(roles: &[Role]) -> Vec<String> {
         .collect()
 }
 
+/// Dates, serials and quantities a text layer has no text for although the page shows ink there:
+/// left empty, so each is an open question (a quantity can change a total: an error).
+fn no_layer_flags(table: &Table) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    for r in &table.rows {
+        for (c, col) in r.cells.iter().zip(&table.columns) {
+            if matches!(col.role, Role::Date | Role::Serial | Role::Quantity)
+                && c.raw.trim().is_empty()
+                && c.reads.first().is_some_and(|x| x.reader == "text-layer-ink")
+            {
+                let f = Flag::new("pipeline", "pipe_cell_no_layer").at(&model::CellRef::new(&table.id, &r.id, &c.col)).crop(c.crop_ref.as_ref());
+                flags.push(if col.role == Role::Quantity { f } else { f.warn() });
+            }
+        }
+    }
+    flags
+}
+
 /// What the second reads of high accuracy found. A number in a number column can change the
 /// totals, so it is an error; one in a text column a warning. A number two OCR readers read is
 /// left to the agreement check, which skips text-layer cells and text columns.
@@ -1162,6 +1186,7 @@ impl Collected {
                     }
                 }
             }
+            flags.extend(no_layer_flags(&table));
             if opts.mode == Mode::Accurate {
                 flags.extend(second_read_flags(&table, &unseen));
             }

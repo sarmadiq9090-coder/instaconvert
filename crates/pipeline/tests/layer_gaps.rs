@@ -16,6 +16,8 @@ struct Case {
 }
 
 static CASE: Mutex<Option<Case>> = Mutex::new(None);
+/// The case is global to this binary: one test at a time.
+static ONE: Mutex<()> = Mutex::new(());
 /// Line-reader jobs, to show which lines went to it.
 static TEXT_JOBS: AtomicUsize = AtomicUsize::new(0);
 
@@ -81,13 +83,14 @@ enum Layer {
     All,
 }
 
-/// A ruled two-column table with its text in the layer, and below it one line of ink: a long
-/// word and six digit-shaped glyphs.
-fn page(layer: Layer) -> PageData {
+/// A ruled three-column table with its text in the layer and its dates also drawn on the page,
+/// and below it one line of ink: a long word and six digit-shaped glyphs. `date_gap`: the layer
+/// has no text for the second row's date.
+fn page(layer: Layer, date_gap: bool) -> PageData {
     let mut img = GrayImage::from_pixel(1240, 1754, Luma([255]));
-    let (xs, y0, rh, n) = ([100u32, 600, 1100], 100u32, 50u32, 4u32);
+    let (xs, y0, rh, n) = ([100u32, 500, 800, 1100], 100u32, 50u32, 4u32);
     for r in 0..=n {
-        rect(&mut img, xs[0], y0 + r * rh, xs[2] - xs[0] + 2, 2);
+        rect(&mut img, xs[0], y0 + r * rh, xs[3] - xs[0] + 2, 2);
     }
     for &x in &xs {
         rect(&mut img, x, y0, 2, n * rh + 2);
@@ -98,11 +101,17 @@ fn page(layer: Layer) -> PageData {
             chars.push(TextChar { ch, bbox: [x as f32 + 10.0 * i as f32, y as f32, 9.0, 18.0] });
         }
     };
-    let rows = [("Details", "Amount"), ("Rent", "1,000.00"), ("Fees", "250.50"), ("Water", "49.50")];
-    for (r, (d, a)) in rows.iter().enumerate() {
+    let rows = [("Details", "Amount", "Date"), ("Rent", "1,000.00", "03/01/2025"), ("Fees", "250.50", "15/01/2025"), ("Water", "49.50", "20/01/2025")];
+    for (r, (d, a, t)) in rows.iter().enumerate() {
         let y = y0 + r as u32 * rh + 15;
         put(xs[0] + 20, y, d);
         put(xs[1] + 20, y, a);
+        if r > 0 {
+            rect(&mut img, xs[2] + 20, y, 100, 18);
+        }
+        if !(date_gap && r == 2) {
+            put(xs[2] + 20, y, t);
+        }
     }
     rect(&mut img, LINE[0], LINE[1], 220, LINE[3]);
     for i in 0..6u32 {
@@ -124,11 +133,15 @@ fn page(layer: Layer) -> PageData {
     PageData { i: 0, dpi: 150, image: img, chars }
 }
 
-fn run(case: Case, layer: Layer) -> Document {
+fn run_page(case: Case, layer: Layer, date_gap: bool) -> Document {
     *CASE.lock().expect("case") = Some(case);
     TEXT_JOBS.store(0, Ordering::SeqCst);
     let source = Source { sha256: "0".repeat(64), kind: SourceKind::Text, pages: 1, locked: false, name: Some("t.pdf".into()) };
-    convert(&[page(layer)], &Options { mode: Mode::Fast, source }).0
+    convert(&[page(layer, date_gap)], &Options { mode: Mode::Fast, source }).0
+}
+
+fn run(case: Case, layer: Layer) -> Document {
+    run_page(case, layer, false)
 }
 
 fn lines(d: &Document) -> Vec<&str> {
@@ -139,9 +152,9 @@ fn reasons(d: &Document) -> Vec<&str> {
     d.flags.iter().filter(|f| f.is_open()).map(|f| f.reason.as_str()).collect()
 }
 
-// One test: the case is global to this binary.
 #[test]
 fn a_line_missing_from_the_layer_is_read_or_flagged() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     // The layer has the line: no reader is asked.
     let d = run(Case { line: Some("never asked"), whole: "" }, Layer::All);
     assert_eq!(lines(&d), vec!["Total due 125,000"], "{:#?}", d.blocks);
@@ -155,7 +168,7 @@ fn a_line_missing_from_the_layer_is_read_or_flagged() {
     assert_eq!(TEXT_JOBS.load(Ordering::SeqCst), 1, "only the line the layer lacks");
     assert!(!reasons(&d).iter().any(|r| r.starts_with("pipe_text_")), "{:?}", reasons(&d));
     // The table still comes from the layer.
-    assert_eq!(d.tables[0].rows[0].cells.iter().map(|c| c.raw.as_str()).collect::<Vec<_>>(), vec!["Rent", "1,000.00"]);
+    assert_eq!(d.tables[0].rows[0].cells.iter().map(|c| c.raw.as_str()).collect::<Vec<_>>(), vec!["Rent", "1,000.00", "03/01/2025"]);
 
     // Read from the ink, its numbers get the same cross-check as a scan's.
     let d = run(Case { line: Some("Total due"), whole: "Total due 125,000" }, Layer::None);
@@ -186,7 +199,27 @@ fn a_line_missing_from_the_layer_is_read_or_flagged() {
 }
 
 #[test]
-fn reason_text_exists_in_both_languages() {
+fn a_date_the_layer_lacks_where_the_page_shows_one_is_flagged() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let d = run_page(Case { line: Some("never asked"), whole: "" }, Layer::All, true);
+    let t = &d.tables[0];
+    let date = t.columns.iter().find(|c| c.role == model::Role::Date).expect("date column").key.clone();
+    let row = &t.rows.iter().filter(|r| r.kind == model::RowKind::Data).nth(1).expect("row");
+    assert_eq!(row.cell(&date).map(|c| c.raw.as_str()), Some(""), "never a guessed value");
+    let f: Vec<&model::Flag> = d.flags.iter().filter(|f| f.is_open()).collect();
+    assert_eq!(f.iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), vec!["pipe_cell_no_layer"], "{f:#?}");
+    assert_eq!(f[0].cell.as_deref(), Some(format!("{}/{}/{date}", t.id, row.id).as_str()));
+    // With the date in the layer: nothing to say.
+    let d = run_page(Case { line: Some("never asked"), whole: "" }, Layer::All, false);
+    assert!(reasons(&d).is_empty(), "{:?}", reasons(&d));
+}
+
+#[test]
+fn reason_texts_exist_in_both_languages() {
+    for key in ["pipe_text_unread", "pipe_cell_no_layer"] {
+        let r = model::REASONS.iter().flat_map(|s| s.iter()).find(|r| r.key == key).expect(key);
+        assert!(!r.ar.is_empty() && !r.en.is_empty(), "{key}");
+    }
     let r = model::REASONS.iter().flat_map(|s| s.iter()).find(|r| r.key == "pipe_text_unread").expect("reason");
     assert!(r.ar.contains("{page}") && r.en.contains("{page}"));
 }
