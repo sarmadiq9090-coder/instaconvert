@@ -2,6 +2,7 @@
 //! 1. a stray «ا», «١», «|», «l» or «I» read at the start or the end of a span: a ruling line, a
 //!    cell border or a speck the reader took for a letter;
 //! 2. extra characters after a complete number or word: "فقط..", "Total'", "250,000ـ", "دينار ~";
+//! 3. dropped spaces in English: "Totalamount", "USD1,250.00", "Date:12/03/2025" ([`joined`]).
 //!
 //! Pure: flags with the text as it would read without the slip, never a change (only
 //! `model::apply_decision` writes a fix, and it keeps the original). On OCR'd text only: a text
@@ -10,6 +11,8 @@
 //! span the pipeline already flagged is left to it.
 //!
 //! The text analysis ([`edge_trim`]) is shared with the pipeline's re-read.
+
+pub mod joined;
 
 use linkme::distributed_slice;
 use model::{CHECKS, Cell, CellRef, Check, CropRef, Document, Flag, Reason, Role};
@@ -29,6 +32,11 @@ static REASONS: &[Reason] = &[
         key: "tsp_tail",
         ar: "بعد «{core}» في «{raw}» رموز زائدة «{tail}» لا تُكتب هكذا؛ قارنه بالأصل",
         en: "“{raw}” has extra characters “{tail}” after “{core}” that are not written that way; compare it with the original",
+    },
+    Reason {
+        key: "tsp_joined",
+        ar: "قد تكون مسافات سقطت عند القراءة في «{raw}»، ولعله «{alt}»؛ قارنه بالأصل",
+        en: "Spaces may have been lost in reading “{raw}”; it may be “{alt}”; compare it with the original",
     },
 ];
 
@@ -273,6 +281,11 @@ fn flag(t: &Trim, raw: &str) -> Flag {
     if t.suggest { f.suggest(t.rest.clone()).arg("suggestion_text", &t.rest) } else { f }
 }
 
+/// Spaces put back: the text as it would read with them is the suggestion.
+fn joined_flag(raw: &str, alt: &str) -> Flag {
+    Flag::new("text-spans", "tsp_joined").arg("raw", raw).arg("alt", alt).suggest(alt).arg("suggestion_text", alt).warn()
+}
+
 impl Check for TextSpans {
     fn id(&self) -> &'static str {
         "text-spans"
@@ -292,6 +305,9 @@ impl Check for TextSpans {
                     }
                     if let Some(tr) = text_only(&cell.raw) {
                         out.push(flag(&tr, &cell.raw).at(&cref).crop(cell.crop_ref.as_ref()));
+                    }
+                    if let Some(alt) = joined::split_text(&cell.raw) {
+                        out.push(joined_flag(&cell.raw, &alt).at(&cref).crop(cell.crop_ref.as_ref()));
                     }
                 }
             }
@@ -320,6 +336,9 @@ impl Check for TextSpans {
                 } else if let Some(tr) = tail(&w.text).filter(|t| !t.core.is_empty() && t.rest == t.core) {
                     // Glued to this word (a tail that is a word of its own has nothing to suggest).
                     out.push(flag(&tr, &w.text).on_table(&tref).crop(Some(&crop)));
+                }
+                if let Some(alt) = joined::split_joined(&w.text) {
+                    out.push(joined_flag(&w.text, &alt).on_table(&tref).crop(Some(&crop)));
                 }
             }
         }
