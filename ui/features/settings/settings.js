@@ -88,7 +88,7 @@ async function render() {
         layouts ? h("small", {}, t("se_learn_n", { n: n(layouts.items.length) })) : null,
         layouts && layouts.items.length ? h("button", { class: "btn subtle sm", onclick: forgetLayouts }, t("se_learn_forget")) : null,
         sw("learn_layouts", s.learn_layouts)))),
-    online,
+    ...(online ? [online] : []),
     h("section", { class: "se-card" },
       row(t("se_keys"), null, h("button", { class: "btn", onclick: () => showShortcuts() }, h("span", { html: icon("keyboard") }), " ", t("se_keys_show"), " ", h("kbd", {}, "F1")))),
     h("section", { class: "se-card about" },
