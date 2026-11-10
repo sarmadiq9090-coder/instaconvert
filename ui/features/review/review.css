@@ -368,3 +368,29 @@ html[dir="rtl"] .orig { direction: rtl; } /* the label reads in the UI language,
 .rv-notes .note:hover b, .rv-notes .note:focus-visible { color: var(--text); text-decoration: underline; }
 .rv-notes .note b { font-weight: 600; }
 .rv-notes .more { flex: none; }
+
+/* ---- Smaller windows (a 1366x768 laptop at 125-150% scaling is ~1093x614 CSS px; min ~1024x600).
+   The 1440x900 design is unchanged: every rule here is a no-op where the content already fits. */
+.ipane { width: clamp(360px, 40%, 556px); }
+.tpane .fly { max-width: calc(100% - 16px); max-height: calc(100% - 56px); overflow: auto; }
+.cmd .file > span:last-child { min-width: 0; }
+.cmd .file b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpane .bar { min-width: 0; }
+.tpane .bar .search { flex: 0 1 190px; min-width: 96px; width: auto; }
+.rv-filter button { white-space: nowrap; }
+.legend { flex-wrap: wrap; row-gap: 4px; }
+.legend .keys { flex-wrap: wrap; row-gap: 2px; }
+.legend .keys span { white-space: nowrap; }
+@media (max-width: 1279px) {
+  .rv-views button { font-size: 0; gap: 0; }               /* Table / Document: icons only (the label stays the accessible name) */
+  .rv-views button svg { margin: 0 2px; }
+  .match .st { padding: 0 12px; }
+  .match .track { min-width: 96px; padding-inline: 12px; }
+  .match .track .tl { overflow: hidden; }
+  .match .it { padding-inline: 10px; }
+  .match .v { font-size: 16px; }
+  .match .s, .match .k { display: block; max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
+  .match .checks { flex: 0 1 auto; min-width: 7em; padding-inline: 10px; }
+  .match .checks div { overflow: hidden; }
+  .match .next { padding: 0 12px; }
+}
