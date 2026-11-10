@@ -223,3 +223,29 @@ fn arabic_lines_against_truth() {
     eprintln!("arabic lines: {ok}/{} exact, {ms:.1} ms/line wall, {cpu:.1} ms/line CPU", typed.len());
     assert!(ok * 10 >= typed.len() * 8, "{ok}/{}", typed.len());
 }
+
+#[test]
+fn dates_and_spaced_numbers_keep_their_spaces() {
+    let Some(r) = readers() else { return };
+    let e = engine(r, true);
+    let fonts: Vec<FontVec> = ["dejavu/DejaVuSans.ttf", "liberation/LiberationSerif-Regular.ttf"].iter().filter_map(|f| font(f)).collect();
+    if fonts.is_empty() {
+        eprintln!("skip: no fonts");
+        return;
+    }
+    for (role, truth) in [(Role::Date, &["02 Sep 2024", "14 Nov 2025", "1 Jan 2024", "31 Dec 2023"][..]), (Role::Amount, &["1 250.00", "12 500"][..])] {
+        let crops: Vec<Crop> = fonts.iter().flat_map(|f| truth.iter().map(move |s| tight(&render(f, 40.0, s)).unwrap())).collect();
+        let want: Vec<&str> = fonts.iter().flat_map(|_| truth.iter().copied()).collect();
+        let reads = run(&e, &crops, role, Digits::Western).unwrap();
+        for (r, s) in reads.iter().zip(&want) {
+            eprintln!("{role:?} {s:?} -> {:?}", r.raw);
+            if role == Role::Date {
+                assert_eq!(r.raw, *s);
+            } else {
+                // A narrow group space may close up ("1250.00"): the same amount, which is what
+                // the agreement check compares for money.
+                assert_eq!(r.raw.replace(' ', ""), s.replace(' ', ""));
+            }
+        }
+    }
+}

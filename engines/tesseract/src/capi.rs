@@ -116,6 +116,10 @@ static API: OnceLock<Result<CApi, String>> = OnceLock::new();
 pub fn api() -> Result<&'static CApi, String> {
     API.get_or_init(|| {
         let p = candidates().into_iter().find(|p| p.is_file()).ok_or("Tesseract library not found")?;
+        // As for ONNX Runtime: in the AppContainer worker the package's VC++ runtime may not be on
+        // the DLL search path, so it is loaded first by full path, and Windows is asked why not.
+        ocr_common::preload_vc_runtime();
+        ocr_common::check_native_load(&p)?;
         load(&p).map_err(|e| format!("{}: {e}", p.display()))
     })
     .as_ref()

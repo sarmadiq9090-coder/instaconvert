@@ -40,7 +40,9 @@ use sha2::{Digest, Sha256};
 
 /// Alternatives kept per read (as PP-OCR).
 pub const K_ALTS: usize = 4;
-/// A crop's recognition is abandoned after this long (a pathological crop never hangs the worker).
+/// Deadline per crop, cooperative (`TessMonitor`): Tesseract checks it between passes and words,
+/// so it cannot interrupt one LSTM word pass; that pass is bounded by [`MAX_W`], and the parent
+/// kills a worker that hangs anyway.
 pub const DEADLINE_MS: c_int = 3000;
 /// Background added around a crop: Tesseract's line finder wants a margin, the pipeline's crops
 /// are tight to the ink. Coloured like the crop's own background, never pure white.
@@ -61,8 +63,10 @@ pub enum Usage {
     Text,
 }
 
-const WESTERN: &str = "0123456789,./-()";
-const INDIC: &str = "٠١٢٣٤٥٦٧٨٩٬٫,./-()";
+// With a whitelist, the LSTM prints a space only when ' ' is in it: dates ("02 Sep 2024") and
+// numbers grouped by spaces ("1 250.00") keep their spaces, as PP-OCR's number mask does.
+const WESTERN: &str = "0123456789,./-() ";
+const INDIC: &str = "٠١٢٣٤٥٦٧٨٩٬٫,./-() ";
 const LATIN: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 /// Tesseract's whitelist for a usage and digit script ("" = every character of the model).
@@ -92,7 +96,8 @@ pub struct Reader {
     pub tag: &'static str,
     lang: &'static str,
     source: Source,
-    data: OnceLock<Result<Arc<Vec<u8>>, String>>,
+    /// The bytes and their sha256.
+    data: OnceLock<Result<(Arc<Vec<u8>>, String), String>>,
     indic: OnceLock<bool>,
     idle: Mutex<(Vec<Tess>, usize)>,
     free: Condvar,
@@ -118,20 +123,20 @@ impl Reader {
         Self { tag, lang, source, data: OnceLock::new(), indic: OnceLock::new(), idle: Mutex::new((Vec::new(), 0)), free: Condvar::new() }
     }
 
-    /// The traineddata bytes (pinned: present, and the hash of these bytes matches).
-    fn data(&self) -> Result<Arc<Vec<u8>>, String> {
+    /// The traineddata bytes and their sha256 (pinned: present, and the hash of these bytes matches).
+    fn data(&self) -> Result<(Arc<Vec<u8>>, String), String> {
         self.data
             .get_or_init(|| match &self.source {
-                Source::Bytes(b) => Ok(b.clone()),
+                Source::Bytes(b) => Ok((b.clone(), sha256_hex(b))),
                 Source::Pinned(name) => {
                     let spec = models::spec(name).ok_or_else(|| format!("{name}: not in the model manifest"))?;
                     let p = models::present(name).ok_or_else(|| format!("model {name} missing or wrong sha256"))?;
                     let b = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-                    let got: String = Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect();
+                    let got = sha256_hex(&b);
                     if got != spec.file_sha256() {
                         return Err(format!("{}: sha256 changed after the check", p.display()));
                     }
-                    Ok(Arc::new(b))
+                    Ok((Arc::new(b), got))
                 }
             })
             .clone()
@@ -154,12 +159,13 @@ impl Reader {
 
     /// The model can print every Arabic-Indic digit.
     pub fn reads_indic(&self) -> bool {
-        *self.indic.get_or_init(|| self.data().is_ok_and(|d| tessdata::has_indic_digits(&d)))
+        *self.indic.get_or_init(|| self.data().is_ok_and(|d| tessdata::has_indic_digits(&d.0)))
     }
 
     fn open(&self) -> Result<Tess, String> {
         let a = capi::api()?;
-        let data = self.data()?;
+        let (data, sha) = self.data()?;
+        claim_lang(self.lang, &sha)?;
         let len = c_int::try_from(data.len()).map_err(|_| "traineddata too large")?;
         // Choice mode 2: each symbol's alternatives (for `alts`). The LSTM's dictionaries stay as
         // trained (Tesseract 5.3 loads them from in-memory data whatever `load_*_dawg` says); with
@@ -237,7 +243,8 @@ impl Reader {
 
     /// Recognise one crop: its symbols with confidences and runner-ups.
     pub fn recognise(&self, c: &Crop, usage: Usage, digits: Digits, dpi: u32) -> Result<Vec<Sym>, String> {
-        let (px, w, h) = prepare(c);
+        let (px, w, h, scale) = prepare(c);
+        let dpi = (dpi as f32 * scale).round() as u32;
         let wl = capi::cstr(&whitelist(usage, digits));
         let key = capi::cstr("tessedit_char_whitelist");
         self.with(|a, t| {
@@ -266,6 +273,28 @@ impl Reader {
         match c.map(|c| self.recognise(c, usage, digits, dpi)) {
             Some(Ok(s)) => to_read(self.tag, &s),
             _ => empty(self.tag),
+        }
+    }
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Languages initialised in this process, with the sha256 of their traineddata.
+static LANGS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Tesseract caches a language's dictionaries by its name for the whole process (`ObjectCache`,
+/// ids such as "englstm-word-dawg"): a second traineddata under the same name would silently get
+/// the first one's. So one name serves one file per process; a different file is refused.
+pub fn claim_lang(lang: &str, sha256: &str) -> Result<(), String> {
+    let mut v = LANGS.lock().map_err(|e| e.to_string())?;
+    match v.iter().find(|(l, _)| l == lang) {
+        Some((_, s)) if s == sha256 => Ok(()),
+        Some((_, s)) => Err(format!("Tesseract language {lang:?} is already in use with another traineddata ({s})")),
+        None => {
+            v.push((lang.into(), sha256.into()));
+            Ok(())
         }
     }
 }
@@ -403,8 +432,9 @@ fn empty(tag: &str) -> Read {
 }
 
 /// A crop as Tesseract wants it: at least [`MIN_H`] high, at most [`MAX_W`] wide, with a
-/// [`PAD`] margin of its own background (the 90th percentile of its pixels).
-pub fn prepare(c: &Crop) -> (Vec<u8>, u32, u32) {
+/// [`PAD`] margin of its own background (the 90th percentile of its pixels). Also returns the
+/// scale applied (the image's resolution is the page's times that).
+pub fn prepare(c: &Crop) -> (Vec<u8>, u32, u32, f32) {
     let mut hist = [0usize; 256];
     for &v in &c.px {
         hist[v as usize] += 1;
@@ -426,7 +456,7 @@ pub fn prepare(c: &Crop) -> (Vec<u8>, u32, u32) {
         let dst = ((y + PAD) * w + PAD) as usize;
         px[dst..dst + nw as usize].copy_from_slice(&body[(y * nw) as usize..((y + 1) * nw) as usize]);
     }
-    (px, w, h)
+    (px, w, h, nh as f32 / c.h.max(1) as f32)
 }
 
 /// The readers on tessdata_best 4.1.0 (`models::TESSDATA_BEST_*`).
@@ -547,7 +577,8 @@ mod tests {
 
     #[test]
     fn whitelists() {
-        assert_eq!(whitelist(Usage::Number, Digits::Western), "0123456789,./-()");
+        assert_eq!(whitelist(Usage::Number, Digits::Western), "0123456789,./-() ");
+        assert!(whitelist(Usage::Date, Digits::Western).contains(' '), "dates keep their spaces");
         assert!(whitelist(Usage::Number, Digits::Indic).contains('٣') && !whitelist(Usage::Number, Digits::Indic).contains('3'));
         assert!(whitelist(Usage::Date, Digits::Western).contains('S'));
         assert!(whitelist(Usage::Text, Digits::Indic).is_empty());
@@ -556,14 +587,28 @@ mod tests {
     #[test]
     fn prepare_pads_with_the_background_and_scales_small_crops() {
         let c = Crop { w: 20, h: 16, px: (0..320).map(|i| if i % 7 == 0 { 0 } else { 230 }).collect() };
-        let (px, w, h) = prepare(&c);
+        let (px, w, h, s) = prepare(&c);
         assert_eq!(h, MIN_H + 2 * PAD);
+        assert_eq!(s, 2.0);
         assert_eq!(w, 40 + 2 * PAD);
         assert_eq!(px[0], 230, "margin is the crop's background, not white");
         let big = Crop { w: 50, h: 40, px: vec![200; 2000] };
-        let (px, w, h) = prepare(&big);
-        assert_eq!((w, h), (50 + 2 * PAD, 40 + 2 * PAD));
+        let (px, w, h, s) = prepare(&big);
+        assert_eq!((w, h, s), (50 + 2 * PAD, 40 + 2 * PAD, 1.0));
         assert!(px.iter().all(|&v| v == 200));
+    }
+
+    #[test]
+    fn one_traineddata_per_language_name() {
+        assert!(claim_lang("test-lang-a", "11").is_ok());
+        assert!(claim_lang("test-lang-a", "11").is_ok(), "the same file again");
+        assert!(claim_lang("test-lang-a", "22").is_err(), "another file under the same name");
+        assert!(claim_lang("test-lang-b", "22").is_ok());
+        // Through a reader: the name is claimed before Tesseract is started.
+        let r1 = Reader::from_bytes(b"one".to_vec(), "test-lang-c", "t1");
+        let r2 = Reader::from_bytes(b"two".to_vec(), "test-lang-c", "t2");
+        assert!(claim_lang(r1.lang, &r1.data().unwrap().1).is_ok());
+        assert!(claim_lang(r2.lang, &r2.data().unwrap().1).is_err());
     }
 
     #[test]
