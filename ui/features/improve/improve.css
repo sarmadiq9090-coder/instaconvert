@@ -1,0 +1,25 @@
+/* "Help improve": the calm one-time Home card, the Settings row note and the "What we send" dialog.
+   The switch is `.ex-switch` (export.css). */
+.imp-card { display: flex; align-items: center; gap: 14px; padding: 12px 16px; background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: var(--r); }
+.imp-card .imp-ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent); }
+.imp-card .tx { flex: 1; min-width: 0; display: grid; gap: 2px; justify-items: start; }
+.imp-card .tx b { font-weight: 600; font-size: 14px; }
+.imp-card .tx small { color: var(--text-2); font-size: 12.5px; line-height: 1.55; }
+.imp-acts { display: flex; align-items: center; gap: 12px; flex: none; }
+.imp-link { padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.imp-link:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+small .imp-link { font-size: inherit; }
+.se-row .tx small.imp-note, .imp-dlg .imp-note { display: flex; align-items: center; gap: 6px; color: var(--info); }
+.imp-dlg { max-width: 600px; }
+.imp-dlg p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; }
+.imp-dlg h3 { margin: 14px 0 8px; font-size: 14px; font-weight: 600; }
+.imp-dlg .imp-never { display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; border-radius: 6px; background: var(--ok-soft); }
+.imp-dlg .imp-never svg { color: var(--ok); margin-block-start: 3px; }
+.imp-dlg .imp-legend { color: var(--text-3); font-size: 12.5px; margin-block-end: 4px; }
+.imp-pairs { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13.5px; }
+.imp-pairs li { line-height: 30px; }
+.imp-ch { display: inline-block; vertical-align: middle; text-align: center; line-height: 24px; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--stroke-2); background: var(--layer-alt); font-family: var(--font-num); font-size: 15px; font-weight: 600; unicode-bidi: isolate; }
+.imp-ar { color: var(--text-3); }
+.imp-raw { margin-block-start: 8px; border: 1px solid var(--stroke); border-radius: 6px; }
+.imp-raw summary { padding: 7px 10px; cursor: pointer; font-size: 13px; color: var(--text-2); }
+.imp-raw pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-block-start: 1px solid var(--stroke); font: 12px/1.5 var(--font-mono); text-align: start; background: var(--layer-alt); white-space: pre; }
