@@ -1094,7 +1094,7 @@ fn main() -> ExitCode {
         "text_pages": text_pages.iter().map(|(k, t)| (k.clone(), t.json())).collect::<serde_json::Map<_, _>>(),
         "silent_numeric_errors": numeric_silent,
         "silent_numeric_errors_in_lines": line_numeric_silent,
-        "silent_examples": silent.iter().take(30).collect::<Vec<_>>(),
+        "silent_examples": silent.iter().take(200).collect::<Vec<_>>(),
         "structure_errors": structure,
         "model_runs_per_page": {
             "tables": round4(table_runs as f64 / table_pages.max(1) as f64),
