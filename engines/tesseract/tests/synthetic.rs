@@ -1,8 +1,8 @@
 //! Tesseract on synthetic crops (rendered with the Indic reader's tools, scan-degraded), through
-//! the `model::Engine` trait, against known truth. The traineddata comes from
-//! `INSTACONVERT_TESSDATA_TEST_DIR` (default: the distribution's tessdata folder), handed over as
-//! bytes: the pinned tessdata_best entries are not in the manifest yet. Skips (passes) when the
-//! library or the files are not here. Synthetic data only.
+//! the `model::Engine` trait, against known truth. The traineddata: the pinned tessdata_best files
+//! when they are in a model folder (e.g. `INSTACONVERT_MODELS_DIR`), else the distribution's
+//! tessdata (`INSTACONVERT_TESSDATA_TEST_DIR`, default /usr/share/tesseract-ocr/5/tessdata) handed
+//! over as bytes. Skips (passes) when the library or the files are not here. Synthetic data only.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -33,11 +33,16 @@ fn readers() -> Option<(&'static Reader, &'static Reader)> {
         eprintln!("skip: {e}");
         return None;
     }
+    if engine_tesseract::ENG.available() && engine_tesseract::ARA.available() {
+        eprintln!("tessdata: pinned tessdata_best 4.1.0");
+        return Some((&engine_tesseract::ENG, &engine_tesseract::ARA));
+    }
     let (Some(eng), Some(ara)) = (tessdata("eng"), tessdata("ara")) else {
         eprintln!("skip: no eng/ara traineddata");
         return None;
     };
     let leak = |r: Reader| -> &'static Reader { Box::leak(Box::new(r)) };
+    eprintln!("tessdata: the distribution's files");
     Some((leak(Reader::from_bytes(eng, "eng", "tesseract5-eng@test")), leak(Reader::from_bytes(ara, "ara", "tesseract5-ara@test"))))
 }
 
@@ -137,7 +142,7 @@ fn western_numbers_against_truth() {
         for r in &reads {
             assert!(r.raw.chars().all(|c| "0123456789,./-() ".contains(c)), "only the whitelist: {:?}", r.raw);
             assert!((0.0..=1.0).contains(&r.p_min));
-            assert_eq!(r.reader, "tesseract5-eng@test");
+            assert_eq!(r.reader, e.western.tag);
         }
         // A right read is confident; misses are what the ensemble vote is for.
         let right: Vec<f32> = reads.iter().zip(&truth).filter(|(r, s)| r.raw == **s).map(|(r, _)| r.p_min).collect();
@@ -184,4 +189,37 @@ fn an_arabic_line_comes_back_in_logical_order() {
     eprintln!("arabic line: {:?} p={:.2}", reads[0].raw, reads[0].p_min);
     assert_eq!(reads[0].raw, typed);
     assert!(!reads[0].raw.chars().any(|c| matches!(c, '\u{200E}' | '\u{200F}')));
+}
+
+#[test]
+fn arabic_lines_against_truth() {
+    let Some(r) = readers() else { return };
+    let e = engine(r, false);
+    let Some(f) = font("noto/NotoNaskhArabic-Regular.ttf") else { return };
+    // Words of letters that never join the next one (isolated glyphs are their true forms).
+    const WORDS: &[&str] = &["دار", "ورد", "زاد", "دور", "رد", "زر", "وادر", "ذرا"];
+    let mut rng = Rng::new(7);
+    let mut typed = Vec::new();
+    for _ in 0..20 {
+        let n = rng.range(2, 4) as usize;
+        let mut w: Vec<String> = (0..n).map(|_| WORDS[rng.range(0, WORDS.len() as i64 - 1) as usize].to_string()).collect();
+        w.push(rng.range(1, 9999).to_string());
+        typed.push(w.join(" "));
+    }
+    // Drawn right to left: words in reverse order, each word's letters reversed, the number as is.
+    let visual = |t: &str| {
+        t.split(' ').rev().map(|w| if w.chars().all(|c| c.is_ascii_digit()) { w.to_string() } else { w.chars().rev().collect() }).collect::<Vec<_>>().join(" ")
+    };
+    let crops: Vec<Crop> = typed.iter().map(|t| tight(&render(&f, 40.0, &visual(t))).unwrap()).collect();
+    let _ = run(&e, &crops[..1], Role::Details, Digits::Western);
+    let (t, c0) = (Instant::now(), cpu_s());
+    let reads = run(&e, &crops, Role::Details, Digits::Western).unwrap();
+    let ms = t.elapsed().as_secs_f64() * 1000.0 / crops.len() as f64;
+    let cpu = cpu_s().zip(c0).map_or(f64::NAN, |(a, b)| (a - b) * 1000.0 / crops.len() as f64);
+    let ok = reads.iter().zip(&typed).filter(|(r, t)| r.raw == **t).count();
+    for (r, t) in reads.iter().zip(&typed).filter(|(r, t)| r.raw != **t) {
+        eprintln!("  miss {t:?} -> {:?}", r.raw);
+    }
+    eprintln!("arabic lines: {ok}/{} exact, {ms:.1} ms/line wall, {cpu:.1} ms/line CPU", typed.len());
+    assert!(ok * 10 >= typed.len() * 8, "{ok}/{}", typed.len());
 }

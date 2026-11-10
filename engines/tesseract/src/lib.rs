@@ -14,10 +14,11 @@
 //!   `ocr_common::bidi`): Tesseract already orders an Arabic line logically. Its bidi control
 //!   marks (LRM/RLM/ALM, embeddings, isolates) are removed: no other reader emits them.
 //! - Digits stay in the script the model printed: nothing maps Arabic-Indic to Western or back.
-//!   A model whose unicharset lacks ٠-٩ is never asked for Arabic-Indic numbers
-//!   ([`tessdata::has_indic_digits`]): the engine refuses them. tessdata_fast 4.1.0 `ara` has
-//!   only ٠ and ١ (checked); tessdata_best 4.1.0 `ara` was trained on the same text and is
-//!   expected to lack them too (to check when its file is pinned).
+//! - **Rule: Tesseract is never used for Arabic-Indic numbers.** tessdata_best 4.1.0 `ara` (the
+//!   pinned file; checked with `combine_tessdata -u`) prints ٠ and ١ only, no ٢-٩, and reads
+//!   ١٢٣ as Western-looking guesses ("17"); tessdata_fast is the same. The engine refuses an
+//!   Arabic-Indic number job for any model whose LSTM unicharset lacks ٠-٩
+//!   ([`tessdata::has_indic_digits`]); only a future model of ours that has them would be asked.
 //! - `p_min` = the lowest per-symbol confidence / 100. Tesseract's confidences are not the
 //!   PP-OCR softmax: they rank, they are not calibrated against `agreement::TAU`.
 //! - `alts`: single substitutions by each symbol's runner-up (LSTM choice mode), as PP-OCR's.
@@ -566,12 +567,11 @@ mod tests {
     }
 
     #[test]
-    fn pinned_readers_are_unavailable_without_their_manifest_entries() {
-        // No tessdata entry is in the manifest yet: never available, and asking loads nothing.
-        if models::spec(models::TESSDATA_BEST_ENG).is_none() {
-            assert!(!ENG.installed());
-            assert!(!TessEngine::numbers("t", Slot::NumB).installed());
-        }
+    fn asking_what_is_installed_loads_nothing() {
+        assert!(models::spec(models::TESSDATA_BEST_ENG).is_some() && models::spec(models::TESSDATA_BEST_ARA).is_some());
+        let _ = ENG.installed();
+        let _ = TessEngine::numbers("t", Slot::NumB).installed();
+        let _ = TessEngine::text("t", Slot::Text).installed();
         assert!(!capi::loaded(), "`installed` must not load the library");
     }
 }
