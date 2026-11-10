@@ -1,0 +1,583 @@
+{
+ "models": {
+  "r6w": "dbfdeb3c585ee98f42529328645e68e382876f96a4b7c74c0ad5428337914a8f",
+  "A": "410dcf1252b3257bc3fae6c99803f5b8d5c42e3445de7f9edb67bce411c55f7f",
+  "C": "717151665f5f43a85d6a14f14159f6ea8a4db64f24b15f29548a26e7aafa454f"
+ },
+ "sets": {
+  "devf2": {
+   "metrics": {
+    "r6w": {
+     "ar": {
+      "n": 7194,
+      "exact": 0.6736,
+      "cer": 0.05142,
+      "wer": 0.26132,
+      "digit_err_western": 0.0089,
+      "digit_err_indic": 0.08233,
+      "digits_western": 18197,
+      "digits_indic": 9547,
+      "ece": 0.0961
+     },
+     "en": {
+      "n": 7206,
+      "exact": 0.9495,
+      "cer": 0.00534,
+      "wer": 0.03083,
+      "digit_err_western": 0.00335,
+      "digit_err_indic": null,
+      "digits_western": 27479,
+      "digits_indic": 0,
+      "ece": 0.0814
+     }
+    },
+    "A": {
+     "ar": {
+      "n": 7194,
+      "exact": 0.6568,
+      "cer": 0.05593,
+      "wer": 0.28104,
+      "digit_err_western": 0.0089,
+      "digit_err_indic": 0.08893,
+      "digits_western": 18197,
+      "digits_indic": 9547,
+      "ece": 0.0941
+     },
+     "en": {
+      "n": 7206,
+      "exact": 0.9399,
+      "cer": 0.00605,
+      "wer": 0.03594,
+      "digit_err_western": 0.00382,
+      "digit_err_indic": null,
+      "digits_western": 27479,
+      "digits_indic": 0,
+      "ece": 0.0835
+     }
+    },
+    "C": {
+     "ar": {
+      "n": 7194,
+      "exact": 0.6893,
+      "cer": 0.05353,
+      "wer": 0.27133,
+      "digit_err_western": 0.00676,
+      "digit_err_indic": 0.08505,
+      "digits_western": 18197,
+      "digits_indic": 9547,
+      "ece": 0.069
+     },
+     "en": {
+      "n": 7206,
+      "exact": 0.9682,
+      "cer": 0.00376,
+      "wer": 0.02056,
+      "digit_err_western": 0.00251,
+      "digit_err_indic": null,
+      "digits_western": 27479,
+      "digits_indic": 0,
+      "ece": 0.1087
+     }
+    }
+   },
+   "families": {
+    "ar/academic": {
+     "n": 618,
+     "cer_A": 0.07597,
+     "cer_C": 0.06187,
+     "diff": -0.0141,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/boq": {
+     "n": 617,
+     "cer_A": 0.05417,
+     "cer_C": 0.04499,
+     "diff": -0.00918,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/govform": {
+     "n": 584,
+     "cer_A": 0.04758,
+     "cer_C": 0.04677,
+     "diff": -0.00081,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/gradesheet": {
+     "n": 586,
+     "cer_A": 0.06281,
+     "cer_C": 0.05494,
+     "diff": -0.00787,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/invoice": {
+     "n": 604,
+     "cer_A": 0.03721,
+     "cer_C": 0.03821,
+     "diff": 0.001,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/labresult": {
+     "n": 582,
+     "cer_A": 0.06583,
+     "cer_C": 0.05551,
+     "diff": -0.01032,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/letter": {
+     "n": 587,
+     "cer_A": 0.06398,
+     "cer_C": 0.06562,
+     "diff": 0.00163,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/memo": {
+     "n": 598,
+     "cer_A": 0.054,
+     "cer_C": 0.05703,
+     "diff": 0.00304,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/payroll": {
+     "n": 597,
+     "cer_A": 0.05263,
+     "cer_C": 0.05215,
+     "diff": -0.00048,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/pricelist": {
+     "n": 621,
+     "cer_A": 0.06236,
+     "cer_C": 0.05285,
+     "diff": -0.00951,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/receipt": {
+     "n": 602,
+     "cer_A": 0.05023,
+     "cer_C": 0.04773,
+     "diff": -0.0025,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/statement": {
+     "n": 598,
+     "cer_A": 0.04682,
+     "cer_C": 0.04858,
+     "diff": 0.00176,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/academic": {
+     "n": 623,
+     "cer_A": 0.01331,
+     "cer_C": 0.00546,
+     "diff": -0.00785,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/boq": {
+     "n": 603,
+     "cer_A": 0.00714,
+     "cer_C": 0.00459,
+     "diff": -0.00255,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/govform": {
+     "n": 587,
+     "cer_A": 0.00887,
+     "cer_C": 0.00404,
+     "diff": -0.00483,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/gradesheet": {
+     "n": 591,
+     "cer_A": 0.00336,
+     "cer_C": 0.00321,
+     "diff": -0.00015,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/invoice": {
+     "n": 607,
+     "cer_A": 0.0039,
+     "cer_C": 0.00343,
+     "diff": -0.00047,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/labresult": {
+     "n": 609,
+     "cer_A": 0.01413,
+     "cer_C": 0.00452,
+     "diff": -0.00962,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/letter": {
+     "n": 609,
+     "cer_A": 0.0041,
+     "cer_C": 0.0041,
+     "diff": 0.0,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/memo": {
+     "n": 583,
+     "cer_A": 0.00222,
+     "cer_C": 0.00222,
+     "diff": 0.0,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/payroll": {
+     "n": 616,
+     "cer_A": 0.00301,
+     "cer_C": 0.00301,
+     "diff": 0.0,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/pricelist": {
+     "n": 581,
+     "cer_A": 0.00863,
+     "cer_C": 0.00275,
+     "diff": -0.00588,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/receipt": {
+     "n": 600,
+     "cer_A": 0.00561,
+     "cer_C": 0.0047,
+     "diff": -0.00091,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/statement": {
+     "n": 597,
+     "cer_A": 0.00322,
+     "cer_C": 0.00366,
+     "diff": 0.00044,
+     "tol": 0.01,
+     "worse": false
+    }
+   },
+   "pooled_ar": {
+    "cer_r6w": 0.05142,
+    "cer_A": 0.05593,
+    "cer_C": 0.05353,
+    "rel_change_C_vs_A": -0.0429
+   },
+   "pooled_en": {
+    "cer_r6w": 0.00534,
+    "cer_A": 0.00605,
+    "cer_C": 0.00376,
+    "rel_change_C_vs_A": -0.3787
+   }
+  },
+  "devf": {
+   "metrics": {
+    "r6w": {
+     "ar": {
+      "n": 5971,
+      "exact": 0.6674,
+      "cer": 0.05215,
+      "wer": 0.24963,
+      "digit_err_western": 0.00551,
+      "digit_err_indic": 0.0729,
+      "digits_western": 12534,
+      "digits_indic": 7929,
+      "ece": 0.0642
+     },
+     "en": {
+      "n": 6029,
+      "exact": 0.9713,
+      "cer": 0.00247,
+      "wer": 0.01373,
+      "digit_err_western": 0.00226,
+      "digit_err_indic": null,
+      "digits_western": 20331,
+      "digits_indic": 0,
+      "ece": 0.1327
+     }
+    },
+    "A": {
+     "ar": {
+      "n": 5971,
+      "exact": 0.6513,
+      "cer": 0.05902,
+      "wer": 0.27771,
+      "digit_err_western": 0.00519,
+      "digit_err_indic": 0.07542,
+      "digits_western": 12534,
+      "digits_indic": 7929,
+      "ece": 0.0634
+     },
+     "en": {
+      "n": 6029,
+      "exact": 0.9672,
+      "cer": 0.00269,
+      "wer": 0.01603,
+      "digit_err_western": 0.00275,
+      "digit_err_indic": null,
+      "digits_western": 20331,
+      "digits_indic": 0,
+      "ece": 0.1491
+     }
+    },
+    "C": {
+     "ar": {
+      "n": 5971,
+      "exact": 0.6461,
+      "cer": 0.06134,
+      "wer": 0.29324,
+      "digit_err_western": 0.00527,
+      "digit_err_indic": 0.07794,
+      "digits_western": 12534,
+      "digits_indic": 7929,
+      "ece": 0.0702
+     },
+     "en": {
+      "n": 6029,
+      "exact": 0.9668,
+      "cer": 0.00273,
+      "wer": 0.01603,
+      "digit_err_western": 0.00256,
+      "digit_err_indic": null,
+      "digits_western": 20331,
+      "digits_indic": 0,
+      "ece": 0.1461
+     }
+    }
+   },
+   "families": {
+    "ar/invoice": {
+     "n": 1377,
+     "cer_A": 0.03685,
+     "cer_C": 0.03837,
+     "diff": 0.00152,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/letter": {
+     "n": 1356,
+     "cer_A": 0.05811,
+     "cer_C": 0.06235,
+     "diff": 0.00425,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/memo": {
+     "n": 1337,
+     "cer_A": 0.06083,
+     "cer_C": 0.06332,
+     "diff": 0.00249,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/statement": {
+     "n": 1308,
+     "cer_A": 0.04953,
+     "cer_C": 0.04828,
+     "diff": -0.00125,
+     "tol": 0.01,
+     "worse": false
+    },
+    "ar/vocab_heldout": {
+     "n": 593,
+     "cer_A": 0.11008,
+     "cer_C": 0.11008,
+     "diff": 0.0,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/invoice": {
+     "n": 1383,
+     "cer_A": 0.0029,
+     "cer_C": 0.00316,
+     "diff": 0.00026,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/letter": {
+     "n": 1355,
+     "cer_A": 0.00222,
+     "cer_C": 0.00222,
+     "diff": 0.0,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/memo": {
+     "n": 1357,
+     "cer_A": 0.0019,
+     "cer_C": 0.00174,
+     "diff": -0.00016,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/statement": {
+     "n": 1327,
+     "cer_A": 0.00349,
+     "cer_C": 0.00363,
+     "diff": 0.00014,
+     "tol": 0.01,
+     "worse": false
+    },
+    "en/vocab_heldout": {
+     "n": 607,
+     "cer_A": 0.00518,
+     "cer_C": 0.00554,
+     "diff": 0.00036,
+     "tol": 0.01,
+     "worse": false
+    }
+   },
+   "pooled_ar": {
+    "cer_r6w": 0.05215,
+    "cer_A": 0.05902,
+    "cer_C": 0.06134,
+    "rel_change_C_vs_A": 0.0393
+   },
+   "pooled_en": {
+    "cer_r6w": 0.00247,
+    "cer_A": 0.00269,
+    "cer_C": 0.00273,
+    "rel_change_C_vs_A": 0.0167
+   }
+  },
+  "realdev": {
+   "metrics": {
+    "r6w": {
+     "ar": {
+      "n": 1082,
+      "exact": 0.8299,
+      "cer": 0.04468,
+      "wer": 0.15114,
+      "digit_err_western": 0.06731,
+      "digit_err_indic": null,
+      "digits_western": 208,
+      "digits_indic": 0,
+      "ece": 0.0405
+     },
+     "en": {
+      "n": 7519,
+      "exact": 0.8487,
+      "cer": 0.02056,
+      "wer": 0.08529,
+      "digit_err_western": 0.02084,
+      "digit_err_indic": null,
+      "digits_western": 14302,
+      "digits_indic": 0,
+      "ece": 0.0623
+     },
+     "mixed": {
+      "n": 8,
+      "exact": 0.0,
+      "cer": 0.07601,
+      "wer": 0.23881,
+      "digit_err_western": null,
+      "digit_err_indic": null,
+      "digits_western": 0,
+      "digits_indic": 0,
+      "ece": 0.5447
+     }
+    },
+    "A": {
+     "ar": {
+      "n": 1082,
+      "exact": 0.8447,
+      "cer": 0.04391,
+      "wer": 0.13868,
+      "digit_err_western": 0.06731,
+      "digit_err_indic": null,
+      "digits_western": 208,
+      "digits_indic": 0,
+      "ece": 0.0445
+     },
+     "en": {
+      "n": 7519,
+      "exact": 0.9173,
+      "cer": 0.01482,
+      "wer": 0.04316,
+      "digit_err_western": 0.01489,
+      "digit_err_indic": null,
+      "digits_western": 14302,
+      "digits_indic": 0,
+      "ece": 0.107
+     },
+     "mixed": {
+      "n": 8,
+      "exact": 0.0,
+      "cer": 0.06651,
+      "wer": 0.19403,
+      "digit_err_western": null,
+      "digit_err_indic": null,
+      "digits_western": 0,
+      "digits_indic": 0,
+      "ece": 0.5754
+     }
+    },
+    "C": {
+     "ar": {
+      "n": 1082,
+      "exact": 0.8438,
+      "cer": 0.04343,
+      "wer": 0.14085,
+      "digit_err_western": 0.05769,
+      "digit_err_indic": null,
+      "digits_western": 208,
+      "digits_indic": 0,
+      "ece": 0.0414
+     },
+     "en": {
+      "n": 7519,
+      "exact": 0.9121,
+      "cer": 0.01524,
+      "wer": 0.04441,
+      "digit_err_western": 0.01664,
+      "digit_err_indic": null,
+      "digits_western": 14302,
+      "digits_indic": 0,
+      "ece": 0.1127
+     },
+     "mixed": {
+      "n": 8,
+      "exact": 0.0,
+      "cer": 0.06651,
+      "wer": 0.20896,
+      "digit_err_western": null,
+      "digit_err_indic": null,
+      "digits_western": 0,
+      "digits_indic": 0,
+      "ece": 0.6088
+     }
+    }
+   },
+   "families": {}
+  }
+ },
+ "criteria": {
+  "devf2_cer_ar_-10pct": {
+   "rel_change": -0.0429,
+   "pass": false
+  },
+  "devf2_cer_en_-10pct": {
+   "rel_change": -0.3787,
+   "pass": true
+  },
+  "no_family_worse": true
+ },
+ "verdict": "C does not meet the pre-registered criteria"
+}
