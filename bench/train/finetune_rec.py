@@ -174,6 +174,9 @@ def main():
     ap.add_argument("--occ-weight", type=float, default=1.0, help="loss weight of crops with a stamp/signature over the text")
     ap.add_argument("--conf-penalty", type=float, default=0.0, help="beta: subtract beta * mean frame entropy (keeps probabilities honest)")
     ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
+    ap.add_argument("--amp", action="store_true", help="CUDA fp16 autocast for the forward pass (log-softmax and CTC stay fp32), with GradScaler")
+    ap.add_argument("--sel", default=None, help="labels.jsonl of a DEV selection set (e.g. a devf subset) used for epoch selection "
+                    "instead of the train-font slice; its images must be in DATA/train/img under their ids (never trained on)")
     a = ap.parse_args()
     if a.logits:  # default: PP-OCRv5 Arabic (p2o.pd_op.add.100.0)
         RANK[a.logits] = 3; LOGITS = a.logits
@@ -186,9 +189,15 @@ def main():
     rows = [json.loads(x) for x in open(f"{a.data}/train/labels.jsonl", encoding="utf-8")]
     if a.limit:
         rows = rows[: a.limit]
+    n_train = len(rows)
+    if a.sel:  # STANDARD.md: early stopping on devf (dev data only; never calib or gate)
+        sel_rows = [json.loads(x) for x in open(a.sel, encoding="utf-8")]
+        assert not any(r["id"].startswith(("calib", "gate")) for r in sel_rows), "selection set must be dev data"
+        rows = rows + sel_rows
     targets, miss = encode(rows, chars)
     print("chars missing from the dictionary (samples skipped):", miss, flush=True)
     keep = [i for i, t in enumerate(targets) if t is not None]
+    is_sel = [i >= n_train for i in keep]
     rows = [rows[i] for i in keep]; targets = [targets[i] for i in keep]
     t0 = time.time()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -208,7 +217,11 @@ def main():
     ok = [i for i in range(len(rows)) if need(targets[i]) <= Tlen[i]]
     print(f"usable {len(ok)}/{len(rows)} (label fits CTC length)", flush=True)
     # model-selection slice: last docs of TRAIN fonts/seeds (never calib or gate)
-    val, tr = ok[-a.val:], ok[: -a.val]
+    if a.sel:
+        val, tr = [i for i in ok if is_sel[i]], [i for i in ok if not is_sel[i]]
+        print(f"epoch selection on {len(val)} dev crops ({a.sel})", flush=True)
+    else:
+        val, tr = ok[-a.val:], ok[: -a.val]
 
     net = convert(onnx.load(hd))
     pmap = make_trainable_and_map(net, onnx.load(hd))
@@ -240,6 +253,8 @@ def main():
     steps = a.epochs * math.ceil(len(tr) / a.bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1, anneal_strategy="cos")
     ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True, reduction="none")
+    use_amp = bool(a.amp and dev.type == "cuda")
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     wts = torch.tensor([a.occ_weight if r.get("occluded") else 1.0 for r in rows])
 
     def batch(ids):
@@ -304,7 +319,7 @@ def main():
         best_epoch[0] = epoch
 
     base_val = evaluate(val)
-    print(f"val exact (train-font slice) before: {base_val:.4f}", flush=True)
+    print(f"val exact ({'dev selection set' if a.sel else 'train-font slice'}) before: {base_val:.4f}", flush=True)
     best, best_state, step = base_val, None, 0
     hist = []
     for ep in range(a.epochs):
@@ -313,7 +328,9 @@ def main():
         bl = [srt[k:k + a.bs] for k in range(0, len(srt), a.bs)]; random.shuffle(bl)
         t1 = time.time(); tot = 0.0
         for b, x in stream(bl):
-            lp = net(x).log_softmax(-1).permute(1, 0, 2)  # T,N,C
+            with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                logits = net(x)
+            lp = logits.float().log_softmax(-1).permute(1, 0, 2)  # T,N,C (fp32 for CTC)
             tg = torch.tensor(sum((targets[i] for i in b), []))
             tl = torch.tensor([len(targets[i]) for i in b])
             # long sequences (crops up to 1600 px): CUDA ctc_loss hit an illegal memory access in r8,
@@ -329,12 +346,13 @@ def main():
                 loss = loss - a.conf_penalty * (-(lp.exp() * lp).sum(-1)).mean()
             if a.l2sp:
                 loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
-            opt.zero_grad(); loss.backward()
+            opt.zero_grad(); scaler.scale(loss).backward()
             if ep < a.lp_epochs:  # LP phase: backbone frozen (its grads dropped, AdamW moments stay 0)
                 for p in backbone:
                     p.grad = None
+            scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
-            opt.step(); sched.step(); step += 1; tot += loss.item()
+            scaler.step(opt); scaler.update(); sched.step(); step += 1; tot += loss.item()
             if ema:
                 with torch.no_grad():
                     for k, p in net.named_parameters():
@@ -351,7 +369,7 @@ def main():
             print(f"time budget {a.hours} h reached after epoch {ep + 1}", flush=True)
             break
     if best_state is None:
-        print("no improvement on the train-font slice; not exporting", flush=True)
+        print("no improvement on the model-selection set; not exporting", flush=True)
         return
     net.load_state_dict(best_state); net.eval()
 
