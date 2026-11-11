@@ -3,19 +3,21 @@
 //! Arabic-Indic digits with ٬ ٫ and parentheses, and currency words stay where they were.
 //! Only the shape is copied; the digits always come from the typed value.
 
-use model::Money;
+use model::{Money, Role};
 
 use crate::script::{DigitScript, digit_value};
-use crate::{CurrencyRules, parse_amount};
+use crate::side::{Side, counterpart, mark_at_end, mark_at_start, side_of};
+use crate::{CurrencyRules, Issue, Sides, parse_amount_in};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Sign {
     Leading(char),
     Trailing(char),
     Parens,
-    /// `Dr`/`Cr` (case as printed): Dr = negative.
-    DrCr {
-        upper: bool,
+    /// A Dr/Cr, Debit/Credit, مدين/دائن (or letter) marker, as printed, with the space beside it.
+    Mark {
+        tok: String,
+        leading: bool,
         space: bool,
     },
     None,
@@ -43,7 +45,7 @@ fn shape(raw: &str) -> Option<Shape> {
     let script = digit_value(core[0]).map(|x| x.1)?;
     // Separators inside the number, in order.
     let seps: Vec<(usize, char)> = core.iter().enumerate().filter(|(_, c)| digit_value(**c).is_none()).map(|(i, c)| (i, *c)).collect();
-    let scale = parse_amount(raw, CurrencyRules { decimals: 6 }).map_or(0, |a| a.money.scale);
+    let scale = parse_amount_in(raw, CurrencyRules { decimals: 6 }, Sides { role: None, letters: true }).map_or(0, |a| a.money.scale);
     let (dec, group) = if scale > 0 {
         let d = seps.last().map(|x| x.1).unwrap_or('.');
         (d, seps.iter().rev().skip(1).map(|x| x.1).next())
@@ -66,12 +68,16 @@ fn shape(raw: &str) -> Option<Shape> {
         } else if let Some(c) = s.chars().next().filter(|c| matches!(c, '-' | '\u{2212}')) {
             suffix = s[c.len_utf8()..].to_string();
             Sign::Trailing(c)
-        } else if let Some(tag) = s.get(..2).filter(|t| t.eq_ignore_ascii_case("dr") || t.eq_ignore_ascii_case("cr")) {
-            // `get` (not `[..2]`): a multibyte suffix ("€", "﷼") has no boundary at byte 2.
-            let upper = tag.chars().all(|c| c.is_ascii_uppercase());
+        } else if let Some(n) = mark_at_start(s) {
             let space = s.len() != suffix.len();
-            suffix = s[2..].to_string();
-            Sign::DrCr { upper, space }
+            let tok = s[..n].to_string();
+            suffix = s[n..].to_string();
+            Sign::Mark { tok, leading: false, space }
+        } else if let Some(n) = mark_at_end(p) {
+            let space = p.len() != prefix.len();
+            let tok = p[p.len() - n..].to_string();
+            prefix = p[..p.len() - n].to_string();
+            Sign::Mark { tok, leading: true, space }
         } else {
             Sign::None
         }
@@ -94,12 +100,25 @@ fn digit(d: u8, s: DigitScript) -> char {
 /// The result always parses back (`parse_amount`) to exactly `value`; when the shape
 /// cannot carry it (e.g. dot grouping and no decimal mark left for a fraction) the
 /// answer is `None`, which means: offer no suggestion. Use [`show_like`] for display text.
+///
+/// A Dr/Cr marker is read the signed way (Cr positive, Dr negative), as in a balance column;
+/// use [`format_like_in`] for a debit or credit column.
 pub fn format_like(original: &str, value: Money) -> Option<String> {
+    fmt(original, value, None)
+}
+
+/// [`format_like`] for a cell of a column with this role: in a debit or credit column the
+/// printed marker is kept as it is (the value is a positive amount on that side).
+pub fn format_like_in(original: &str, value: Money, role: Role) -> Option<String> {
+    fmt(original, value, Some(role))
+}
+
+fn fmt(original: &str, value: Money, role: Option<Role>) -> Option<String> {
     let s = match shape(original) {
-        Some(sh) => shaped(&sh, value),
+        Some(sh) => shaped(&sh, value, role),
         None => value.to_string(),
     };
-    round_trips(&s, value).then_some(s)
+    round_trips(&s, value, role).then_some(s)
 }
 
 /// Text for a message: [`format_like`], else plain ASCII (which always parses back).
@@ -107,11 +126,18 @@ pub fn show_like(original: &str, value: Money) -> String {
     format_like(original, value).unwrap_or_else(|| value.to_string())
 }
 
-fn round_trips(s: &str, value: Money) -> bool {
-    parse_amount(s, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.money.same_value(value))
+/// Text for a message about a cell of a column with this role: [`format_like_in`], else plain ASCII.
+pub fn show_like_in(original: &str, value: Money, role: Role) -> String {
+    format_like_in(original, value, role).unwrap_or_else(|| value.to_string())
 }
 
-fn shaped(sh: &Shape, value: Money) -> String {
+fn round_trips(s: &str, value: Money, role: Option<Role>) -> bool {
+    // The original's letters were the column's to confirm; the shape only keeps them.
+    parse_amount_in(s, CurrencyRules { decimals: 6 }, Sides { role, letters: true })
+        .is_ok_and(|a| a.money.same_value(value) && !a.issues.iter().any(|i| matches!(i, Issue::SignConflict | Issue::WrongSide)))
+}
+
+fn shaped(sh: &Shape, value: Money, role: Option<Role>) -> String {
     // Show at least the original's decimals; never drop the value's own.
     let v = if value.scale < sh.scale { value.rescale(sh.scale).unwrap_or(value) } else { value };
     // A decimal mark equal to the grouping mark ("1.234.567" + a fraction) cannot be read
@@ -143,14 +169,23 @@ fn shaped(sh: &Shape, value: Money) -> String {
         core.push(dec);
         core.extend(frac.bytes().map(|b| digit(b - b'0', sh.script)));
     }
-    let signed = match (sh.sign, neg) {
+    let signed = match (&sh.sign, neg) {
         (Sign::Parens, true) => format!("({core})"),
         (Sign::Trailing(c), true) => format!("{core}{c}"),
         (Sign::Leading(c), true) => format!("{c}{core}"),
-        (Sign::DrCr { upper, space }, _) => {
-            let t = if neg { "Dr" } else { "Cr" };
-            let t = if upper { t.to_ascii_uppercase() } else { t.to_string() };
-            format!("{core}{}{t}", if space { " " } else { "" })
+        (Sign::Mark { tok, leading, space }, _) => {
+            let signed_col = !matches!(role, Some(Role::Debit | Role::Credit));
+            let printed = side_of(tok);
+            // Signed: the marker carries the sign. Debit/credit column: it stays, and a
+            // negative value (which that column cannot carry) is written with "-" and refused.
+            let (t, minus) = if signed_col {
+                let want = if neg { Side::Debit } else { Side::Credit };
+                (if printed == Some(want) { tok.clone() } else { counterpart(tok).unwrap_or_else(|| tok.clone()) }, "")
+            } else {
+                (tok.clone(), if neg { "-" } else { "" })
+            };
+            let sp = if *space { " " } else { "" };
+            if *leading { format!("{t}{sp}{minus}{core}") } else { format!("{minus}{core}{sp}{t}") }
         }
         (_, true) => format!("-{core}"),
         (_, false) => core,
@@ -161,6 +196,7 @@ fn shaped(sh: &Shape, value: Money) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse_amount;
 
     fn m(minor: i128, scale: u8) -> Money {
         Money::new(minor, scale)
@@ -228,7 +264,7 @@ mod tests {
                     assert!(back.same_value(v), "{o} + {v} → {s} reads back as {back}");
                 }
                 let shown = show_like(o, v);
-                assert!(round_trips(&shown, v), "{o} + {v} → shown {shown}");
+                assert!(round_trips(&shown, v, None), "{o} + {v} → shown {shown}");
             }
         }
     }

@@ -143,6 +143,82 @@ fn balance_shape() {
     assert_eq!(d.summary.match_bar, "mb_consistent_balance");
 }
 
+fn statement(rows: &[&[&str]]) -> Table {
+    table("t0", Shape::Balance, &[("debit", Role::Debit), ("credit", Role::Credit), ("balance", Role::Balance)], rows)
+}
+
+/// A statement printed newest first is reconciled from the bottom up: closing balance on the
+/// first row, opening before the last.
+#[test]
+fn newest_first_statement() {
+    let mut t = statement(&[&["", "50", "850"], &["200", "", "800"], &["", "1000", "1000"]]);
+    assert!(newest_first(&t));
+    t.opening_balance = Some(total("0", "balance"));
+    let d = doc(vec![t.clone()]);
+    assert_eq!((d.summary.state, d.summary.diff.as_deref()), (State::Consistent, Some("0")));
+    // With no printed opening balance either.
+    t.opening_balance = None;
+    assert_eq!(table_diff(&t).map(|m| m.to_string()).as_deref(), Some("0"));
+    // A wrong closing balance (now on the first row) is still a mismatch.
+    t.rows[0].cells[2] = build::cell("balance", Role::Balance, "860");
+    assert_eq!(table_diff(&t).map(|m| m.to_string()).as_deref(), Some("10"));
+    // Oldest first stays oldest first.
+    assert!(!newest_first(&statement(&[&["", "1000", "1000"], &["200", "", "800"], &["", "50", "850"]])));
+}
+
+/// When no row tells the order, the dates do.
+#[test]
+fn dates_decide_the_order_when_rows_cannot() {
+    let mut t = table(
+        "t0",
+        Shape::Balance,
+        &[("date", Role::Date), ("credit", Role::Credit), ("balance", Role::Balance)],
+        &[&["2026-03-02", "10", "500"], &["2026-03-01", "20", "100"]],
+    );
+    let date = |iso: &str| Some(Value::Date { iso: iso.into(), cal: Calendar::Gregorian });
+    t.rows[0].cells[0].value = date("2026-03-02");
+    t.rows[1].cells[0].value = date("2026-03-01");
+    assert!(newest_first(&t));
+    t.rows[1].cells[0].value = date("2026-03-02");
+    assert!(!newest_first(&t), "the same day twice says nothing");
+}
+
+/// The total row prints a total for each side: each is reconciled on its own, so a wrong
+/// credit total is a mismatch even when the debit total (the printed total) agrees.
+#[test]
+fn debit_and_credit_totals_are_reconciled_separately() {
+    let ledger = |credit_total: &str| {
+        let mut t = table(
+            "t0",
+            Shape::TotalsOnly,
+            &[("details", Role::Details), ("debit", Role::Debit), ("credit", Role::Credit)],
+            &[&["a", "200", ""], &["b", "", "1,000"], &["c", "300", "50"], &["المجموع", "500", credit_total]],
+        );
+        t.rows[3].kind = RowKind::Subtotal;
+        t.printed_total = Some(total("500", "debit"));
+        t
+    };
+    let ok = doc(vec![ledger("1,050")]);
+    assert_eq!((ok.summary.state, ok.summary.diff.as_deref()), (State::Consistent, Some("0")));
+    let bad = doc(vec![ledger("1,150")]);
+    assert_eq!((bad.summary.state, bad.summary.diff.as_deref()), (State::Mismatch, Some("-100")));
+    assert_eq!(printed_total_diff(&bad.tables[0]).map(|m| m.to_string()).as_deref(), Some("0"), "the debit total agrees");
+    assert_eq!(side_total_diffs(&bad.tables[0]), vec![("credit".to_string(), Some(Money::new(-100, 0)))]);
+    // An unreadable side total is never "0".
+    assert_eq!(doc(vec![ledger("1,O50")]).summary.diff, None);
+
+    // A statement: the running balance agrees, the printed debit and credit totals are checked too.
+    let mut t = statement(&[&["", "1000", "1000"], &["200", "", "800"], &["", "50", "850"], &["200", "1,050", ""]]);
+    t.rows[3].kind = RowKind::Subtotal;
+    t.opening_balance = Some(total("0", "balance"));
+    t.printed_total = Some(total("200", "debit"));
+    assert_eq!(doc(vec![t.clone()]).summary.state, State::Consistent);
+    t.rows[3].cells[0] = build::cell("debit", Role::Debit, "250");
+    t.printed_total = Some(total("250", "debit"));
+    let d = doc(vec![t]);
+    assert_eq!((d.summary.state, d.summary.diff.as_deref()), (State::Mismatch, Some("-50")));
+}
+
 #[test]
 fn empty_is_hard_fail() {
     let d = doc(vec![table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &[])]);

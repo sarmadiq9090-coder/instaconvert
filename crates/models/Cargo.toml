@@ -3,7 +3,8 @@ name = "models"
 description = "Model manifest (pinned URL, sha256, size, licence) and a resumable, sha256-checked downloader"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 sha2.workspace = true

@@ -3,7 +3,8 @@ name = "check-words"
 description = "Amount in words vs figures (tafqit): printed total, column sum, invoice total"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

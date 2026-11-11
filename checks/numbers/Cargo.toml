@@ -3,7 +3,8 @@ name = "check-numbers"
 description = "Strict number check: unparsed amounts, mixed digit scripts, bad grouping, bidi marks, signs"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

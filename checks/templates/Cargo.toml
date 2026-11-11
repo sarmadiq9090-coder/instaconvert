@@ -3,7 +3,8 @@ name = "check-templates"
 description = "Statement layout templates: bundled (templates/banks/*.toml) and learned on this PC from the user's corrections; flags tables that disagree with their layout"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

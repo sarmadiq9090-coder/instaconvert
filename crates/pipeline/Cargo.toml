@@ -3,7 +3,8 @@ name = "pipeline"
 description = "Page pixels/text -> canonical document: grid, readers, table assembly, values, checks"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true
@@ -26,6 +27,11 @@ check-agreement = { path = "../../checks/agreement" }
 check-completeness = { path = "../../checks/completeness" }
 check-dates = { path = "../../checks/dates" }
 check-balance = { path = "../../checks/balance" }
+check-outliers = { path = "../../checks/outliers" }
+check-subtotals = { path = "../../checks/subtotals" }
+check-columns = { path = "../../checks/columns" }
+check-duplicates = { path = "../../checks/duplicates" }
+check-total-row = { path = "../../checks/total-row" }
 engine-ppocr = { path = "../../engines/ppocr" }
 serde_json.workspace = true
 

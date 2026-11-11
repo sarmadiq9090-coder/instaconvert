@@ -3,7 +3,8 @@ name = "engine-chat-handoff"
 description = "Online reader: the user copies a prompt and a page image into their own chat tool and pastes the answer back. The app sends nothing."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [package.metadata.instaconvert]
 # `cargo xtask sync` links this into the app only, never into the sandboxed worker.

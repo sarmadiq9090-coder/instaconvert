@@ -3,7 +3,8 @@ name = "check-balance"
 description = "Running-balance check (balance tables): per row and opening + credits - debits = closing"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

@@ -8,7 +8,7 @@ use std::io::Write;
 
 use linkme::distributed_slice;
 use model::walk::{col_letter, display_text, header, t};
-use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, RowKind, Value, reason_text};
+use model::{Calendar, Cell, Dir, Document, EXPORTERS, ExportOpts, Exporter, Lang, REASONS, Reason, RowKind, Value, reason_text};
 use rust_xlsxwriter::{Color, ExcelDateTime, Format, FormatAlign, Image, Note, Workbook, Worksheet, XlsxError};
 
 pub struct Xlsx;
@@ -16,8 +16,35 @@ pub struct Xlsx;
 #[distributed_slice(EXPORTERS)]
 static XLSX: &dyn Exporter = &Xlsx;
 
-/// Largest integer an f64 holds exactly.
-const MAX_EXACT: i128 = 1 << 53;
+/// Excel keeps 15 significant digits of a number and silently turns the rest into zeros, so
+/// an amount with more digits than that (counting its decimals) is written as text, with a
+/// note saying why. Its sum is then written as text too, never as a SUM that would skip it.
+const MAX_EXACT: i128 = 1_000_000_000_000_000;
+
+static XLSX_REASONS: &[Reason] = &[Reason {
+    key: "xlsx_long_number",
+    ar: "كُتب هذا العدد نصًّا: يحفظ إكسل ١٥ رقمًا فقط من أي عدد ويحوّل الباقي أصفارًا",
+    en: "Written as text: Excel keeps only 15 digits of a number and turns the rest into zeros",
+}];
+
+#[distributed_slice(REASONS)]
+static XLSX_REASONS_REG: &[Reason] = XLSX_REASONS;
+
+/// Fits in Excel's 15 digits.
+fn exact_in_excel(m: model::Money) -> bool {
+    m.minor.abs() < MAX_EXACT
+}
+
+/// What [`write_cell`] wrote for a money value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// A typed number (summable).
+    Number(model::Money),
+    /// Too long for Excel: written as text (the caller adds the note).
+    LongText(model::Money),
+    /// Not money, or money that could not be read.
+    Other,
+}
 
 struct Fmts {
     head: Format,
@@ -49,19 +76,23 @@ fn sheet_name(base: &str, n: usize, total: usize) -> String {
     s.chars().filter(|c| !"[]:*?/\\".contains(*c)).take(31).collect()
 }
 
-/// Write one data cell; returns the money value written (for the cached SUM).
-fn write_cell(ws: &mut Worksheet, r: u32, c: u16, cell: &Cell, f: &Fmts, state: Option<&Format>) -> Result<Option<model::Money>, XlsxError> {
+/// Write one data cell; says what was written (for the SUM row and the note).
+fn write_cell(ws: &mut Worksheet, r: u32, c: u16, cell: &Cell, f: &Fmts, state: Option<&Format>) -> Result<Written, XlsxError> {
     let pick = |base: &Format| -> Format { state.map_or_else(|| base.clone(), |s| base.clone().merge(s)) };
     match cell.effective() {
         Some(Value::Money { minor, scale }) => {
-            if let Ok(m) = model::Money::from_parts(minor, *scale)
-                && m.minor.abs() < MAX_EXACT
+            let m = model::Money::from_parts(minor, *scale).ok();
+            if let Some(m) = m
+                && exact_in_excel(m)
             {
                 let v = m.minor as f64 / 10f64.powi(i32::from(m.scale));
                 ws.write_number_with_format(r, c, v, &pick(&f.money[usize::from(m.scale.min(6))]))?;
-                return Ok(Some(m));
+                return Ok(Written::Number(m));
             }
             ws.write_string_with_format(r, c, display_text(cell), &pick(&f.text))?;
+            if let Some(m) = m {
+                return Ok(Written::LongText(m));
+            }
         }
         Some(Value::Date { iso, cal: Calendar::Gregorian }) => {
             let p: Vec<u16> = iso.split('-').filter_map(|x| x.parse().ok()).collect();
@@ -79,7 +110,7 @@ fn write_cell(ws: &mut Worksheet, r: u32, c: u16, cell: &Cell, f: &Fmts, state: 
             ws.write_string_with_format(r, c, display_text(cell), &pick(&f.text))?;
         }
     }
-    Ok(None)
+    Ok(Written::Other)
 }
 
 pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError> {
@@ -99,6 +130,8 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
             ws.set_column_width(ci as u16, width)?;
         }
         let mut sums: Vec<Option<model::Money>> = vec![Some(model::Money::default()); tb.columns.len()];
+        // A column with an amount written as text: a SUM formula would skip it.
+        let mut long: Vec<bool> = vec![false; tb.columns.len()];
         let mut r = 1u32;
         for row in tb.rows.iter().filter(|x| x.kind == RowKind::Data) {
             for (ci, col) in tb.columns.iter().enumerate() {
@@ -113,15 +146,20 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
                 } else {
                     None
                 };
-                let m = write_cell(ws, r, ci as u16, cell, &f, state)?;
+                let w = write_cell(ws, r, ci as u16, cell, &f, state)?;
                 if col.role.is_money() {
-                    sums[ci] = match (sums[ci], m) {
-                        (Some(a), Some(b)) => a.checked_add(b).ok(),
-                        (s, None) if cell.raw.trim().is_empty() && cell.fix.is_none() => s,
+                    sums[ci] = match (sums[ci], w) {
+                        (Some(a), Written::Number(b) | Written::LongText(b)) => a.checked_add(b).ok(),
+                        (s, Written::Other) if cell.raw.trim().is_empty() && cell.fix.is_none() => s,
                         _ => None,
                     };
+                    long[ci] |= matches!(w, Written::LongText(_));
                 }
                 let mut note = String::new();
+                if matches!(w, Written::LongText(_)) {
+                    note.push_str(&t("xlsx_long_number", l));
+                    note.push('\n');
+                }
                 for x in &open {
                     note.push_str(&reason_text(&x.reason, &x.args, l));
                     note.push('\n');
@@ -140,9 +178,16 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
         let mut wrote_sum = false;
         for (ci, col) in tb.columns.iter().enumerate() {
             if matches!(col.role, model::Role::Amount | model::Role::Debit | model::Role::Credit) && last > 1 {
-                let result = sums[ci].map(|m| m.to_string()).unwrap_or_default();
                 let scale = sums[ci].map_or(0, |m| m.scale.min(6));
-                formulas::sum(ws, r, ci as u16, 2, last, &result, &f.money[usize::from(scale)].clone().merge(&f.head))?;
+                if long[ci] || sums[ci].is_some_and(|m| !exact_in_excel(m)) {
+                    // The exact sum as text (empty when a cell could not be read), never a
+                    // formula that would skip a text amount or round the total.
+                    ws.write_string_with_format(r, ci as u16, sums[ci].map(|m| m.to_string()).unwrap_or_default(), &f.head)?;
+                    ws.insert_note(r, ci as u16, &Note::new(t("xlsx_long_number", l)).set_author(model::APP_NAME))?;
+                } else {
+                    let result = sums[ci].map(|m| m.to_string()).unwrap_or_default();
+                    formulas::sum(ws, r, ci as u16, 2, last, &result, &f.money[usize::from(scale)].clone().merge(&f.head))?;
+                }
                 wrote_sum = true;
             }
         }
@@ -153,14 +198,18 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
         if let Some(p) = &tb.printed_total {
             label(ws, r, tb, &t("exp_printed_total", l), &f.head)?;
             let ci = p.col.as_deref().and_then(|k| tb.columns.iter().position(|c| c.key == k)).unwrap_or(tb.columns.len().saturating_sub(1));
-            match p.minor.as_deref().and_then(|m| model::Money::from_parts(m, p.scale).ok()).filter(|m| m.minor.abs() < MAX_EXACT) {
-                Some(m) => {
+            match p.minor.as_deref().and_then(|m| model::Money::from_parts(m, p.scale).ok()) {
+                Some(m) if exact_in_excel(m) => {
                     ws.write_number_with_format(
                         r,
                         ci as u16,
                         m.minor as f64 / 10f64.powi(i32::from(m.scale)),
                         &f.money[usize::from(m.scale.min(6))].clone().merge(&f.head),
                     )?;
+                }
+                Some(_) => {
+                    ws.write_string_with_format(r, ci as u16, &p.raw, &f.head)?;
+                    ws.insert_note(r, ci as u16, &Note::new(t("xlsx_long_number", l)).set_author(model::APP_NAME))?;
                 }
                 None => {
                     ws.write_string_with_format(r, ci as u16, &p.raw, &f.open)?;
@@ -193,10 +242,12 @@ pub fn build(doc: &Document, opts: &ExportOpts<'_>) -> Result<Vec<u8>, XlsxError
     wb.save_to_buffer()
 }
 
-/// Put a label in the details column (or the first non-money column).
+/// Put a label in the details column (or the first non-money column). A table of money
+/// columns only has no place for it: the label would overwrite the sum.
 fn label(ws: &mut Worksheet, r: u32, tb: &model::Table, text: &str, fmt: &Format) -> Result<(), XlsxError> {
-    let ci = tb.columns.iter().position(|c| c.role == model::Role::Details).or_else(|| tb.columns.iter().position(|c| !c.role.is_money())).unwrap_or(0);
-    ws.write_string_with_format(r, ci as u16, text, fmt)?;
+    if let Some(ci) = tb.columns.iter().position(|c| c.role == model::Role::Details).or_else(|| tb.columns.iter().position(|c| !c.role.is_money())) {
+        ws.write_string_with_format(r, ci as u16, text, fmt)?;
+    }
     Ok(())
 }
 
@@ -286,7 +337,9 @@ fn fields_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<
         } else {
             None
         };
-        write_cell(ws, r, 1, &cell, f, state)?;
+        if let Written::LongText(_) = write_cell(ws, r, 1, &cell, f, state)? {
+            ws.insert_note(r, 1, &Note::new(t("xlsx_long_number", l)).set_author(model::APP_NAME))?;
+        }
         if fd.fix.is_some() {
             ws.write_string(r, 2, &fd.raw)?;
         }

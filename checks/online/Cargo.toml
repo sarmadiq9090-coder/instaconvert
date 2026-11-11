@@ -3,7 +3,8 @@ name = "check-online"
 description = "An online reading against the local one: every difference is flagged, a table only an online service read stays open until the user decides"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

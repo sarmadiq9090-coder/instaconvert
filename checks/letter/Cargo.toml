@@ -3,7 +3,8 @@ name = "check-letter"
 description = "Letters and memos: reference number and date that do not read; body text never touched"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

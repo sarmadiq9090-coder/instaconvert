@@ -3,7 +3,8 @@ name = "app"
 description = "The instaconvert.exe binary: window, --serve, --worker, --cli"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "instaconvert"
@@ -41,10 +42,12 @@ check-letter = { path = "../../checks/letter" }
 check-numbers = { path = "../../checks/numbers" }
 check-online = { path = "../../checks/online" }
 check-outliers = { path = "../../checks/outliers" }
+check-separators = { path = "../../checks/separators" }
 check-serials = { path = "../../checks/serials" }
 check-subtotals = { path = "../../checks/subtotals" }
 check-templates = { path = "../../checks/templates" }
 check-text-order = { path = "../../checks/text-order" }
+check-total-row = { path = "../../checks/total-row" }
 check-totals = { path = "../../checks/totals" }
 check-words = { path = "../../checks/words" }
 engine-azure = { path = "../../engines/azure" }
