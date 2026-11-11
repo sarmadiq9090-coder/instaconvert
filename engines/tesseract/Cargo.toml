@@ -1,0 +1,28 @@
+[package]
+name = "engine-tesseract"
+description = "Tesseract 5 LSTM reader (Apache-2.0) through its C API, loaded at run time; tessdata_best eng/ara pinned by sha256"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.instaconvert]
+# Registers nothing yet: the model has no slot for a third, ensemble reader (lib.rs, "Wiring").
+# Remove this line in the change that adds the slot and the `ENGINES` entries.
+registers = false
+
+[dependencies]
+model.workspace = true
+models = { path = "../../crates/models" }
+ocr-common = { path = "../ocr-common" }
+libloading = "0.9"
+rayon.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+engine-indic-digits = { path = "../indic-digits" }
+ab_glyph = "0.2"
+image.workspace = true
+
+[lints]
+workspace = true

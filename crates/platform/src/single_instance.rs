@@ -7,6 +7,17 @@ pub struct Guard {
     _handle: windows_sys::Win32::Foundation::HANDLE,
 }
 
+impl Guard {
+    /// A stand-in for unit tests, which run many at once in one process.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Guard {
+            #[cfg(windows)]
+            _handle: std::ptr::null_mut(),
+        }
+    }
+}
+
 #[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

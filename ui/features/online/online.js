@@ -15,8 +15,12 @@ registerStrings("online", strings);
 const TOKEN = document.querySelector('meta[name="ic-token"]')?.content ?? "";
 let armed = false, ctx = null;
 
-export function armOnline(v) { armed = !!v; }
-export function onlineArmed() { return armed && !!state.settings?.online_enabled; }
+// v1 ships local-only (owner, 2026-11-10): this one switch hides every online control in the UI.
+// The code, strings, server routes and engines stay dormant; set it to true to bring them back.
+export const ONLINE_UI = false;
+
+export function armOnline(v) { armed = ONLINE_UI && !!v; }
+export function onlineArmed() { return ONLINE_UI && armed && !!state.settings?.online_enabled; }
 
 function errText(e) {
   const code = e.code || e.message;
@@ -77,6 +81,7 @@ function keyForm(p, status, refresh) {
 
 /** The Settings card. `row` and `sw` are the settings feature's own helpers. */
 export async function onlineCard({ row, sw, refresh }) {
+  if (!ONLINE_UI) return null;
   const card = h("section", { class: "se-card" }, row(t("onl_setting"), t("onl_setting_d"), sw()));
   if (!state.settings.online_enabled) return card;
   const status = await api.get("/online/status").catch(() => null);
@@ -260,6 +265,7 @@ export default {
   name: "online",
   init(c) {
     ctx = c;
+    if (!ONLINE_UI) return;
     on("doc", (_d, id) => {
       if (!armed) return;
       armed = false; // One document, one choice.

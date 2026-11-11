@@ -34,6 +34,7 @@ check-serials = { path = "../../checks/serials" }
 check-subtotals = { path = "../../checks/subtotals" }
 check-templates = { path = "../../checks/templates" }
 check-text-order = { path = "../../checks/text-order" }
+check-text-spans = { path = "../../checks/text-spans" }
 check-total-row = { path = "../../checks/total-row" }
 check-totals = { path = "../../checks/totals" }
 check-words = { path = "../../checks/words" }

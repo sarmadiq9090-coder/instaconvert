@@ -1,6 +1,6 @@
 //! Layouts learned on this PC from documents the user reviewed (`check_templates::learned`).
 //!
-//! Behind the `learn_layouts` setting, off by default: while off, every route here answers
+//! Behind the `learn_layouts` setting, on by default (owner, 2026-11-10): while off, every route here answers
 //! without touching the learned-layouts folder, and mutating ones refuse with `learn_off`.
 //! Learning happens only on the user's request and only from a document with no open flag.
 //! Nothing here writes to a document: a learned layout gives hints and can raise flags in

@@ -53,10 +53,11 @@ pub const MAX_OUTPUT: usize = 2 * 1024 * 1024 * 1024;
 pub const OUTPUT_BASE: usize = 64 * 1024 * 1024;
 pub const OUTPUT_PER_PAGE: usize = 12 * 1024 * 1024;
 /// Wall-clock limit: a base for start-up and decoding, plus this much per page
-/// once the worker has said how many pages there are, at most [`MAX_RUN_MS`].
+/// once the worker has said how many pages there are. No other cap: [`MAX_RUN_MS`] is
+/// what [`MAX_PAGES`] pages get (8 h 22 min), so every page keeps its 60 s.
 pub const BASE_RUN_MS: u64 = 120_000;
 pub const PER_PAGE_MS: u64 = 60_000;
-pub const MAX_RUN_MS: u64 = 8 * 60 * 60_000;
+pub const MAX_RUN_MS: u64 = BASE_RUN_MS + PER_PAGE_MS * MAX_PAGES as u64;
 /// A page image's longest side (what `pdf` renders at most).
 pub const MAX_PAGE_SIDE: u32 = pdf::MAX_SIDE_PX;
 
@@ -74,9 +75,9 @@ pub fn pages_bound(input: &[u8]) -> u32 {
     if pdf::sniff(input) == Some("pdf") { (input.len() / MIN_PDF_BYTES_PER_PAGE).clamp(1, MAX_PAGES as usize) as u32 } else { 1 }
 }
 
-/// The wall-clock limit once the worker reported `pages`.
+/// The wall-clock limit once the worker reported `pages` (never more than [`MAX_PAGES`]).
 pub fn run_limit_ms(base: u64, pages: u32) -> u64 {
-    base.saturating_add(PER_PAGE_MS.saturating_mul(pages as u64)).min(MAX_RUN_MS)
+    base.saturating_add(PER_PAGE_MS.saturating_mul(u64::from(pages.min(MAX_PAGES))))
 }
 
 #[cfg(test)]
@@ -735,10 +736,24 @@ pub fn gray_png_size(png: &[u8]) -> Option<(u32, u32)> {
     ok.then_some((w, ht))
 }
 
+/// The most bytes an honest PNG of a `width` x `height` 8-bit grayscale page takes: its raw
+/// rows (one filter byte each) plus deflate's worst case, chunk headers and some slack. A
+/// page image longer than this carries something that is not the page.
+pub fn max_page_png_len(width: u32, height: u32) -> usize {
+    let raw = (width as usize + 1).saturating_mul(height as usize);
+    raw.saturating_add(raw / 8).saturating_add(64 * 1024)
+}
+
+/// The output cap per page: `png` is the worker's format, says exactly `width` x `height`
+/// in its IHDR, and is no longer than such a page can honestly be.
+pub fn page_png_fits(png: &[u8], width: u32, height: u32) -> bool {
+    gray_png_size(png) == Some((width, height)) && png.len() <= max_page_png_len(width, height)
+}
+
 /// Decode a page image under limits: the header must say exactly `width` x `height`, and the
 /// decoder may not allocate more than that image needs.
 pub fn decode_page_png(png: &[u8], width: u32, height: u32) -> Option<image::GrayImage> {
-    if gray_png_size(png)? != (width, height) {
+    if !page_png_fits(png, width, height) {
         return None;
     }
     let mut limits = image::Limits::default();
@@ -861,13 +876,17 @@ fn run_child(
     let spec =
         platform::sandbox::Spec { exe, args: &[ARG], env: &env, memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
     let max_pages = pages_bound(bytes);
+    // Everything that can fail before the worker runs fails first: once it is started, every
+    // way out of this function kills it.
+    let header = serde_json::to_vec(req).map_err(|e| internal(e.to_string()))?;
     let mut child = platform::sandbox::spawn(&spec).map_err(|e| ("sandbox".to_string(), e.to_string()))?;
     let level = child.level;
-    let mut stdin = child.stdin.take().ok_or_else(|| internal("stdin".into()))?;
-    let mut stdout = child.stdout.take().ok_or_else(|| internal("stdout".into()))?;
+    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        child.kill();
+        return Err(internal("the worker has no stdin or stdout".into()));
+    };
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
     cancel.attach(child.clone());
-    let header = serde_json::to_vec(req).map_err(|e| internal(e.to_string()))?;
     let payload = bytes.to_vec();
     let writer = std::thread::spawn(move || -> std::io::Result<()> {
         stdin.write_all(&header)?;
@@ -1005,8 +1024,8 @@ pub fn convert_in_child_with(exe: &Path, bytes: &[u8], req: &Request, on_event: 
             if let Some(i) = doc.pages.iter().enumerate().position(|(i, p)| p.i != i as u32) {
                 return Err(internal(format!("page {} is out of place in the document", i + 1)));
             }
-            // Headers only: the server decodes later, under the same limits.
-            if let Some(i) = pages.iter().zip(&doc.pages).position(|(png, pg)| gray_png_size(png) != Some((pg.width, pg.height))) {
+            // Headers and lengths only: the server decodes later, under the same limits.
+            if let Some(i) = pages.iter().zip(&doc.pages).position(|(png, pg)| !page_png_fits(png, pg.width, pg.height)) {
                 return Err(internal(format!("page image {i} does not match its page")));
             }
             Ok(Output { pages, doc })
@@ -1306,6 +1325,31 @@ mod tests {
     }
 
     #[test]
+    fn a_page_image_is_no_longer_than_its_page_can_be() {
+        let p = gray_png(40, 30);
+        assert!(page_png_fits(&p, 40, 30));
+        assert!(!page_png_fits(&p, 30, 40));
+        // Noise does not compress: the bound still holds for an honest encoder.
+        let mut seed = 0x2545_f491_u32;
+        let noise = image::GrayImage::from_fn(300, 200, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            image::Luma([seed as u8])
+        });
+        let n = png(&noise);
+        assert!(n.len() > 300 * 200, "incompressible: {}", n.len());
+        assert!(page_png_fits(&n, 300, 200));
+        // A tiny page with megabytes after it: not a page image, and never decoded.
+        let mut big = p.clone();
+        big.resize(max_page_png_len(40, 30) + 1, 0);
+        assert!(!page_png_fits(&big, 40, 30));
+        assert!(decode_page_png(&big, 40, 30).is_none());
+        // The largest page's bound still fits in one frame.
+        assert!(max_page_png_len(MAX_PAGE_SIDE, MAX_PAGE_SIDE) <= MAX_FRAME);
+    }
+
+    #[test]
     fn the_limits_grow_with_the_pages_up_to_their_caps() {
         assert_eq!(output_cap(0), OUTPUT_BASE);
         assert_eq!(output_cap(10), OUTPUT_BASE + 10 * OUTPUT_PER_PAGE);
@@ -1313,7 +1357,10 @@ mod tests {
         assert_eq!(run_limit_ms(BASE_RUN_MS, 1), BASE_RUN_MS + PER_PAGE_MS);
         assert_eq!(run_limit_ms(BASE_RUN_MS, 400), BASE_RUN_MS + 400 * PER_PAGE_MS);
         assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS);
-        assert_eq!(MAX_RUN_MS, 8 * 3_600_000);
+        // 60 s for every page the worker may report: no cap below that (the old 30 min, or
+        // 8 h, cut a 500-page document short).
+        assert_eq!(run_limit_ms(BASE_RUN_MS, MAX_PAGES), BASE_RUN_MS + u64::from(MAX_PAGES) * PER_PAGE_MS);
+        assert_eq!(run_limit_ms(BASE_RUN_MS, MAX_PAGES + 1), run_limit_ms(BASE_RUN_MS, MAX_PAGES));
     }
 
     #[test]
@@ -1561,7 +1608,7 @@ mod tests {
     fn limits_scale_with_pages() {
         assert_eq!(run_limit_ms(BASE_RUN_MS, 0), BASE_RUN_MS);
         assert_eq!(run_limit_ms(BASE_RUN_MS, 10), BASE_RUN_MS + 10 * PER_PAGE_MS);
-        assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS, "8 h at most");
+        assert_eq!(run_limit_ms(BASE_RUN_MS, u32::MAX), MAX_RUN_MS, "MAX_PAGES at most");
         assert_eq!(output_cap(0), OUTPUT_BASE);
         assert_eq!(output_cap(100), OUTPUT_BASE + 100 * OUTPUT_PER_PAGE);
         assert_eq!(output_cap(u32::MAX), MAX_OUTPUT);

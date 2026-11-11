@@ -1,0 +1,6 @@
+{
+  "name": "instaconvert-improve-worker",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node worker.test.js" }
+}
