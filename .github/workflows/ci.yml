@@ -1,9 +1,11 @@
 name: CI
 
+# Private repo (D-051): Actions minutes are capped at 2,000 a month and Windows minutes count
+# double. So: no runs on branch pushes (agents verify locally first), Linux jobs on pull requests,
+# and the Windows jobs (windows, msix) only by hand or on a PR labelled `release-day`.
 on:
-  push:
-    branches: [main, "claude/**"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -83,6 +85,7 @@ jobs:
       - run: PDFIUM_DIR="$HOME/pdfium" cargo test --workspace
 
   windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'release-day')
     runs-on: windows-latest
     env:
       # minisign 0.12 (github.com/jedisct1/minisign), checksum-pinned (same as Lemon's release.yml).
@@ -195,6 +198,7 @@ jobs:
   # The Store package: Store build (no updater) + Explorer menu DLL + the readers, packed, test-signed,
   # installed, --selftest inside the package, upgraded over itself (data kept), removed.
   msix:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'release-day')
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
