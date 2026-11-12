@@ -1,0 +1,28 @@
+{
+ "model_sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+ "split": "devf2",
+ "metrics": {
+  "ar": {
+   "n": 7194,
+   "exact": 0.2577,
+   "cer": 0.74792,
+   "wer": 0.84486,
+   "digit_err_western": 0.05831,
+   "digit_err_indic": 1.0,
+   "digits_western": 18197,
+   "digits_indic": 9547,
+   "ece": 0.2748
+  },
+  "en": {
+   "n": 7206,
+   "exact": 0.9387,
+   "cer": 0.00729,
+   "wer": 0.04681,
+   "digit_err_western": 0.0032,
+   "digit_err_indic": null,
+   "digits_western": 27479,
+   "digits_indic": 0,
+   "ece": 0.0564
+  }
+ }
+}

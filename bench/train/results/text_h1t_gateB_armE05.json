@@ -1,0 +1,66 @@
+{
+ "r6w06o3/main/ar": {
+  "N": 6028,
+  "app_exact": 0.8315,
+  "silent": 10,
+  "ub95": 0.00281,
+  "flags": 0.2828,
+  "pass": false
+ },
+ "r6w06o3/main/en": {
+  "N": 5972,
+  "app_exact": 0.9149,
+  "silent": 6,
+  "ub95": 0.00198,
+  "flags": 0.1782,
+  "pass": true
+ },
+ "r6w06o3/vocab/ar": {
+  "N": 1205,
+  "app_exact": 0.8747,
+  "silent": 7,
+  "ub95": 0.01088,
+  "flags": 0.2307,
+  "pass": false
+ },
+ "r6w06o3/vocab/en": {
+  "N": 1195,
+  "app_exact": 0.9113,
+  "silent": 3,
+  "ub95": 0.00648,
+  "flags": 0.169,
+  "pass": false
+ },
+ "armE05o3/main/ar": {
+  "N": 6028,
+  "app_exact": 0.8361,
+  "silent": 11,
+  "ub95": 0.00302,
+  "flags": 0.2742,
+  "pass": false
+ },
+ "armE05o3/main/en": {
+  "N": 5972,
+  "app_exact": 0.9149,
+  "silent": 6,
+  "ub95": 0.00198,
+  "flags": 0.1782,
+  "pass": true
+ },
+ "armE05o3/vocab/ar": {
+  "N": 1205,
+  "app_exact": 0.8631,
+  "silent": 8,
+  "ub95": 0.01195,
+  "flags": 0.2382,
+  "pass": false
+ },
+ "armE05o3/vocab/en": {
+  "N": 1195,
+  "app_exact": 0.9105,
+  "silent": 3,
+  "ub95": 0.00648,
+  "flags": 0.169,
+  "pass": false
+ }
+}
