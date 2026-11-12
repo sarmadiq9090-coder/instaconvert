@@ -22,17 +22,18 @@ REAL = [("/home/user/ic-models/realscan/dev", "realscan"), ("/home/user/ic-model
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("anchor"); ap.add_argument("ft"); ap.add_argument("out")
     ap.add_argument("--alphas", default="0.3,0.5,0.7"); ap.add_argument("--cache", default="/home/user/ic-models/reads")
+    ap.add_argument("--ref", help="model the criteria compare to (default: the blending anchor)")
     ap.add_argument("--exclude", help="JSON list of ids left out of every criterion (e.g. the epoch-selection subset)")
     a = ap.parse_args()
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     alphas = [float(x) for x in a.alphas.split(",")]
-    models = {"anchor": a.anchor}
+    models = {"anchor": a.ref or a.anchor}  # "anchor" = the comparison reference
     for al in alphas:
         m = out / f"blend_a{al}.onnx"
         if not m.exists():
             subprocess.run([sys.executable, str(HERE / "blend_onnx.py"), a.anchor, a.ft, str(al), str(m)], check=True)
         models[str(al)] = str(m)
-    res = {"anchor_sha256": V.sha_file(a.anchor), "ft_sha256": V.sha_file(a.ft), "alphas": {}}
+    res = {"reference_sha256": V.sha_file(a.ref or a.anchor), "blend_anchor_sha256": V.sha_file(a.anchor), "ft_sha256": V.sha_file(a.ft), "alphas": {}}
     data = {}
     excl = set(json.load(open(a.exclude))) if a.exclude else set()
     res["excluded_ids"] = len(excl)

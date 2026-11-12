@@ -17,3 +17,6 @@ Owner, 2026-11-10: «دربه حسب الستاندر لكي تكون كفائت
 | Metrics each round | CER and WER per script on devf and the real dev set; digit error rate (Western and Arabic-Indic); H1 silent numeric per 10k under the deployed vote; ECE of the flag confidence | exact line accuracy, deployed silent / flags, H1, H1-T; since 2026-11-10 `metrics_v3.py` adds CER, WER, digit error rate and ECE per script (results/metrics/) | run it every round |
 | Verdicts | One sealed gateB look per winner | rules v3; at most 5 candidates per gate | none |
 | Records | Each result is a `fact` with its results file and sha; each recipe is a `decision` | brain events, logged locally | add the results file sha to every fact |
+
+## Pre-registered runs (criteria written before each run; never changed after results)
+- arm C: ARM_C.md · arm C2: ARM_C2.md · arm D: ARM_D.md · arm E: ARM_E.md (2026-11-12) · owner round: OWNER_ROUND.md (not run)
