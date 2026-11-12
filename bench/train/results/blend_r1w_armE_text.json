@@ -1,0 +1,205 @@
+{
+ "reference_sha256": "dbfdeb3c585ee98f42529328645e68e382876f96a4b7c74c0ad5428337914a8f",
+ "blend_anchor_sha256": "2aa4427d73ab203fd5fffc9ac7dc4839a43e8335b2ad7347cf948b335f2d0376",
+ "ft_sha256": "0e4976a79ca3edb8e09b40183b35e8439ca977c4795046d65d87468e265ec6ec",
+ "alphas": {
+  "0.4": {
+   "sha256": "ef7b49e613bbf00a82e64348fbf1c49bb60df1a650a3da6e0373a40259338edf",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.04912,
+     "rel": -0.0447
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00481,
+     "rel": -0.0985
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05091,
+     "rel": -0.0238
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00243,
+     "rel": -0.0181
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06252,
+     "rel": -0.0228
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.09226,
+     "rel": -0.2057
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.04352,
+     "rel": -0.0259
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01822,
+     "rel": -0.1138
+    }
+   },
+   "families_worse": [],
+   "eligible": true,
+   "mean_real_gain": 0.0921
+  },
+  "0.5": {
+   "sha256": "d1ffcab6d604cbf26d323216c5b7e4b3420ded126fba9ed9fadfa7a71b7c96f6",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.0487,
+     "rel": -0.0529
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00457,
+     "rel": -0.1431
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05159,
+     "rel": -0.0107
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00239,
+     "rel": -0.0326
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06193,
+     "rel": -0.032
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.09063,
+     "rel": -0.2197
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.04381,
+     "rel": -0.0194
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01762,
+     "rel": -0.143
+    }
+   },
+   "families_worse": [],
+   "eligible": true,
+   "mean_real_gain": 0.1035
+  },
+  "0.6": {
+   "sha256": "a4083f191734f18f0db92fa444c5684aa435708cc824b5c066a95a44d5ba1469",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.04876,
+     "rel": -0.0518
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00427,
+     "rel": -0.2007
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05222,
+     "rel": 0.0014
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00241,
+     "rel": -0.0254
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.0618,
+     "rel": -0.034
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.08816,
+     "rel": -0.241
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.04227,
+     "rel": -0.054
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01685,
+     "rel": -0.1806
+    }
+   },
+   "families_worse": [],
+   "eligible": false,
+   "mean_real_gain": 0.1274
+  },
+  "0.7": {
+   "sha256": "2d24d744941db2842da589ecbf7171ff79b9ee8005f1b88344f973982d4aded4",
+   "pooled": {
+    "devf2/ar": {
+     "anchor": 0.05142,
+     "blend": 0.04915,
+     "rel": -0.0441
+    },
+    "devf2/en": {
+     "anchor": 0.00534,
+     "blend": 0.00389,
+     "rel": -0.2714
+    },
+    "devf/ar": {
+     "anchor": 0.05215,
+     "blend": 0.05365,
+     "rel": 0.0287
+    },
+    "devf/en": {
+     "anchor": 0.00247,
+     "blend": 0.00239,
+     "rel": -0.0326
+    },
+    "realscan/ar": {
+     "anchor": 0.06398,
+     "blend": 0.06192,
+     "rel": -0.0321
+    },
+    "realscan/en": {
+     "anchor": 0.11615,
+     "blend": 0.08569,
+     "rel": -0.2623
+    },
+    "realdev/ar": {
+     "anchor": 0.04468,
+     "blend": 0.04179,
+     "rel": -0.0648
+    },
+    "realdev/en": {
+     "anchor": 0.02056,
+     "blend": 0.01583,
+     "rel": -0.2301
+    }
+   },
+   "families_worse": [],
+   "eligible": false,
+   "mean_real_gain": 0.1473
+  }
+ },
+ "excluded_ids": 0,
+ "eligible": [
+  0.4,
+  0.5
+ ],
+ "selected": 0.5
+}
