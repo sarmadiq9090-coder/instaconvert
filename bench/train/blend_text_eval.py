@@ -22,6 +22,7 @@ REAL = [("/home/user/ic-models/realscan/dev", "realscan"), ("/home/user/ic-model
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("anchor"); ap.add_argument("ft"); ap.add_argument("out")
     ap.add_argument("--alphas", default="0.3,0.5,0.7"); ap.add_argument("--cache", default="/home/user/ic-models/reads")
+    ap.add_argument("--exclude", help="JSON list of ids left out of every criterion (e.g. the epoch-selection subset)")
     a = ap.parse_args()
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     alphas = [float(x) for x in a.alphas.split(",")]
@@ -33,8 +34,10 @@ def main():
         models[str(al)] = str(m)
     res = {"anchor_sha256": V.sha_file(a.anchor), "ft_sha256": V.sha_file(a.ft), "alphas": {}}
     data = {}
+    excl = set(json.load(open(a.exclude))) if a.exclude else set()
+    res["excluded_ids"] = len(excl)
     for d, s in SYN + REAL:
-        rows = V.load_rows(d, s)
+        rows = [r for r in V.load_rows(d, s) if r["id"] not in excl]
         data[s] = (rows, {k: per_line(rows, V.reads_single(f, d, s, 4, a.cache)) for k, f in models.items()})
     for al in alphas:
         k = str(al); row = {"sha256": V.sha_file(models[k]), "pooled": {}, "families_worse": [], "eligible": True}
