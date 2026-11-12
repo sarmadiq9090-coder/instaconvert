@@ -1,0 +1,1 @@
+{"name": "armD", "data": ["rec-armc", ["rec-r6", 20000], ["rec-train", 15000], "rec-real3en"], "sel": "rec-devfsel", "base": "r6_a0.6.onnx", "epochs": 4, "lp_epochs": 0, "lr": 5e-05, "l2sp": 0.0005, "ema": 0.999, "bs": 32, "hours": 3.5, "workers": 8, "seed": 7, "gpu_hours": 1.448}
