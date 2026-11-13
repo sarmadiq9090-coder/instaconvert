@@ -4,32 +4,57 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use engine_indic_digits::{Templates, VOC};
-use serde::Serialize;
+use engine_indic_digits::Templates;
+use serde::{Deserialize, Serialize};
 
+use crate::calib::calibration;
 use crate::row::{Feat, Row, dequantize, dist2, quantize};
 use crate::teach::{DocRefusal, LearnReport, Lesson, Refusal, Script, Source, printed};
-use crate::{
-    MAX_ACTIVE_PER_CLASS, MAX_EXEMPLARS, MAX_PENDING_PER_CLASS, MAX_SEEN, NEAR_DUPLICATE, PAUSE_AFTER_CONFLICTS, PER_CLASS_PER_DOCUMENT, PER_DOCUMENT,
-};
+use crate::{MAX_ACTIVE_PER_CLASS, MAX_EXEMPLARS, MAX_PENDING_PER_CLASS, MAX_SEEN, NCLASS, PAUSE_AFTER_CONFLICTS, PER_CLASS_PER_DOCUMENT, PER_DOCUMENT};
 
-pub(crate) const NCLASS: usize = VOC.len();
-
-/// One class of one script. Both lists are kept sorted (canonical order).
+/// One class of one script. Both lists are kept sorted (canonical order). A pending exemplar
+/// carries nothing but its bytes (council C.2: no document tag).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Class {
     pub active: Vec<Row>,
-    /// Exemplar and the tag of the document that taught it ([`crate::DocKey`]).
-    pub pending: Vec<(Row, u8)>,
+    pub pending: Vec<Row>,
+}
+
+/// Shadow-mode counts (council A.2): aggregate integers only, no cell, document or time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shadow {
+    /// Open Arabic-Indic disagreements B_mem would have settled ([`crate::phase2::settle`]).
+    pub would_resolve: u64,
+    /// Of those, cells whose final reviewed value differs from what B_mem agreed with (a
+    /// would-be shared error).
+    pub would_resolve_overturned: u64,
+    /// Pages where the memory passed the R5 competence check ([`crate::phase2::competence`]).
+    pub competence_pass: u64,
+    /// Pages where it did not (memory off for the page).
+    pub competence_fail: u64,
+}
+
+impl Shadow {
+    fn add(&mut self, d: &Shadow) {
+        self.would_resolve = self.would_resolve.saturating_add(d.would_resolve);
+        self.would_resolve_overturned = self.would_resolve_overturned.saturating_add(d.would_resolve_overturned);
+        self.competence_pass = self.competence_pass.saturating_add(d.competence_pass);
+        self.competence_fail = self.competence_fail.saturating_add(d.competence_fail);
+    }
 }
 
 /// The PC glyph memory. Holds no cell, page, document, file name, amount, date or time:
-/// per script and class only sorted exemplars, a write counter, the conflict count and the
-/// keyed fingerprints of documents already learned (sorted, at most 256).
+/// per script and class only sorted exemplars, a write counter, the conflict and overturn
+/// counts, the shadow counts and the keyed content fingerprints of tables already learned
+/// (sorted, at most [`MAX_SEEN`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Memory {
     pub(crate) generation: u64,
     pub(crate) conflicts: u32,
+    /// Cells the memory settled live that the user then typed differently (council R9b).
+    pub(crate) overturns: u64,
+    pub(crate) shadow: Shadow,
     pub(crate) seen: BTreeSet<[u8; 8]>,
     pub(crate) classes: [[Class; NCLASS]; 2],
 }
@@ -45,7 +70,12 @@ impl Default for Memory {
 pub struct Stats {
     pub paused: bool,
     pub conflicts: u32,
-    pub documents: usize,
+    /// Phase 2 would act now ([`Memory::phase2_live`]).
+    pub phase2: bool,
+    pub overturns: u64,
+    pub shadow: Shadow,
+    /// Tables learned (fingerprints kept; at most [`MAX_SEEN`]).
+    pub tables: usize,
     pub active: usize,
     pub pending: usize,
     pub classes: Vec<ClassStats>,
@@ -75,15 +105,62 @@ struct Candidate {
     feat: Feat,
 }
 
+fn tau_q(script: usize) -> f32 {
+    calibration(Script::ALL[script]).near_duplicate
+}
+
 impl Memory {
     /// An empty memory (also what Forget leaves).
     pub fn new() -> Self {
-        Self { generation: 0, conflicts: 0, seen: BTreeSet::new(), classes: std::array::from_fn(|_| std::array::from_fn(|_| Class::default())) }
+        Self {
+            generation: 0,
+            conflicts: 0,
+            overturns: 0,
+            shadow: Shadow::default(),
+            seen: BTreeSet::new(),
+            classes: std::array::from_fn(|_| std::array::from_fn(|_| Class::default())),
+        }
     }
 
     /// Too many conflicts: the memory neither learns nor answers until Forget.
     pub fn is_paused(&self) -> bool {
         self.conflicts >= PAUSE_AFTER_CONFLICTS
+    }
+
+    /// Whether phase 2 may change reads in the product now: [`crate::PHASE2`] is on, the memory
+    /// is not paused, and the user has never overturned a cell it settled (council R9b: the
+    /// first overturn turns phase 2 off on this PC, back to shadow, until Forget). Learning and
+    /// shadow counts go on either way unless the memory is paused.
+    pub fn phase2_live(&self) -> bool {
+        self.phase2_live_with(crate::PHASE2)
+    }
+
+    pub(crate) fn phase2_live_with(&self, phase2: bool) -> bool {
+        phase2 && !self.is_paused() && self.overturns == 0
+    }
+
+    pub fn overturns(&self) -> u64 {
+        self.overturns
+    }
+
+    pub fn shadow(&self) -> Shadow {
+        self.shadow
+    }
+
+    /// Add one conversion's or one review's shadow counts (saturating). The caller saves.
+    pub fn record_shadow(&mut self, delta: &Shadow) {
+        if *delta == Shadow::default() {
+            return;
+        }
+        self.shadow.add(delta);
+        self.generation = self.generation.saturating_add(1);
+    }
+
+    /// The user typed a different value in a cell the memory settled live (council R9b).
+    /// The caller saves; from now on [`Memory::phase2_live`] is false until Forget.
+    pub fn record_overturn(&mut self) {
+        self.overturns = self.overturns.saturating_add(1);
+        self.generation = self.generation.saturating_add(1);
     }
 
     pub fn active_len(&self) -> usize {
@@ -114,36 +191,49 @@ impl Memory {
         Stats {
             paused: self.is_paused(),
             conflicts: self.conflicts,
-            documents: self.seen.len(),
+            phase2: self.phase2_live(),
+            overturns: self.overturns,
+            shadow: self.shadow,
+            tables: self.seen.len(),
             active: self.active_len(),
             pending: self.pending_len(),
             classes,
         }
     }
 
-    /// Learn from one reviewed document. `font` = IndicB's font templates
-    /// (`engine_indic_digits::templates()`), used to refuse Arabic-Indic glyphs whose label they
-    /// contradict unanimously; typed values are exempt. On `Ok` the memory may have changed
-    /// (the caller saves it); on `Err` it has not.
+    /// Learn from one reviewed document. `font` = IndicB's font templates (the parent's copy of
+    /// `engine_indic_digits::templates()`), used to refuse Arabic-Indic glyphs whose label they
+    /// contradict unanimously; typed values are exempt (council M4; see [`crate::teach`] for
+    /// why it is not a poisoning defence). On `Ok` the memory may have changed (the caller saves
+    /// it); on `Err` it has not.
     pub fn learn(&mut self, lesson: &Lesson, font: Option<&Templates>) -> Result<LearnReport, DocRefusal> {
         if self.is_paused() {
             return Err(DocRefusal::Paused);
         }
-        if self.seen.contains(&lesson.key.0) {
+        let teaching: Vec<_> = lesson.tables.iter().filter(|t| t.refusal().is_none()).collect();
+        if !teaching.is_empty() && teaching.iter().all(|t| self.seen.contains(&t.key.0)) {
             return Err(DocRefusal::Duplicate);
         }
         if lesson.open_flags > 0 {
             return Err(DocRefusal::OpenFlags);
         }
         let mut report = LearnReport::default();
-        let tag = lesson.key.tag();
 
-        // 1. The trust rule, then the font-template label guard.
+        // 1. The trust rule (table, fingerprint, script, cell), then the font-template label guard.
         let mut offered: [[Vec<Row>; NCLASS]; 2] = std::array::from_fn(|_| std::array::from_fn(|_| Vec::new()));
+        let mut keys: BTreeSet<[u8; 8]> = BTreeSet::new();
         for table in &lesson.tables {
-            let table_refusal = table.refusal();
+            let mut table_refusal = table.refusal();
+            if table_refusal.is_none() {
+                if self.seen.contains(&table.key.0) {
+                    table_refusal = Some(Refusal::Duplicate);
+                } else {
+                    keys.insert(table.key.0);
+                }
+            }
             for cell in &table.cells {
-                if let Some(r) = table_refusal.or_else(|| cell.source.refusal()) {
+                let script = (!calibration(cell.script).learning).then_some(Refusal::ScriptNotLearned);
+                if let Some(r) = table_refusal.or(script).or_else(|| cell.source.refusal()) {
                     report.refuse(r, cell.glyphs.len());
                     continue;
                 }
@@ -195,7 +285,7 @@ impl Memory {
         for i in 0..chosen.len() {
             for j in i + 1..chosen.len() {
                 let (a, b) = (&chosen[i], &chosen[j]);
-                if a.script == b.script && a.class != b.class && dist2(&a.feat, &b.feat) <= NEAR_DUPLICATE {
+                if a.script == b.script && a.class != b.class && dist2(&a.feat, &b.feat) <= tau_q(a.script) {
                     alive[i] = false;
                     alive[j] = false;
                 }
@@ -203,26 +293,26 @@ impl Memory {
         }
         report.refuse(Refusal::InconsistentInDocument, alive.iter().filter(|a| !**a).count());
 
-        // 4. Pairs with what the memory held before this document.
-        let existing: Vec<(Slot, usize, Feat, Option<u8>)> = self.slots();
+        // 4. Pairs with what the memory held before this document. Everything there came from
+        // tables with other fingerprints (seen ones are refused above), so a near-duplicate of
+        // the same label in a pending exemplar is a confirmation by a different statement.
+        let existing: Vec<(Slot, usize, Feat)> = self.slots();
         let mut removed: HashSet<Slot> = HashSet::new();
         let mut pairs: u32 = 0;
         let mut verdict: Vec<(bool, Vec<Slot>, bool)> = Vec::with_capacity(chosen.len()); // (conflict, matches, known)
         for (g, ok) in chosen.iter().zip(&alive) {
             let (mut conflict, mut matches, mut known) = (false, Vec::new(), false);
             if *ok {
-                for (slot, class, feat, ptag) in existing.iter().filter(|e| slot_script(e.0) == g.script) {
-                    if dist2(&g.feat, feat) > NEAR_DUPLICATE {
+                for (slot, class, feat) in existing.iter().filter(|e| slot_script(e.0) == g.script) {
+                    if dist2(&g.feat, feat) > tau_q(g.script) {
                         continue;
                     }
                     if *class != g.class {
                         conflict = true;
                         removed.insert(*slot);
                         pairs = pairs.saturating_add(1);
-                    } else if let Some(t) = ptag {
-                        if *t != tag {
-                            matches.push(*slot);
-                        }
+                    } else if matches!(slot, Slot::Pending(..)) {
+                        matches.push(*slot);
                     } else {
                         known = true;
                     }
@@ -263,7 +353,8 @@ impl Memory {
         report.activated = activate.len() + new_active.len();
         report.pending = new_pending.len();
         if removed.is_empty() && activate.is_empty() && new_active.is_empty() && new_pending.is_empty() {
-            // Nothing to keep: the memory (and its record of documents) stays as it was.
+            // Nothing to keep: the memory (and its record of tables) stays as it was. None of
+            // these tables left anything a rescan of it could confirm.
             return Ok(report);
         }
         for s in 0..2 {
@@ -277,25 +368,26 @@ impl Memory {
                         continue;
                     }
                     if activate.contains(&(s, c, i)) {
-                        active.push(p.0);
+                        active.push(*p);
                     } else {
                         pending.push(*p);
                     }
                 }
                 active.extend(new_active.iter().filter(|n| n.0 == s && n.1 == c).map(|n| n.2));
-                pending.extend(new_pending.iter().filter(|n| n.0 == s && n.1 == c).map(|n| (n.2, tag)));
+                pending.extend(new_pending.iter().filter(|n| n.0 == s && n.1 == c).map(|n| n.2));
                 active.sort_unstable();
                 pending.sort_unstable();
                 evict_closest(&mut active, MAX_ACTIVE_PER_CLASS, |r| r);
-                evict_closest(&mut pending, MAX_PENDING_PER_CLASS, |p| &p.0);
+                evict_closest(&mut pending, MAX_PENDING_PER_CLASS, |r| r);
                 *class = Class { active, pending };
             }
         }
         self.enforce_total();
-        self.seen.insert(lesson.key.0);
+        self.seen.extend(keys.iter().copied());
         while self.seen.len() > MAX_SEEN {
-            // Sorted keyed hashes: dropping the smallest other key is a random, order-free choice.
-            let Some(drop) = self.seen.iter().find(|k| **k != lesson.key.0).copied() else { break };
+            // Sorted keyed hashes: dropping the smallest key not of this lesson is a random,
+            // order-free choice.
+            let Some(drop) = self.seen.iter().find(|k| !keys.contains(*k)).copied() else { break };
             self.seen.remove(&drop);
         }
         self.generation = self.generation.saturating_add(1);
@@ -305,19 +397,20 @@ impl Memory {
         Ok(report)
     }
 
-    fn slots(&self) -> Vec<(Slot, usize, Feat, Option<u8>)> {
+    fn slots(&self) -> Vec<(Slot, usize, Feat)> {
         let mut out = Vec::with_capacity(self.len());
         for s in 0..2 {
             for (c, class) in self.classes[s].iter().enumerate() {
-                out.extend(class.active.iter().enumerate().map(|(i, r)| (Slot::Active(s, c, i), c, dequantize(r), None)));
-                out.extend(class.pending.iter().enumerate().map(|(i, p)| (Slot::Pending(s, c, i), c, dequantize(&p.0), Some(p.1))));
+                out.extend(class.active.iter().enumerate().map(|(i, r)| (Slot::Active(s, c, i), c, dequantize(r))));
+                out.extend(class.pending.iter().enumerate().map(|(i, r)| (Slot::Pending(s, c, i), c, dequantize(r))));
             }
         }
         out
     }
 
-    /// Keep the whole memory under [`MAX_EXEMPLARS`] (and so the file under 4 MiB): pending
-    /// exemplars go first, from the fullest class; then active ones.
+    /// Keep the whole memory under [`MAX_EXEMPLARS`]: pending exemplars go first, from the
+    /// fullest class; then active ones. With Western learning off the per-class caps already sum
+    /// to the total (a compile-time assertion), so this is a second line of defence.
     fn enforce_total(&mut self) {
         while self.len() > MAX_EXEMPLARS {
             let all = self.classes.iter_mut().flatten();
@@ -326,7 +419,7 @@ impl Memory {
                 && !c.pending.is_empty()
             {
                 let cap = c.pending.len() - 1;
-                evict_closest(&mut c.pending, cap, |p| &p.0);
+                evict_closest(&mut c.pending, cap, |r| r);
                 continue;
             }
             let Some(c) = self.classes.iter_mut().flatten().max_by_key(|c| c.active.len()) else { break };

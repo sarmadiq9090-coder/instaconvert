@@ -2,6 +2,7 @@
 .feat
 .gen
 .mac
+.overturns
 .schema
 .scripts
 .scripts.arabic-indic
@@ -9,11 +10,11 @@
 .scripts.arabic-indic.classes.*
 .scripts.arabic-indic.classes.*.active
 .scripts.arabic-indic.classes.*.pending
-.scripts.arabic-indic.classes.*.pending_docs
 .scripts.western
 .scripts.western.classes
-.scripts.western.classes.*
-.scripts.western.classes.*.active
-.scripts.western.classes.*.pending
-.scripts.western.classes.*.pending_docs
 .seen
+.shadow
+.shadow.competence_fail
+.shadow.competence_pass
+.shadow.would_resolve
+.shadow.would_resolve_overturned

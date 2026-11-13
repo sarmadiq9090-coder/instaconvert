@@ -1,15 +1,16 @@
-//! Using the memory: conversion to IndicB's `Templates` and a suggest-only third read
-//! (`pc-memory@v1`). Nothing here can change a value: a [`Suggestion`] is text plus a distance;
-//! whether it may sit on an open flag is the pipeline's rule (council M1: 2-of-3 with reader B,
-//! never a value, never `Cell::reads`, never a removed flag, never a D-053 voter).
+//! Using the memory: conversion to IndicB's `Templates` and the first sitting's suggest-only
+//! third read (`pc-memory@v1`). The second sitting dropped user-facing suggestions; [`suggest`]
+//! stays as a library function for the simulation. Nothing here can change a value: a
+//! [`Suggestion`] is text plus a distance. The phase-2 read is [`crate::phase2`].
 
 use engine_indic_digits::Templates;
 use ocr_common::Crop;
 
+use crate::TAG;
+use crate::calib::calibration;
 use crate::memory::Memory;
 use crate::row::{dequantize, dist2};
 use crate::teach::{Script, glyph_features, printed};
-use crate::{TAG, VOTE_DISTANCE};
 
 /// A memory read of one crop.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,7 +19,8 @@ pub struct Suggestion {
     pub raw: String,
     /// Lowest kNN vote share over the glyphs.
     pub p_min: f32,
-    /// Largest, over the glyphs, distance to the nearest active exemplar (squared L2).
+    /// Largest, over the glyphs, distance to the nearest active exemplar of the class the glyph
+    /// was read as (squared L2).
     pub distance: f32,
 }
 
@@ -30,7 +32,9 @@ impl Suggestion {
 }
 
 /// Read `crop` with `t` (memory templates), or `None` when it has no glyphs, `t` is empty, or
-/// any glyph is farther than `max_distance` from every exemplar (a far glyph gets no vote).
+/// any glyph is farther than `max_distance` from every exemplar of the class its kNN vote names
+/// (the R3 form of the cut-off: with few exemplars per class the vote can name a class whose
+/// exemplars are all far, even when the nearest exemplar, of another class, is close).
 pub fn suggest(t: &Templates, script: Script, crop: &Crop, max_distance: f32) -> Option<Suggestion> {
     if t.is_empty() || !max_distance.is_finite() || max_distance < 0.0 {
         return None;
@@ -41,11 +45,11 @@ pub fn suggest(t: &Templates, script: Script, crop: &Crop, max_distance: f32) ->
     }
     let (mut raw, mut p_min, mut distance) = (String::new(), 1.0f32, 0.0f32);
     for f in &feats {
-        let nearest = t.x.iter().map(|x| dist2(x, f)).fold(f32::INFINITY, f32::min);
+        let (class, share, _) = t.classify(f);
+        let nearest = t.x.iter().zip(&t.y).filter(|(_, y)| usize::from(**y) == class).map(|(x, _)| dist2(x, f)).fold(f32::INFINITY, f32::min);
         if !nearest.is_finite() || nearest > max_distance {
             return None;
         }
-        let (class, share, _) = t.classify(f);
         raw.push(printed(script, class));
         p_min = p_min.min(share);
         distance = distance.max(nearest);
@@ -65,9 +69,10 @@ impl Recall {
         self.templates[script.idx()].as_ref()
     }
 
-    /// [`suggest`] with this memory's templates and the default cut-off [`VOTE_DISTANCE`].
+    /// [`suggest`] with this memory's templates and the script's calibrated cut-off
+    /// ([`crate::Calibration::vote_distance`]).
     pub fn suggest(&self, script: Script, crop: &Crop) -> Option<Suggestion> {
-        suggest(self.templates(script)?, script, crop, VOTE_DISTANCE)
+        suggest(self.templates(script)?, script, crop, calibration(script).vote_distance())
     }
 
     pub fn is_empty(&self) -> bool {

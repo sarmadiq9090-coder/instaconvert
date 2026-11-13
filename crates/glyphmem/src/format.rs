@@ -1,13 +1,20 @@
-//! The file `instaconvert/glyphmem@1`: one compact JSON object, at most 4 MiB, sealed with a MAC
-//! the caller computes (the platform crate holds the DPAPI-protected key; this crate never sees
-//! it). The MAC covers the canonical body, i.e. the object without its last field `mac`:
+//! The file `instaconvert/glyphmem@1`: one compact JSON object, at most
+//! [`crate::WORST_CASE_SEALED_BYTES`] (≤ 3 MiB) as written and refused over 4 MiB on read, sealed
+//! with a MAC the caller computes (the platform crate holds the DPAPI-protected key; this crate
+//! never sees it). The MAC covers the canonical body, i.e. the object without its last field
+//! `mac`:
 //!
 //! ```json
 //! {"schema":"instaconvert/glyphmem@1","feat":"cc-s20-geo4@1","gen":17,
-//!  "scripts":{"arabic-indic":{"classes":{"3":{"active":"<b64 n×408>","pending":"<b64 m×408>","pending_docs":"<b64 m×1>"}}},
+//!  "scripts":{"arabic-indic":{"classes":{"3":{"active":"<b64 n×408>","pending":"<b64 m×408>"}}},
 //!             "western":{"classes":{}}},
-//!  "conflicts":0,"seen":"<b64 k×8>","mac":"<64 hex>"}
+//!  "conflicts":0,"overturns":0,
+//!  "shadow":{"would_resolve":0,"would_resolve_overturned":0,"competence_pass":0,"competence_fail":0},
+//!  "seen":"<b64 k×8>","mac":"<64 hex>"}
 //! ```
+//!
+//! `western` stays empty while Western learning is off; a file with Western exemplars is refused.
+//! The counters are aggregate integers only.
 //!
 //! Reading is strict and fails closed: anything over the size cap, a bad MAC, an unknown field,
 //! another schema or feature version, a row of the wrong length, a limit exceeded, or any text
@@ -20,9 +27,10 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::memory::{Class, Memory, NCLASS};
+use crate::calib::CALIBRATION;
+use crate::memory::{Class, Memory, Shadow};
 use crate::row::{ROW_BYTES, Row};
-use crate::{FEAT_VERSION, MAX_ACTIVE_PER_CLASS, MAX_EXEMPLARS, MAX_FILE_BYTES, MAX_PENDING_PER_CLASS, MAX_SEEN, SCHEMA, b64};
+use crate::{FEAT_VERSION, MAX_ACTIVE_PER_CLASS, MAX_EXEMPLARS, MAX_FILE_BYTES, MAX_PENDING_PER_CLASS, MAX_SEEN, NCLASS, SCHEMA, b64};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +41,8 @@ struct Wire {
     generation: u64,
     scripts: Scripts,
     conflicts: u32,
+    overturns: u64,
+    shadow: Shadow,
     seen: String,
 }
 
@@ -55,7 +65,6 @@ struct ScriptWire {
 struct ClassWire {
     active: String,
     pending: String,
-    pending_docs: String,
 }
 
 /// Why a stored memory was refused. Every case means: delete the file, start empty.
@@ -128,12 +137,8 @@ impl Memory {
                 .filter(|(_, c)| !c.active.is_empty() || !c.pending.is_empty())
                 .map(|(l, c)| {
                     let active: Vec<u8> = c.active.iter().flatten().copied().collect();
-                    let pending: Vec<u8> = c.pending.iter().flat_map(|p| p.0).collect();
-                    let docs: Vec<u8> = c.pending.iter().map(|p| p.1).collect();
-                    (
-                        engine_indic_digits::VOC[l].to_string(),
-                        ClassWire { active: b64::encode(&active), pending: b64::encode(&pending), pending_docs: b64::encode(&docs) },
-                    )
+                    let pending: Vec<u8> = c.pending.iter().flatten().copied().collect();
+                    (engine_indic_digits::VOC[l].to_string(), ClassWire { active: b64::encode(&active), pending: b64::encode(&pending) })
                 })
                 .collect(),
         };
@@ -144,6 +149,8 @@ impl Memory {
             generation: self.generation,
             scripts: Scripts { arabic_indic: script(0), western: script(1) },
             conflicts: self.conflicts,
+            overturns: self.overturns,
+            shadow: self.shadow,
             seen: b64::encode(&seen),
         };
         serde_json::to_vec(&w).expect("strings, integers and maps always serialize")
@@ -190,7 +197,12 @@ impl Memory {
         let mut m = Memory::new();
         m.generation = w.generation;
         m.conflicts = w.conflicts;
+        m.overturns = w.overturns;
+        m.shadow = w.shadow;
         for (s, sw) in [(0, &w.scripts.arabic_indic), (1, &w.scripts.western)] {
+            if !CALIBRATION[s].learning && !sw.classes.is_empty() {
+                return Err(Rejected::BadData("script not learned"));
+            }
             for (name, cw) in &sw.classes {
                 let mut chars = name.chars();
                 let (Some(ch), None) = (chars.next(), chars.next()) else { return Err(Rejected::BadData("class")) };
@@ -198,14 +210,10 @@ impl Memory {
                 debug_assert!(l < NCLASS);
                 let active = rows(&cw.active)?;
                 let pending = rows(&cw.pending)?;
-                let docs = b64::decode(&cw.pending_docs).ok_or(Rejected::BadData("pending_docs"))?;
                 if active.len() > MAX_ACTIVE_PER_CLASS || pending.len() > MAX_PENDING_PER_CLASS {
                     return Err(Rejected::BadData("class size"));
                 }
-                if docs.len() != pending.len() {
-                    return Err(Rejected::BadData("pending_docs"));
-                }
-                let mut c = Class { active, pending: pending.into_iter().zip(docs).collect() };
+                let mut c = Class { active, pending };
                 c.active.sort_unstable();
                 c.pending.sort_unstable();
                 m.classes[s][l] = c;

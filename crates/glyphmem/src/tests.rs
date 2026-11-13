@@ -1,5 +1,7 @@
-//! Unit tests: the trust rule, every limit, poisoning cases, the file format and its strict
-//! reader, canonical order, the size cap, `Templates` conversion and the suggest-only read.
+//! Unit tests: the trust rule (with R7), table fingerprints and rescans, every limit, poisoning
+//! cases, the file format and its strict reader, the counters, canonical order, the size cap,
+//! the calibration table, `Templates` conversion and the suggest-only read. Phase 2 (R2, R3, R5)
+//! is in `tests_phase2.rs`.
 
 use std::path::PathBuf;
 
@@ -8,7 +10,8 @@ use engine_indic_digits::{Templates, VOC};
 use model::{Money, Shape};
 use ocr_common::Crop;
 
-use crate::memory::{Class, NCLASS};
+use crate::NCLASS;
+use crate::memory::Class;
 use crate::row::{D, Feat, Row, SHAPE, dequantize, quantize};
 use crate::*;
 
@@ -49,11 +52,11 @@ fn glyphs(g: Vec<(Feat, u8)>) -> CellGlyphs {
     CellGlyphs { glyphs: g }
 }
 
-fn ocr() -> Source {
-    Source::Ocr { reads_agree: true, strict_format: true, ever_error_flagged: false }
+pub(crate) fn ocr() -> Source {
+    Source::Ocr { a_equals_b0: true, a_equals_recorded_b: true, b_reader: engine_indic_digits::KNN_TAG.into(), strict_format: true, ever_error_flagged: false }
 }
 
-fn cell(script: Script, source: Source, g: Vec<(Feat, u8)>) -> CellLesson {
+pub(crate) fn cell(script: Script, source: Source, g: Vec<(Feat, u8)>) -> CellLesson {
     CellLesson { script, source, glyphs: glyphs(g) }
 }
 
@@ -65,19 +68,22 @@ fn zero() -> Option<Money> {
     Some(Money { minor: 0, scale: 2 })
 }
 
-fn balance(cells: Vec<CellLesson>) -> TableLesson {
-    TableLesson { shape: Shape::Balance, difference: zero(), every_row_checked: true, opening_and_closing: true, cells }
+/// A reconciled running-balance table. Its key is set by [`lesson`].
+pub(crate) fn balance(cells: Vec<CellLesson>) -> TableLesson {
+    TableLesson { key: TableKey([0; 8]), shape: Shape::Balance, difference: zero(), every_row_checked: true, opening_and_closing: true, cells }
 }
 
-fn key(n: u64) -> DocKey {
-    let mut k = [0u8; 8];
-    k.copy_from_slice(&(n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1).to_le_bytes());
-    k[0] = n as u8; // distinct tags for small n
-    DocKey(k)
+/// A stand-in for the caller's keyed fingerprint: distinct for distinct `n`.
+fn key(n: u64) -> TableKey {
+    TableKey((n.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5555).to_le_bytes())
 }
 
-fn lesson(n: u64, tables: Vec<TableLesson>) -> Lesson {
-    Lesson { key: key(n), open_flags: 0, tables }
+/// Document `n`: table `i` gets the fingerprint `key(16 n + i)` (a distinct statement each).
+pub(crate) fn lesson(n: u64, mut tables: Vec<TableLesson>) -> Lesson {
+    for (i, t) in tables.iter_mut().enumerate() {
+        t.key = key(16 * n + i as u64);
+    }
+    Lesson { open_flags: 0, tables }
 }
 
 /// A one-table document whose cells each hold one glyph of `font`.
@@ -191,6 +197,13 @@ fn a_document_with_open_flags_teaches_nothing() {
     assert_eq!(m.learn(&d, None).unwrap().pending, 4, "once the flags are resolved it may teach");
 }
 
+/// [`ocr`] with some fields changed: (a = b0, a = recorded b, b reader, strict format, ever flagged).
+fn with(f: impl FnOnce(&mut (bool, bool, String, bool, bool))) -> Source {
+    let mut s = (true, true, engine_indic_digits::KNN_TAG.to_string(), true, false);
+    f(&mut s);
+    Source::Ocr { a_equals_b0: s.0, a_equals_recorded_b: s.1, b_reader: s.2, strict_format: s.3, ever_error_flagged: s.4 }
+}
+
 #[test]
 fn which_cells_may_teach() {
     let g = |s| vec![(instance(7, 3, s), 3)];
@@ -200,11 +213,18 @@ fn which_cells_may_teach() {
         (Source::Accepted { suggested_by: "page-templates@v1".into() }, None),
         (Source::Accepted { suggested_by: "balance".into() }, None),
         (Source::TextLayer, Some(Refusal::TextLayer)),
-        (Source::Ocr { reads_agree: false, strict_format: true, ever_error_flagged: false }, Some(Refusal::ReadsDisagree)),
-        (Source::Ocr { reads_agree: true, strict_format: false, ever_error_flagged: false }, Some(Refusal::BadFormat)),
-        (Source::Ocr { reads_agree: true, strict_format: true, ever_error_flagged: true }, Some(Refusal::EverFlagged)),
+        (with(|s| s.0 = false), Some(Refusal::ReadsDisagree)),
+        (with(|s| s.1 = false), Some(Refusal::ReadsDisagree)),
+        (with(|s| (s.0, s.1) = (false, false)), Some(Refusal::ReadsDisagree)),
+        (with(|s| s.3 = false), Some(Refusal::BadFormat)),
+        (with(|s| s.4 = true), Some(Refusal::EverFlagged)),
+        // R7: a B read the memory settled never teaches, even when A agrees with it.
+        (with(|s| s.2 = MEM_READ_TAG.into()), Some(Refusal::MemoryRead)),
+        (with(|s| s.2 = "indic-knn+pcmem@2".into()), Some(Refusal::MemoryRead)),
+        (with(|s| s.2 = String::new()), Some(Refusal::UnknownReader)),
         (Source::Accepted { suggested_by: TAG.into() }, Some(Refusal::MemorySuggestion)),
         (Source::Accepted { suggested_by: "pc-memory@v2".into() }, Some(Refusal::MemorySuggestion)),
+        (Source::Accepted { suggested_by: MEM_READ_TAG.into() }, Some(Refusal::MemorySuggestion)),
         (Source::Accepted { suggested_by: " ".into() }, Some(Refusal::UnknownSuggestion)),
     ];
     for (i, (src, want)) in cases.into_iter().enumerate() {
@@ -234,9 +254,24 @@ fn a_typed_value_in_a_reconciled_table_teaches_even_against_the_fonts() {
     assert!(m.is_empty());
     let r = m.learn(&lesson(2, vec![balance(vec![cell(Script::ArabicIndic, Source::Typed, vec![(shape, 8)])])]), Some(&font)).unwrap();
     assert_eq!(r.pending, 1, "the user's own typing is trusted over the fonts");
-    // Western glyphs are not judged by the (Arabic-Indic) font templates.
-    let r = m.learn(&lesson(3, vec![balance(vec![cell(Script::Western, ocr(), vec![(shape, 8)])])]), Some(&font)).unwrap();
-    assert_eq!(r.pending, 1);
+    // An accepted (non-memory) suggestion is judged by the fonts: the one place M4 still guards.
+    let accepted = Source::Accepted { suggested_by: "page-templates@v1".into() };
+    let r = m.learn(&lesson(3, vec![balance(vec![cell(Script::ArabicIndic, accepted, vec![(instance(7, 3, 98), 8)])])]), Some(&font)).unwrap();
+    assert_eq!(r.refused.get(&Refusal::FontContradicts), Some(&1));
+}
+
+#[test]
+fn western_glyphs_are_never_learned() {
+    // Council C.1/C.3: Western learning is off; its object in the file stays empty.
+    assert!(!calibration(Script::Western).learning);
+    let mut m = Memory::new();
+    for (n, src) in [ocr(), Source::Typed, Source::Accepted { suggested_by: "balance".into() }].into_iter().enumerate() {
+        let r = m.learn(&lesson(n as u64, vec![balance(vec![cell(Script::Western, src, vec![(instance(9, 5, n as u64), 5)])])]), None).unwrap();
+        assert_eq!(r.refused.get(&Refusal::ScriptNotLearned), Some(&1));
+    }
+    assert!(m.is_empty());
+    assert!(m.seen.is_empty(), "nothing kept, so no fingerprint either");
+    assert!(m.recall().templates(Script::Western).is_none());
 }
 
 #[test]
@@ -280,14 +315,56 @@ fn a_second_different_document_confirms() {
 }
 
 #[test]
-fn documents_sharing_a_tag_cannot_confirm_each_other() {
+fn fifty_rescans_of_one_statement_activate_nothing() {
+    // Council C.2 / S6: a rescan has new pixels (new bytes) but the same reviewed values, so the
+    // same content fingerprint; it is refused and cannot confirm its own pending exemplars.
+    let mut m = Memory::new();
+    m.learn(&doc(1, 7, "0123456789", 1), None).unwrap();
+    let after_first = m.clone();
+    for i in 0..50 {
+        let mut d = doc(100 + i, 7, "0123456789", 2 + i); // new noise every time
+        d.tables[0].key = key(16);
+        assert_eq!(m.learn(&d, None), Err(DocRefusal::Duplicate));
+    }
+    assert_eq!(m, after_first);
+    assert_eq!(m.active_len(), 0, "nothing activated");
+    // A different statement in the same font does confirm.
+    m.learn(&doc(2, 7, "0123456789", 77), None).unwrap();
+    assert_eq!(m.active_len(), 20);
+}
+
+#[test]
+fn duplicates_are_refused_per_table() {
     let mut m = Memory::new();
     m.learn(&doc(1, 7, "0123", 1), None).unwrap();
-    let mut d = doc(2, 7, "0123", 2);
-    d.key.0[0] = key(1).0[0];
-    assert_ne!(d.key, key(1));
-    m.learn(&d, None).unwrap();
-    assert_eq!((m.active_len(), m.pending_len()), (0, 8));
+    // A document with the old statement re-scanned and a new one: only the new table teaches,
+    // and the rescan's glyphs are counted as duplicates.
+    let mut d = lesson(5, vec![balance(doc(0, 7, "0123", 2).tables.remove(0).cells), balance(doc(0, 7, "45", 3).tables.remove(0).cells)]);
+    d.tables[0].key = key(16);
+    let r = m.learn(&d, None).unwrap();
+    assert_eq!(r.refused.get(&Refusal::Duplicate), Some(&4));
+    assert_eq!((r.activated, r.pending), (0, 2), "the rescan confirmed nothing");
+    assert!(m.seen.contains(&key(16 * 5 + 1).0));
+    // Tables that could never teach do not make a document "new": a learned statement plus a
+    // totals-only table is still a duplicate.
+    let mut again = doc(9, 7, "0123", 4);
+    again.tables[0].key = key(16);
+    again.tables.push(TableLesson { shape: Shape::TotalsOnly, ..balance(vec![]) });
+    assert_eq!(m.learn(&again, None), Err(DocRefusal::Duplicate));
+    // A document with no teaching table at all is not a duplicate: it just teaches nothing.
+    let totals = lesson(10, vec![TableLesson { shape: Shape::TotalsOnly, ..balance(vec![]) }]);
+    assert_eq!(m.learn(&totals, None).unwrap().pending, 0);
+}
+
+#[test]
+fn two_tables_of_one_document_cannot_confirm_each_other() {
+    // Confirmation needs a later learn call: within one document, matches are only made against
+    // what the memory held before it.
+    let mut m = Memory::new();
+    let d = lesson(1, vec![balance(doc(0, 7, "0123", 1).tables.remove(0).cells), balance(doc(0, 7, "0123", 2).tables.remove(0).cells)]);
+    let r = m.learn(&d, None).unwrap();
+    assert_eq!((r.activated, m.active_len()), (0, 0));
+    assert_eq!(m.seen.len(), 2);
 }
 
 #[test]
@@ -300,15 +377,12 @@ fn different_shapes_with_the_same_label_do_not_confirm() {
 
 #[test]
 fn a_document_learned_twice_is_refused() {
-    // Poisoning (c): one document repeated 50 times.
+    // Poisoning (c): one document repeated 50 times, same bytes.
     let mut m = Memory::new();
     m.learn(&doc(1, 7, "0123456789", 1), None).unwrap();
     let after_first = m.clone();
-    for i in 0..50 {
-        // Same file (same key); its pixels could even differ a little between conversions.
-        let mut d = doc(1, 7, "0123456789", 2 + i);
-        d.key = key(1);
-        assert_eq!(m.learn(&d, None), Err(DocRefusal::Duplicate));
+    for _ in 0..50 {
+        assert_eq!(m.learn(&doc(1, 7, "0123456789", 1), None), Err(DocRefusal::Duplicate));
     }
     assert_eq!(m, after_first);
     assert_eq!(m.active_len(), 0, "nothing activated");
@@ -323,24 +397,21 @@ fn at_most_four_per_class_and_thirty_two_per_document() {
     assert_eq!(r.refused.get(&Refusal::OverQuota), Some(&6));
     assert_eq!(class(&m, Script::ArabicIndic, '3').pending.len(), 4);
 
-    // Every class of both scripts, 6 distinct glyphs each: 168 offered, 32 kept.
+    // Every class, 6 distinct glyphs each: 84 offered, 32 kept.
     let mut m = Memory::new();
     let mut cells = Vec::new();
-    for s in Script::ALL {
-        for l in 0..NCLASS as u8 {
-            for k in 0..6u64 {
-                cells.push(cell(s, ocr(), vec![(unique(1_000 * s.idx() as u64 + 10 * u64::from(l) + k), l)]));
-            }
+    for l in 0..NCLASS as u8 {
+        for k in 0..6u64 {
+            cells.push(indic(vec![(unique(10 * u64::from(l) + k), l)]));
         }
     }
     let r = m.learn(&lesson(2, vec![balance(cells)]), None).unwrap();
     assert_eq!(r.pending, PER_DOCUMENT);
-    assert_eq!(r.refused.get(&Refusal::OverQuota), Some(&(2 * NCLASS * 6 - PER_DOCUMENT)));
+    assert_eq!(r.refused.get(&Refusal::OverQuota), Some(&(NCLASS * 6 - PER_DOCUMENT)));
     assert!(m.classes.iter().flatten().all(|c| c.pending.len() <= PER_CLASS_PER_DOCUMENT));
-    // Round-robin: the first rounds reach every class before any class gets a fourth.
-    let mut per: Vec<usize> = m.classes.iter().flatten().map(|c| c.pending.len()).collect();
-    per.sort_unstable();
-    assert_eq!((per[0], per[per.len() - 1]), (1, 2));
+    // Round-robin: the first rounds reach every class before any class gets a third.
+    let per: Vec<usize> = m.classes[0].iter().map(|c| c.pending.len()).collect();
+    assert_eq!((per.iter().min(), per.iter().max()), (Some(&2), Some(&3)));
     // Identical glyphs within one document count once.
     let mut m = Memory::new();
     let same: Vec<CellLesson> = (0..10).map(|_| indic(vec![(base(7, 5), 5)])).collect();
@@ -460,7 +531,7 @@ fn pair() -> (Lesson, Lesson) {
             indic(vec![(instance(7, 1, 1), 1), (instance(7, 2, 2), 2)]),
             indic(vec![(instance(7, 4, 3), 4)]),
             indic(vec![(instance(7, 6, 4), 6)]),
-            cell(Script::Western, ocr(), vec![(instance(9, 5, 5), 5)]),
+            indic(vec![(instance(7, 5, 5), 5)]),
         ])],
     );
     let b = lesson(
@@ -469,7 +540,8 @@ fn pair() -> (Lesson, Lesson) {
             indic(vec![(instance(7, 1, 11), 1)]),
             indic(vec![(instance(7, 4, 12), 7)]), // conflicts with a's 4
             cell(Script::ArabicIndic, Source::Typed, vec![(instance(7, 9, 13), 9)]),
-            cell(Script::Western, ocr(), vec![(instance(9, 5, 14), 5), (instance(9, 0, 15), 0)]),
+            indic(vec![(instance(7, 5, 14), 5), (instance(7, 0, 15), 0)]),
+            cell(Script::Western, ocr(), vec![(instance(9, 5, 14), 5)]),
         ])],
     );
     (a, b)
@@ -519,6 +591,8 @@ fn the_file_holds_no_identifiers() {
     let mut m = Memory::new();
     m.learn(&a, None).unwrap();
     m.learn(&b, None).unwrap();
+    m.record_shadow(&Shadow { would_resolve: 3, would_resolve_overturned: 1, competence_pass: 2, competence_fail: 5 });
+    m.record_overturn();
     let v: serde_json::Value = serde_json::from_slice(&seal(&m)).unwrap();
     let mut keys = Vec::new();
     fn walk(prefix: &str, v: &serde_json::Value, keys: &mut Vec<String>) {
@@ -543,7 +617,7 @@ fn the_file_holds_no_identifiers() {
                 ".mac" => assert!(s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())),
                 _ => assert!(s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/' || c == b'='), "{prefix}: not base64"),
             },
-            serde_json::Value::Number(_) => assert!([".gen", ".conflicts"].contains(&prefix), "{prefix}"),
+            serde_json::Value::Number(_) => assert!([".gen", ".conflicts", ".overturns"].contains(&prefix) || prefix.starts_with(".shadow."), "{prefix}"),
             other => panic!("{prefix}: unexpected {other}"),
         }
     }
@@ -592,11 +666,24 @@ fn bad_content_is_refused_even_with_a_valid_mac() {
     let cls = |f: fn(&mut serde_json::Value)| edit_body(&m, |v| f(&mut v["scripts"]["arabic-indic"]["classes"]["3"]));
     assert_eq!(reject(cls(|c| c["active"] = "AAAA".into())), Rejected::BadData("row length"));
     assert_eq!(reject(cls(|c| c["active"] = "A".into())), Rejected::BadData("base64"));
-    assert_eq!(reject(cls(|c| c["pending_docs"] = "AQ==".into())), Rejected::BadData("pending_docs"));
+    assert!(matches!(reject(cls(|c| c["pending_docs"] = "".into())), Rejected::Malformed(_)), "the dropped field is now unknown");
     assert_eq!(
-        reject(edit_body(&m, |v| v["scripts"]["western"]["classes"]["x"] = v["scripts"]["arabic-indic"]["classes"]["3"].clone())),
+        reject(edit_body(&m, |v| v["scripts"]["arabic-indic"]["classes"]["x"] = v["scripts"]["arabic-indic"]["classes"]["3"].clone())),
         Rejected::BadData("class")
     );
+    assert_eq!(
+        reject(edit_body(&m, |v| v["scripts"]["western"]["classes"]["3"] = v["scripts"]["arabic-indic"]["classes"]["3"].clone())),
+        Rejected::BadData("script not learned"),
+        "Western exemplars in a file: refused while Western learning is off"
+    );
+    for (what, b) in [
+        ("missing shadow", edit_body(&m, |v| drop(v.as_object_mut().unwrap().remove("shadow")))),
+        ("missing overturns", edit_body(&m, |v| drop(v.as_object_mut().unwrap().remove("overturns")))),
+        ("shadow field", edit_body(&m, |v| v["shadow"]["cells"] = 1.into())),
+        ("negative counter", edit_body(&m, |v| v["shadow"]["would_resolve"] = (-1).into())),
+    ] {
+        assert!(matches!(reject(b), Rejected::Malformed(_)), "{what}");
+    }
     assert_eq!(reject(edit_body(&m, |v| v["seen"] = "AAAA".into())), Rejected::BadData("seen"));
     let too_many = crate::b64::encode(&vec![0u8; (MAX_ACTIVE_PER_CLASS + 1) * ROW_BYTES]);
     assert_eq!(reject(edit_body(&m, |v| v["scripts"]["arabic-indic"]["classes"]["3"]["active"] = too_many.into())), Rejected::BadData("class size"));
@@ -620,16 +707,16 @@ fn only_the_canonical_text_is_accepted() {
     let swapped = crate::b64::encode(&c.active.iter().rev().flatten().copied().collect::<Vec<u8>>());
     assert_eq!(reject(body.replacen(&crate::b64::encode(&c.active.concat()), &swapped, 1)), Rejected::NotCanonical);
     // An empty class entry, a duplicate fingerprint.
-    let empty = edit_body(&m, |v| v["scripts"]["western"]["classes"]["7"] = serde_json::json!({"active": "", "pending": "", "pending_docs": ""}));
+    let empty = edit_body(&m, |v| v["scripts"]["arabic-indic"]["classes"]["7"] = serde_json::json!({"active": "", "pending": ""}));
     assert_eq!(open(&empty).unwrap_err(), Rejected::NotCanonical);
     let first = &m.seen.iter().next().unwrap()[..];
     let dup = crate::b64::encode(&[first, first].concat());
     assert_eq!(open(&edit_body(&m, |v| v["seen"] = dup.into())).unwrap_err(), Rejected::NotCanonical);
 }
 
-#[test]
-fn the_file_stays_under_its_cap_when_full() {
-    // Poisoning (e): a flood up to every limit.
+/// The largest memory the format allows: every class full, every counter at its maximum,
+/// `seen` full.
+fn worst_case() -> Memory {
     let mut m = Memory::new();
     let mut r = Rng::new(5);
     let mut row = || {
@@ -639,39 +726,60 @@ fn the_file_stays_under_its_cap_when_full() {
         }
         quantize(&f)
     };
-    for s in 0..2 {
-        for c in 0..NCLASS {
-            let mut active: Vec<Row> = (0..MAX_ACTIVE_PER_CLASS).map(|_| row()).collect();
-            active.sort_unstable();
-            m.classes[s][c].active = active;
-        }
+    for c in 0..NCLASS {
+        let mut active: Vec<Row> = (0..MAX_ACTIVE_PER_CLASS).map(|_| row()).collect();
+        let mut pending: Vec<Row> = (0..MAX_PENDING_PER_CLASS).map(|_| row()).collect();
+        active.sort_unstable();
+        pending.sort_unstable();
+        m.classes[0][c] = Class { active, pending };
     }
-    let mut pending: Vec<(Row, u8)> = (0..MAX_EXEMPLARS - m.active_len()).map(|i| (row(), i as u8)).collect();
-    pending.sort_unstable();
-    m.classes[0][0].pending = pending;
     m.seen = (0..MAX_SEEN as u64).map(|i| key(i).0).collect();
     m.generation = u64::MAX;
-    m.conflicts = PAUSE_AFTER_CONFLICTS - 1;
+    m.conflicts = u32::MAX;
+    m.overturns = u64::MAX;
+    m.shadow = Shadow { would_resolve: u64::MAX, would_resolve_overturned: u64::MAX, competence_pass: u64::MAX, competence_fail: u64::MAX };
+    m
+}
+
+#[test]
+fn the_worst_case_file_is_exactly_the_computed_size_and_under_3_mib() {
+    let m = worst_case();
     assert_eq!(m.len(), MAX_EXEMPLARS);
     let bytes = seal(&m);
-    assert!(bytes.len() <= MAX_FILE_BYTES, "{} bytes", bytes.len());
+    assert_eq!(bytes.len(), WORST_CASE_SEALED_BYTES, "the compile-time bound is the real worst case");
+    assert!(bytes.len() <= MAX_SEALED_BYTES && MAX_SEALED_BYTES == 3 * 1024 * 1024, "{} bytes", bytes.len());
+    eprintln!("worst-case sealed file: {} bytes ({:.3} MiB)", bytes.len(), bytes.len() as f64 / 1_048_576.0);
     assert_eq!(open(&bytes).unwrap(), m);
-    // One more exemplar than allowed is refused on read…
+}
+
+#[test]
+fn the_file_stays_under_its_cap_when_full() {
+    // Poisoning (e): a flood up to every limit.
+    let mut m = worst_case();
+    m.conflicts = PAUSE_AFTER_CONFLICTS - 1;
+    // One more exemplar than a class allows is refused on read…
     let mut over = m.clone();
-    over.classes[1][1].pending.push((row(), 0));
-    assert_eq!(open(&seal(&over)).unwrap_err(), Rejected::BadData("exemplar count"));
-    // …and learning keeps every limit.
-    let t = std::time::Instant::now();
+    over.classes[0][1].pending.push(quantize(&unique(1)));
+    over.classes[0][1].pending.sort_unstable();
+    assert_eq!(open(&seal(&over)).unwrap_err(), Rejected::BadData("class size"));
+    // …so is a seen ring over its cap…
+    let mut over = m.clone();
+    over.seen.insert([0xff; 8]);
+    assert_eq!(open(&seal(&over)).unwrap_err(), Rejected::BadData("seen"));
+    // …and learning keeps every limit, in bounded time.
+    let mut worst = std::time::Duration::ZERO;
     for n in 0..3u64 {
-        let cells = (0..PER_DOCUMENT as u64).map(|i| cell(Script::Western, ocr(), vec![(unique(9_000 + n * 100 + i), (i % NCLASS as u64) as u8)])).collect();
+        let cells = (0..PER_DOCUMENT as u64).map(|i| indic(vec![(unique(9_000 + n * 100 + i), (i % NCLASS as u64) as u8)])).collect();
+        let t = std::time::Instant::now();
         m.learn(&lesson(1_000 + n, vec![balance(cells)]), None).unwrap();
+        worst = worst.max(t.elapsed());
         assert!(m.len() <= MAX_EXEMPLARS);
         assert!(m.seen.len() <= MAX_SEEN);
         assert!(m.classes.iter().flatten().all(|c| c.active.len() <= MAX_ACTIVE_PER_CLASS && c.pending.len() <= MAX_PENDING_PER_CLASS));
     }
-    assert!(m.seen.contains(&key(1_002).0), "the newest fingerprint is kept");
-    assert!(seal(&m).len() <= MAX_FILE_BYTES);
-    eprintln!("3 lessons into a full memory: {:?}", t.elapsed());
+    assert!(m.seen.contains(&key(16 * 1_002).0), "the newest fingerprint is kept");
+    assert!(seal(&m).len() <= WORST_CASE_SEALED_BYTES);
+    eprintln!("worst learn into a full memory: {worst:?}");
     // Oversize bytes are refused before anything else.
     assert_eq!(open(&vec![b' '; MAX_FILE_BYTES + 1]).unwrap_err(), Rejected::TooLarge);
 }
@@ -679,20 +787,22 @@ fn the_file_stays_under_its_cap_when_full() {
 #[test]
 fn stats_show_counts_only() {
     let mut m = confirmed();
-    m.learn(&lesson(5, vec![balance(vec![cell(Script::Western, ocr(), vec![(instance(9, 7, 1), 7)])])]), None).unwrap();
+    m.learn(&lesson(5, vec![balance(vec![indic(vec![(instance(9, 7, 1), 7)])])]), None).unwrap();
+    m.record_shadow(&Shadow { would_resolve: 4, would_resolve_overturned: 0, competence_pass: 3, competence_fail: 1 });
     let s = m.stats();
-    assert_eq!((s.active, s.pending, s.documents, s.conflicts, s.paused), (8, 1, 3, 0, false));
+    assert_eq!((s.active, s.pending, s.tables, s.conflicts, s.paused, s.overturns, s.phase2), (8, 1, 3, 0, false, 0, PHASE2));
+    assert_eq!((s.shadow.would_resolve, s.shadow.competence_pass, s.shadow.competence_fail), (4, 3, 1));
     assert_eq!(s.classes.len(), 5);
     assert!(s.classes.iter().any(|c| c.script == Script::ArabicIndic && c.glyph == '٣' && c.active == 2));
-    assert!(s.classes.iter().any(|c| c.script == Script::Western && c.glyph == '7' && c.pending == 1));
+    assert!(s.classes.iter().any(|c| c.script == Script::ArabicIndic && c.glyph == '٧' && c.pending == 1));
     let json = serde_json::to_string(&s).unwrap();
     assert!(json.contains("\"script\":\"arabic-indic\""), "{json}");
 }
 
 // ------------------------------------------------------------------ recall and suggest
 
-#[derive(Clone, Copy)]
-enum Shape2 {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Shape2 {
     Bar,
     Block,
     Ring,
@@ -700,7 +810,7 @@ enum Shape2 {
 }
 
 /// A crop with one glyph per shape, left to right, on white.
-fn blobs(shapes: &[Shape2]) -> Crop {
+pub(crate) fn blobs(shapes: &[Shape2]) -> Crop {
     let (cell_w, h) = (40u32, 50u32);
     let w = cell_w * shapes.len() as u32 + 20;
     let mut px = vec![255u8; (w * h) as usize];
@@ -737,7 +847,7 @@ fn suggest_reads_from_active_exemplars_only_and_never_far_glyphs() {
     let recall = m.recall();
     let s = recall.suggest(Script::ArabicIndic, &blobs(&[Shape2::Ring, Shape2::Bar, Shape2::Block])).unwrap();
     assert_eq!(s.raw, "٠١٢");
-    assert!(s.distance <= VOTE_DISTANCE && s.p_min > 0.0);
+    assert!(s.distance <= calibration(Script::ArabicIndic).vote_distance() && s.p_min > 0.0);
     let read = s.read();
     assert_eq!((read.reader.as_str(), read.raw.as_str()), (TAG, "٠١٢"));
     assert!(read.alts.is_empty());
@@ -750,7 +860,7 @@ fn suggest_reads_from_active_exemplars_only_and_never_far_glyphs() {
     assert!(suggest(t, Script::ArabicIndic, &blobs(&[Shape2::Ell]), 0.05).is_none());
     assert!(suggest(t, Script::ArabicIndic, &blobs(&[Shape2::Ell]), f32::NAN).is_none());
     assert!(suggest(t, Script::ArabicIndic, &blobs(&[Shape2::Ell]), -1.0).is_none());
-    assert_eq!(suggest(t, Script::Western, &taught, VOTE_DISTANCE).unwrap().raw, "120", "Western output for Western script");
+    assert_eq!(suggest(t, Script::Western, &taught, 1.0).unwrap().raw, "120", "Western output for Western script");
 }
 
 #[test]
@@ -837,10 +947,16 @@ fn rendered_digits_end_to_end() {
     };
     let taught = ["1,234.50", "5,678.90", "9,012.34", "2,468.13", "7,531.86", "3,021.45", "8,642.97", "6,170.28"];
     let mut m = Memory::new();
-    // The last statement repeats the first one's balance, so every glyph of it is confirmed.
-    for (n, text) in taught.iter().chain([&taught[0]]).enumerate() {
-        let g = CellGlyphs::from_crop(&crop(&dv, 32.0, text), text).unwrap();
-        m.learn(&lesson(n as u64, vec![balance(vec![cell(Script::ArabicIndic, ocr(), g.glyphs)])]), None).unwrap();
+    // Statements printed at a few sizes: each glyph shape recurs across statements, so every
+    // class gets enough active exemplars for a K = 5 vote. (Two per class, as one font size
+    // gives, never outvote the neighbouring classes; the read then abstains.)
+    let mut n = 0;
+    for size in [30.0, 32.0, 34.0] {
+        for text in taught.iter().chain(taught.iter()) {
+            let g = CellGlyphs::from_crop(&crop(&dv, size, text), text).unwrap();
+            m.learn(&lesson(n, vec![balance(vec![cell(Script::ArabicIndic, ocr(), g.glyphs)])]), None).unwrap();
+            n += 1;
+        }
     }
     assert!(m.active_len() >= 10, "{:?}", m.stats());
     let recall = m.recall();
@@ -862,4 +978,232 @@ fn rendered_digits_end_to_end() {
     let first = recall.suggest(Script::ArabicIndic, &crop(&dv, 32.0, taught[0])).unwrap();
     assert_eq!(first.raw, engine_indic_digits::indic_string(taught[0]));
     assert!(right > 0);
+}
+
+// ------------------------------------------------------------------ table fingerprints
+
+fn amt(minor: i128, scale: u8) -> Option<Money> {
+    Some(Money { minor, scale })
+}
+
+fn statement() -> TableContent {
+    TableContent {
+        shape: Shape::Balance,
+        exponent: 3,
+        opening: amt(1_000_000, 3),
+        closing: amt(1_250_500, 3),
+        rows: vec![[None, amt(250_500, 3), amt(1_250_500, 3)]],
+    }
+}
+
+#[test]
+fn the_fingerprint_message_is_pinned() {
+    let m = statement().message().unwrap();
+    let hex: String = m.iter().map(|b| format!("{b:02x}")).collect();
+    // "glyphmem-fp@1" ‖ shape 0 ‖ exponent 3 ‖ 1, opening ‖ 1, closing ‖ 1 row (u64) ‖ no debit ‖ 1, credit ‖ 1, balance
+    // (amounts as i128 LE in minor units). Computed independently; changing it changes every key.
+    let want = [
+        "676c7970686d656d2d6670403100030140420f0000000000000000000000000001c41413000000000000000000000000",
+        "000100000000000000000184d2030000000000000000000000000001c4141300000000000000000000000000",
+    ]
+    .concat();
+    assert_eq!(hex, want);
+    assert_eq!(m.len(), 13 + 2 + 17 + 17 + 8 + 1 + 17 + 17);
+    assert!(m.starts_with(teach::FINGERPRINT_DOMAIN));
+}
+
+#[test]
+fn the_same_reviewed_values_give_the_same_message_and_any_change_another() {
+    let base = statement();
+    // A rescan or another DPI gives the same reviewed values; trailing zeros of another scale too.
+    let mut rescaled = base.clone();
+    rescaled.opening = amt(1_000, 0);
+    rescaled.rows[0][1] = amt(25_050, 2);
+    assert_eq!(rescaled.message(), base.message());
+    let changed: Vec<(&str, TableContent)> = vec![
+        ("shape", TableContent { shape: Shape::TotalsOnly, ..base.clone() }),
+        (
+            "exponent",
+            TableContent {
+                exponent: 2,
+                opening: amt(100_000, 2),
+                closing: amt(125_050, 2),
+                rows: vec![[None, amt(25_050, 2), amt(125_050, 2)]],
+                ..base.clone()
+            },
+        ),
+        ("opening", TableContent { opening: amt(1_000_001, 3), ..base.clone() }),
+        ("no opening", TableContent { opening: None, ..base.clone() }),
+        ("zero opening", TableContent { opening: amt(0, 3), ..base.clone() }),
+        ("closing", TableContent { closing: amt(1_250_501, 3), ..base.clone() }),
+        ("debit for credit", TableContent { rows: vec![[amt(250_500, 3), None, amt(1_250_500, 3)]], ..base.clone() }),
+        ("one more row", TableContent { rows: vec![base.rows[0], [None, None, amt(1_250_500, 3)]], ..base.clone() }),
+        ("no rows", TableContent { rows: vec![], ..base.clone() }),
+        ("negative", TableContent { closing: amt(-1_250_500, 3), ..base.clone() }),
+    ];
+    let mut all = vec![base.message().unwrap()];
+    for (what, c) in changed {
+        let m = c.message().unwrap();
+        assert!(!all.contains(&m), "{what}: collides");
+        all.push(m);
+    }
+    // Two rows swapped are another statement.
+    let two = TableContent { rows: vec![[amt(1, 3), None, amt(2, 3)], [None, amt(3, 3), amt(4, 3)]], ..base.clone() };
+    let mut swapped = two.clone();
+    swapped.rows.reverse();
+    assert_ne!(two.message(), swapped.message());
+}
+
+#[test]
+fn amounts_that_do_not_fit_the_exponent_cannot_be_fingerprinted() {
+    let mut c = statement();
+    c.rows[0][0] = amt(12_345, 4); // 1.2345 at exponent 3
+    assert_eq!(c.message(), None);
+    c.rows[0][0] = amt(i128::MAX, 0); // overflows at exponent 3
+    assert_eq!(c.message(), None);
+    c.rows[0][0] = amt(1, 255);
+    assert_eq!(c.message(), None);
+    c.rows[0][0] = amt(12_340, 4);
+    assert!(c.message().is_some());
+}
+
+#[test]
+fn a_table_key_is_the_first_eight_bytes_of_the_mac() {
+    let mac: [u8; 32] = std::array::from_fn(|i| i as u8);
+    assert_eq!(TableKey::from_mac(&mac), TableKey([0, 1, 2, 3, 4, 5, 6, 7]));
+}
+
+#[test]
+fn seen_keeps_at_most_512_table_fingerprints() {
+    let mut m = Memory::new();
+    for n in 0..(MAX_SEEN as u64 + 40) {
+        m.learn(&lesson(n, vec![balance(vec![indic(vec![(unique(n), 3)])])]), None).unwrap();
+        assert!(m.seen.len() <= MAX_SEEN);
+        assert!(m.seen.contains(&key(16 * n).0), "the newest table is always kept");
+    }
+    assert_eq!(m.seen.len(), MAX_SEEN);
+    assert_eq!(open(&seal(&m)).unwrap(), m);
+}
+
+// ------------------------------------------------------------------ counters
+
+#[test]
+fn shadow_and_overturn_counters_round_trip_and_saturate() {
+    let mut m = confirmed();
+    let gen0 = m.generation;
+    m.record_shadow(&Shadow::default());
+    assert_eq!(m.generation, gen0, "nothing to record: no write");
+    let d = Shadow { would_resolve: 5, would_resolve_overturned: 1, competence_pass: 2, competence_fail: 7 };
+    m.record_shadow(&d);
+    m.record_shadow(&d);
+    assert_eq!(m.shadow(), Shadow { would_resolve: 10, would_resolve_overturned: 2, competence_pass: 4, competence_fail: 14 });
+    assert_eq!(m.generation, gen0 + 2);
+    let back = open(&seal(&m)).unwrap();
+    assert_eq!(back.shadow(), m.shadow());
+    m.shadow.would_resolve = u64::MAX - 1;
+    m.record_shadow(&d);
+    assert_eq!(m.shadow.would_resolve, u64::MAX);
+    m.overturns = u64::MAX;
+    m.record_overturn();
+    assert_eq!(m.overturns(), u64::MAX);
+    // Forget zeroes everything.
+    assert_eq!(Memory::new().shadow(), Shadow::default());
+    assert_eq!(Memory::new().overturns(), 0);
+}
+
+#[test]
+fn the_first_overturn_turns_phase_2_off_until_forget() {
+    let mut m = confirmed();
+    assert!(m.phase2_live_with(true));
+    assert!(!m.phase2_live_with(false), "the PHASE2 const is the global switch");
+    assert_eq!(m.phase2_live(), PHASE2);
+    m.record_overturn();
+    assert!(!m.phase2_live_with(true), "R9b");
+    assert!(!open(&seal(&m)).unwrap().phase2_live_with(true), "the overturn survives a save");
+    // Learning and shadow counts go on.
+    assert!(m.learn(&doc(50, 7, "456", 1), None).is_ok());
+    m.record_shadow(&Shadow { competence_fail: 1, ..Shadow::default() });
+    assert!(m.templates(Script::ArabicIndic).is_some(), "shadow mode still has templates");
+    // A paused memory is never live.
+    let mut p = confirmed();
+    p.conflicts = PAUSE_AFTER_CONFLICTS;
+    assert!(!p.phase2_live_with(true));
+    assert!(Memory::new().phase2_live_with(true), "Forget = a fresh memory");
+}
+
+// ------------------------------------------------------------------ calibration
+
+#[test]
+fn calibration_table_follows_the_council_rules() {
+    for (i, c) in CALIBRATION.iter().enumerate() {
+        assert_eq!(c.script.idx(), i);
+        assert!(c.near_duplicate > 0.0 && c.same_p99 > 0.0 && c.other_p01 > 0.0 && c.mu >= 1.0);
+        // τ_d = min(p99 same, 0.5 × p01 other).
+        assert_eq!(c.vote_distance(), c.same_p99.min(0.5 * c.other_p01));
+        // τ_q sits inside the gap between classes.
+        assert!(c.near_duplicate <= 0.5 * c.other_p01 && c.near_duplicate < c.vote_distance());
+        // A script learns only if its calibration separates the classes (council F5).
+        if c.learning {
+            assert!(c.same_p99 < c.other_p01, "{:?}", c.script);
+        }
+    }
+    let indic = calibration(Script::ArabicIndic);
+    assert_eq!((indic.near_duplicate, indic.vote_distance(), indic.mu), (0.326, 9.68, 2.0));
+    let west = calibration(Script::Western);
+    assert_eq!((west.near_duplicate, west.same_p99, west.other_p01), (2.67, 25.0, 24.9));
+    assert!(!west.learning, "Western does not separate: 25.0 ≥ 24.9");
+}
+
+/// The constants must match what the calibration run wrote (`bench/memory/calib.json`).
+#[test]
+fn calibration_matches_bench_memory_calib_json() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../bench/memory/calib.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        assert!(std::env::var_os("GLYPHMEM_REQUIRE_CALIB").is_none(), "GLYPHMEM_REQUIRE_CALIB is set but {} is missing", path.display());
+        eprintln!("SKIPPED calibration_matches_bench_memory_calib_json: {} not present yet", path.display());
+        return;
+    };
+    let v: serde_json::Value = serde_json::from_str(&text).expect("calib.json is JSON");
+    let v = v.get("calibration").unwrap_or(&v);
+    // The table holds the file's values rounded to 3 significant digits.
+    let close = |a: f32, b: f64| (f64::from(a) - b).abs() <= 0.005 * b.abs() + 1e-9;
+    for c in &CALIBRATION {
+        let name = match c.script {
+            Script::ArabicIndic => "arabic_indic",
+            Script::Western => "western",
+        };
+        let s = &v[name];
+        let num = |x: &serde_json::Value, what: &str| x.as_f64().unwrap_or_else(|| panic!("calib.json: {name}.{what} missing"));
+        let tau_q = num(&s["tau_q"], "tau_q");
+        let p99 = num(&s["same_p10_p50_p90_p99"][3], "same_p10_p50_p90_p99[3]");
+        let p01 = num(&s["other_p01_p10_p50"][0], "other_p01_p10_p50[0]");
+        let mu = s.get("mu").map_or(2.0, |m| num(m, "mu"));
+        assert!(close(c.near_duplicate, tau_q), "{name}: τ_q {} vs calib.json {tau_q}", c.near_duplicate);
+        assert!(close(c.same_p99, p99), "{name}: p99 same {} vs calib.json {p99}", c.same_p99);
+        assert!(close(c.other_p01, p01), "{name}: p01 other {} vs calib.json {p01}", c.other_p01);
+        assert!(close(c.vote_distance(), p99.min(0.5 * p01)), "{name}: τ_d");
+        assert!(close(c.mu, mu), "{name}: μ {} vs calib.json {mu}", c.mu);
+    }
+}
+
+#[test]
+fn suggest_abstains_when_the_vote_names_a_far_class() {
+    // Two 5s right at the glyph, three 4s far away: the kNN vote says 4, but no 4 is within τ_d.
+    let probe = blobs(&[Shape2::Ell]);
+    let f = glyph_features(&probe)[0];
+    let mut t = Templates::default();
+    for k in 0..2 {
+        let mut g = f;
+        g[SHAPE + k] += 0.01;
+        t.push(g, 5);
+    }
+    for k in 0..3 {
+        let mut g = f;
+        g[SHAPE + k] += 7.5; // 56.25 away
+        t.push(g, 4);
+    }
+    assert_eq!(t.classify(&f).0, 4);
+    let tau = calibration(Script::ArabicIndic).vote_distance();
+    assert!(suggest(&t, Script::ArabicIndic, &probe, tau).is_none());
+    assert_eq!(suggest(&t, Script::ArabicIndic, &probe, 60.0).unwrap().raw, "٤", "only a far cut-off lets the vote through");
 }
