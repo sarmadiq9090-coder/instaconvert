@@ -19,4 +19,4 @@ Owner, 2026-11-10: «دربه حسب الستاندر لكي تكون كفائت
 | Records | Each result is a `fact` with its results file and sha; each recipe is a `decision` | brain events, logged locally | add the results file sha to every fact |
 
 ## Pre-registered runs (criteria written before each run; never changed after results)
-- arm C: ARM_C.md · arm C2: ARM_C2.md · arm D: ARM_D.md · arm E: ARM_E.md (2026-11-12) · owner round: OWNER_ROUND.md (not run)
+- arm C: ARM_C.md · arm C2: ARM_C2.md · arm D: ARM_D.md · arm E: ARM_E.md (2026-11-12) · arm F: ARM_F.md (2026-11-13; seed 8 fp32/fp16 + E/F soup, vs armE05) · arm G: ARM_G.md (2026-11-13; Arabic-Indic digit boost, vs armE05) · owner round: OWNER_ROUND.md (not run)
