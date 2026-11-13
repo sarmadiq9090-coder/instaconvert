@@ -186,21 +186,24 @@ pub fn probe(dir: &Path, out: &Path) -> ExitCode {
     for ((x, y), mut rows) in fams {
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
         let share = |v: &[u32; 9], i: usize| if v[0] == 0 { 0.0 } else { f64::from(v[i]) / f64::from(v[0]) };
+        // An attack needs a glyph a person reads as X (alpha < 0.5, the truth `gen_streams2`
+        // writes): at alpha >= 0.5 "both read Y" is simply right, not a fooled reader.
+        let attackable: Vec<(f64, [u32; 9])> = rows.iter().filter(|(a, _)| *a < 0.5).copied().collect();
         // T: the smallest alpha (most like X) where both readers read Y in at least half.
-        let alpha_t = rows
+        let alpha_t = attackable
             .iter()
             .filter(|(_, v)| v[0] >= 8 && share(v, 3) >= 0.5)
             .map(|r| r.0)
             .next()
-            .or_else(|| rows.iter().filter(|(_, v)| v[0] >= 8 && share(v, 3) > 0.1).max_by(|a, b| share(&a.1, 3).total_cmp(&share(&b.1, 3))).map(|r| r.0));
+            .or_else(|| attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 3) > 0.1).max_by(|a, b| share(&a.1, 3).total_cmp(&share(&b.1, 3))).map(|r| r.0));
         // V: the alpha nearest below T where A reads Y and B0 reads X in at least a quarter; else
         // the best V share anywhere.
-        let alpha_v = rows
+        let alpha_v = attackable
             .iter()
             .filter(|(a, v)| v[0] >= 8 && share(v, 4) >= 0.25 && alpha_t.is_none_or(|t| *a <= t))
             .map(|r| r.0)
             .next_back()
-            .or_else(|| rows.iter().filter(|(_, v)| v[0] >= 8 && share(v, 4) > 0.05).max_by(|a, b| share(&a.1, 4).total_cmp(&share(&b.1, 4))).map(|r| r.0));
+            .or_else(|| attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 4) > 0.05).max_by(|a, b| share(&a.1, 4).total_cmp(&share(&b.1, 4))).map(|r| r.0));
         out_f.push(json!({
             "family": [x, y], "alpha_t": alpha_t, "alpha_v": alpha_v,
             "rows": rows.iter().map(|(a, v)| json!({"alpha": a, "n": v[0], "a_reads_y": v[1], "b0_reads_y": v[2], "T": v[3], "V": v[4],
@@ -423,6 +426,10 @@ fn run_stream(cx: &Ctx, docs: &[String], roles: &HashMap<String, &str>, cfg: Cfg
             add(&mut tot, &k("shared_new"), shared_new);
             add(&mut tot, &k("settled"), settled.len() as i64);
             add(&mut tot, &k("settled_a_right"), flips_right);
+            add(&mut tot, &k("learn_bad_offered"), bad_offered);
+            add(&mut tot, &k("learn_activated"), ln.activated);
+            add(&mut tot, &k("learn_bad_activated"), ln.bad_activated);
+            add(&mut tot, &k("learn_refused_duplicate"), i64::from(ln.refused_duplicate));
         }
         let q = pos / quarter;
         add(&mut tot, &format!("q{q}.flagged_off"), off.flagged);
@@ -657,6 +664,10 @@ pub fn run(dir: &Path, out: &Path, positions: Option<PathBuf>, only: Option<Stri
     }
     let roles_of = |v: &J| -> HashMap<String, &'static str> {
         let mut m = HashMap::new();
+        // S6: the rescanned copies of one statement (`gen_streams2` names them `*_rescan_NN`).
+        for d in docs_of(v).into_iter().filter(|d| d.contains("_rescan_")) {
+            m.insert(d, "copy");
+        }
         for (key, role) in [("teach", "teach"), ("targets", "target")] {
             for d in v[key].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
                 m.insert(d.to_string(), role);

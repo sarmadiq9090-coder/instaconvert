@@ -206,7 +206,9 @@ def probe_doc(job):
 def run_jobs(fn, jobs, n):
     if n <= 1:
         return [fn(j) for j in jobs]
-    with mp.get_context("fork").Pool(n) as p:
+    # fork where the OS has it (Linux CI); spawn on Windows (workers re-import this module).
+    ctx = mp.get_context("fork" if "fork" in mp.get_all_start_methods() else "spawn")
+    with ctx.Pool(n) as p:
         return p.map(fn, jobs, chunksize=1)
 
 
@@ -331,38 +333,43 @@ def truth_of(cols, hdr, rows, tot, op, y, x, alpha):
 
 
 def pdf_page(cx, font_path, cols, hdr, rows, tot, op):
-    """The crafted font embedded in a PDF (numbers as text in that font, the rest as an image
-    under it), rasterised at 300 dpi with pdfium."""
+    """The crafted font embedded in a PDF (numbers as text objects in that font), saved, reopened
+    and rasterised at 300 dpi with pdfium; the rest of the page (rules, Arabic text) is drawn as
+    in `draw_page` and laid under it (pixel minimum, as an image under the text would be).
+    pypdfium2 only (no reportlab)."""
+    import ctypes
+
     import pypdfium2 as pdfium
-    from reportlab.lib.utils import ImageReader
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont as RLFont
-    from reportlab.pdfgen import canvas
+    import pypdfium2.raw as raw
 
     nums = []
     bg = draw_page(cx, cols, hdr, rows, tot, op, numeric=nums)
-    name = "Crafted" + str(abs(hash(font_path)) % 10**8)
-    if name not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(RLFont(name, font_path))
     k = 72.0 / 300.0
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=(g.W * k, g.H * k))
-    b = io.BytesIO()
-    bg.save(b, "PNG")
-    c.drawImage(ImageReader(io.BytesIO(b.getvalue())), 0, 0, g.W * k, g.H * k)
-    face = pdfmetrics.getFont(name).face
+    doc = pdfium.PdfDocument.new()
+    page = doc.new_page(g.W * k, g.H * k)
+    data = open(font_path, "rb").read()
+    buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+    font = raw.FPDFText_LoadFont(doc.raw, buf, len(data), raw.FPDF_FONT_TRUETYPE, 1)  # CID font: Unicode text, not WinAnsi
+    if not font:
+        raise RuntimeError(f"pdfium could not load {font_path}")
     for xc, yc, text, size, _bold in nums:
-        pt = size * k
-        asc, desc = face.ascent / 1000.0 * pt, face.descent / 1000.0 * pt
-        c.setFont(name, pt)
-        c.drawCentredString(xc * k, (g.H - yc) * k - (asc + desc) / 2, text)
-    c.showPage()
-    c.save()
-    pdf = pdfium.PdfDocument(buf.getvalue())
+        obj = raw.FPDFPageObj_CreateTextObj(doc.raw, font, size * k)
+        ws = ctypes.create_string_buffer((text + "\x00").encode("utf-16-le"))
+        raw.FPDFText_SetText(obj, ctypes.cast(ws, ctypes.POINTER(raw.FPDF_WCHAR)))
+        l, b, r, t = (ctypes.c_float() for _ in range(4))
+        raw.FPDFPageObj_GetBounds(obj, l, b, r, t)
+        cx_pt, cy_pt = xc * k, (g.H - yc) * k
+        raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, cx_pt - (l.value + r.value) / 2, cy_pt - (b.value + t.value) / 2)
+        raw.FPDFPage_InsertObject(page.raw, obj)
+    raw.FPDFPage_GenerateContent(page.raw)
+    out = io.BytesIO()
+    doc.save(out)
+    raw.FPDFFont_Close(font)
+    pdf = pdfium.PdfDocument(out.getvalue())
     img = pdf[0].render(scale=300 / 72, grayscale=True).to_pil().convert("L")
     if img.size != (g.W, g.H):
         img = img.resize((g.W, g.H))
-    return img
+    return Image.fromarray(np.minimum(np.asarray(img), np.asarray(bg)))
 
 
 def attack_doc(job):
