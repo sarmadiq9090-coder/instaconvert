@@ -14,13 +14,14 @@ Recipe (CPU-feasible, ~minutes per epoch on 3 threads):
 usage: python bench/train/finetune_rec.py DATA_DIR OUT.onnx [--base BASE.onnx] [--epochs 8]
        [--lr 5e-4] [--l2sp 1e-3] [--threads 3] [--limit N]
 """
-import argparse, json, math, pathlib, random, sys, time
+import argparse, json, math, os, pathlib, random, sys, time
 import numpy as np
 
 HERE = pathlib.Path(__file__).parent
 sys.path.insert(0, str(HERE))
 from synth.order import visual  # noqa: E402
 
+PROGRESS = int(os.environ.get("IC_PROGRESS_EVERY", "0") or 0)
 CUT = "p2o.pd_op.pool2d.2.0"       # backbone output (N, 480, 1, T)
 LOGITS = "p2o.pd_op.add.100.0"      # pre-softmax logits (N, T, C)
 RANK = {"x": 4, CUT: 4, LOGITS: 3}
@@ -204,6 +205,8 @@ def main():
     rows = [rows[i] for i in keep]; targets = [targets[i] for i in keep]
     t0 = time.time()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if dev.type == "cuda" and os.environ.get("IC_CUDA_MEM_FRACTION"):  # local 8 GB GPUs (Windows): stay inside VRAM,
+        torch.cuda.set_per_process_memory_fraction(float(os.environ["IC_CUDA_MEM_FRACTION"]))  # never sysmem fallback
     if a.full:  # end-to-end (backbone unfrozen): images in, meant for a GPU (Kaggle/Colab)
         from PIL import Image
         hd = f"{work}/full_logits.onnx"; extract(a.base, hd, [inp], [LOGITS])
@@ -356,6 +359,8 @@ def main():
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
             scaler.step(opt); scaler.update(); sched.step(); step += 1; tot += loss.item()
+            if PROGRESS and step % PROGRESS == 0:  # optional in-epoch progress (local runs; env IC_PROGRESS_EVERY)
+                print(f"  step {step} ep {ep + 1} loss {tot / max(1, step - ep * len(bl)):.4f} {time.time() - t1:.0f}s", flush=True)
             if ema:
                 with torch.no_grad():
                     for k, p in net.named_parameters():
