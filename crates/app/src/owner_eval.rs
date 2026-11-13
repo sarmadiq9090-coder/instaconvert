@@ -105,7 +105,7 @@ pub struct Contract<P> {
     /// One PDF's bytes → counters (production: `worker::owner_eval_in_child`).
     pub per_pdf: P,
     pub aggregate: fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics,
-    /// Metrics → the file's compact JSON, verified (production: `model::owner_eval::render`).
+    /// Metrics → the file's compact JSON, checked by verify (production: `model::owner_eval::render`).
     pub render: fn(&OwnerEvalMetrics) -> Result<String, &'static str>,
 }
 
