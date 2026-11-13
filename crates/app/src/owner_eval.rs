@@ -105,21 +105,8 @@ pub struct Contract<P> {
     /// One PDF's bytes → counters (production: `worker::owner_eval_in_child`).
     pub per_pdf: P,
     pub aggregate: fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics,
-    /// Metrics → the file's compact JSON, verified (production: [`render`], which is
-    /// `model::owner_eval::render` once milestone C is merged).
+    /// Metrics → the file's compact JSON, verified (production: `model::owner_eval::render`).
     pub render: fn(&OwnerEvalMetrics) -> Result<String, &'static str>,
-}
-
-/// Same as `model::owner_eval::render` (milestone C): compact JSON (never pretty: that can pass
-/// 4 KB), the size cap, then `model::owner_eval::verify`. Kept here so this branch compiles on the
-/// contract stubs; the integrator may point [`cli_owner_eval`] at the model's `render` directly.
-pub fn render(m: &OwnerEvalMetrics) -> Result<String, &'static str> {
-    let s = serde_json::to_string(m).map_err(|_| "OE-V-JSON")?;
-    if s.len() > METRICS_MAX_BYTES {
-        return Err("OE-V-SIZE");
-    }
-    model::owner_eval::verify(&s)?;
-    Ok(s)
 }
 
 /// What the input listing found.
@@ -388,7 +375,8 @@ pub fn cli_owner_eval(args: &[String], exe_dir: &Path) -> i32 {
     worker::set_read_dirs(vec![data.join("models")]);
     let layout = Layout::under(&data);
     let exe = worker::worker_exe_in(exe_dir);
-    let contract = Contract { per_pdf: |b: &[u8]| worker::owner_eval_in_child(&exe, b), aggregate: model::owner_eval::aggregate, render };
+    let contract =
+        Contract { per_pdf: |b: &[u8]| worker::owner_eval_in_child(&exe, b), aggregate: model::owner_eval::aggregate, render: model::owner_eval::render };
     let on_run_dir = |run: &Path| {
         if let Ok(mut g) = RUN_DIR.lock() {
             *g = Some(run.to_path_buf());
