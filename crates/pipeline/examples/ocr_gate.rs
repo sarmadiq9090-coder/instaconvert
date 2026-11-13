@@ -804,7 +804,8 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, prefix: &str, r: &mut Page
                         }
                     }
                     if !ok && !covered {
-                        r.silent.push(format!("{} t{ti} r{ri} {k}: want {want:?} got {got:?}", r.id));
+                        let reads: Vec<String> = cell.map(|c| c.reads.iter().map(|x| format!("{}={:?}", x.reader, x.raw)).collect()).unwrap_or_default();
+                        r.silent.push(format!("{} t{ti} r{ri} {k}: want {want:?} got {got:?} reads [{}] {:?}", r.id, reads.join(", "), pt.shape));
                     }
                 }
             }
