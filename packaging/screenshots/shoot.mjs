@@ -2,8 +2,24 @@
 // synthetic data only), in ar/en x light/dark, at 1366x768 (the Store's minimum).
 //   node shoot.mjs <token> <out dir> <launch key>   (both printed by --serve)
 // Views come from views.json: {name, hash} (the UI module adds its screens there).
-import { chromium } from "playwright";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+// Owner-eval LOCK: the owner's own documents may be on this PC (`--cli owner-eval` made
+// <data>\owner-eval\LOCK). Never take screenshots here. Checked before anything else runs,
+// in the override folder and in the default data folder alike.
+const dataRoots = [
+  process.env.INSTACONVERT_DATA_DIR,
+  process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "InstaConvert"),
+  join(homedir(), ".local", "share", "InstaConvert"),
+].filter(Boolean);
+if (dataRoots.some((d) => existsSync(join(d, "owner-eval", "LOCK")))) {
+  console.error("refused: owner-eval LOCK found (owner documents may be on this PC); screenshots are not allowed here");
+  process.exit(3);
+}
+
+const { chromium } = await import("playwright");
 
 const [token, out = "shots", key = ""] = process.argv.slice(2);
 const base = "http://127.0.0.1:8791/";
