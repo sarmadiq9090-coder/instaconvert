@@ -105,7 +105,21 @@ pub struct Contract<P> {
     /// One PDF's bytes → counters (production: `worker::owner_eval_in_child`).
     pub per_pdf: P,
     pub aggregate: fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics,
-    pub verify: fn(&str) -> Result<(), &'static str>,
+    /// Metrics → the file's compact JSON, verified (production: [`render`], which is
+    /// `model::owner_eval::render` once milestone C is merged).
+    pub render: fn(&OwnerEvalMetrics) -> Result<String, &'static str>,
+}
+
+/// Same as `model::owner_eval::render` (milestone C): compact JSON (never pretty: that can pass
+/// 4 KB), the size cap, then `model::owner_eval::verify`. Kept here so this branch compiles on the
+/// contract stubs; the integrator may point [`cli_owner_eval`] at the model's `render` directly.
+pub fn render(m: &OwnerEvalMetrics) -> Result<String, &'static str> {
+    let s = serde_json::to_string(m).map_err(|_| "OE-V-JSON")?;
+    if s.len() > METRICS_MAX_BYTES {
+        return Err("OE-V-SIZE");
+    }
+    model::owner_eval::verify(&s)?;
+    Ok(s)
 }
 
 /// What the input listing found.
@@ -267,11 +281,11 @@ where
         return Err(Code::Worker);
     }
     let metrics = (c.aggregate)(&docs);
-    let json = serde_json::to_string(&metrics).map_err(|_| Code::Verify)?;
+    let json = (c.render)(&metrics).map_err(|e| if e == "OE-V-SIZE" { Code::Size } else { Code::Verify })?;
+    // Checked here too, whatever `render` did.
     if json.len() > METRICS_MAX_BYTES {
         return Err(Code::Size);
     }
-    (c.verify)(&json).map_err(|_| Code::Verify)?;
     write_atomic(run, &layout.out_file(), &json)
 }
 
@@ -374,8 +388,7 @@ pub fn cli_owner_eval(args: &[String], exe_dir: &Path) -> i32 {
     worker::set_read_dirs(vec![data.join("models")]);
     let layout = Layout::under(&data);
     let exe = worker::worker_exe_in(exe_dir);
-    let contract =
-        Contract { per_pdf: |b: &[u8]| worker::owner_eval_in_child(&exe, b), aggregate: model::owner_eval::aggregate, verify: model::owner_eval::verify };
+    let contract = Contract { per_pdf: |b: &[u8]| worker::owner_eval_in_child(&exe, b), aggregate: model::owner_eval::aggregate, render };
     let on_run_dir = |run: &Path| {
         if let Ok(mut g) = RUN_DIR.lock() {
             *g = Some(run.to_path_buf());
@@ -446,6 +459,15 @@ mod tests {
     fn verify_bad(_: &str) -> Result<(), &'static str> {
         Err("rounding")
     }
+    /// Like the model's render with the test's verify, and NO size check: `run` must catch size.
+    fn render_ok(m: &OwnerEvalMetrics) -> Result<String, &'static str> {
+        let s = serde_json::to_string(m).map_err(|_| "OE-V-JSON")?;
+        verify_ok(&s)?;
+        Ok(s)
+    }
+    fn render_bad(_: &OwnerEvalMetrics) -> Result<String, &'static str> {
+        Err("rounding")
+    }
 
     fn counters() -> OwnerEvalCounters {
         OwnerEvalCounters { pages_seen: 1, pages_used: 1, ..Default::default() }
@@ -459,14 +481,14 @@ mod tests {
         run_dir_existed_during_call: bool,
     }
 
-    fn go(data: &Path, aggregate: fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics, verify: fn(&str) -> Result<(), &'static str>) -> Ran {
-        go_with(data, aggregate, verify, |_| Ok(counters()))
+    fn go(data: &Path, aggregate: fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics, render: fn(&OwnerEvalMetrics) -> Result<String, &'static str>) -> Ran {
+        go_with(data, aggregate, render, |_| Ok(counters()))
     }
 
     fn go_with(
         data: &Path,
         aggregate: fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics,
-        verify: fn(&str) -> Result<(), &'static str>,
+        render: fn(&OwnerEvalMetrics) -> Result<String, &'static str>,
         f: impl Fn(&[u8]) -> Result<OwnerEvalCounters, &'static str>,
     ) -> Ran {
         let layout = Layout::under(data);
@@ -480,7 +502,7 @@ mod tests {
         };
         let mut run_dir = None;
         let mut lines = Vec::new();
-        let code = run(&layout, Contract { per_pdf, aggregate, verify }, |r| run_dir = Some(r.to_path_buf()), &mut |s| lines.push(s.to_string()));
+        let code = run(&layout, Contract { per_pdf, aggregate, render }, |r| run_dir = Some(r.to_path_buf()), &mut |s| lines.push(s.to_string()));
         Ran { code, lines, calls, run_dir, run_dir_existed_during_call: existed }
     }
 
@@ -498,7 +520,7 @@ mod tests {
         let d = tmp();
         let l = Layout::under(&d);
         put(&l.input, "SECRET-BANK-2025.pdf", b"%PDF-1.4 synthetic");
-        let r = go(&d, fake_metrics, verify_ok);
+        let r = go(&d, fake_metrics, render_ok);
         assert_eq!(r.code, 0, "{:?}", r.lines);
         assert_eq!(r.calls, vec![b"%PDF-1.4 synthetic".to_vec()]);
         assert!(r.run_dir_existed_during_call);
@@ -531,7 +553,7 @@ mod tests {
         std::fs::create_dir_all(l.input.join("dir.pdf")).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(l.input.join("a.pdf"), l.input.join("link.pdf")).unwrap();
-        let r = go(&d, fake_metrics, verify_ok);
+        let r = go(&d, fake_metrics, render_ok);
         assert_eq!(r.code, 0);
         assert_eq!(r.calls, vec![b"A".to_vec(), b"B".to_vec()]);
         assert!(!r.lines.iter().any(|s| s.contains("OE-CAP")));
@@ -545,7 +567,7 @@ mod tests {
         for i in 0..MAX_FILES + 3 {
             put(&l.input, &format!("f{i:04}.pdf"), b"x");
         }
-        let r = go(&d, fake_metrics, verify_ok);
+        let r = go(&d, fake_metrics, render_ok);
         assert_eq!(r.code, 0);
         assert_eq!(r.calls.len(), MAX_FILES);
         assert!(r.lines.iter().any(|s| s.starts_with("note: OE-CAP")));
@@ -559,7 +581,7 @@ mod tests {
         put(&l.input, "small.pdf", b"s");
         let big = std::fs::File::create(l.input.join("big.pdf")).unwrap();
         big.set_len(MAX_FILE_BYTES + 1).unwrap(); // sparse: no real 50 MB written
-        let r = go(&d, fake_metrics, verify_ok);
+        let r = go(&d, fake_metrics, render_ok);
         assert_eq!(r.code, 0);
         assert_eq!(r.calls, vec![b"s".to_vec()]);
         assert!(r.lines.iter().any(|s| s.starts_with("note: OE-CAP")));
@@ -569,7 +591,7 @@ mod tests {
     #[test]
     fn no_input_is_an_error_and_cleans_up() {
         let d = tmp();
-        let r = go(&d, fake_metrics, verify_ok);
+        let r = go(&d, fake_metrics, render_ok);
         assert_eq!(r.code, 1);
         assert_eq!(r.lines.last().unwrap(), "error: OE-NOINPUT");
         assert!(Layout::under(&d).input.is_dir(), "the in folder is made so the owner can find it");
@@ -585,7 +607,7 @@ mod tests {
         put(&l.work.join("run-old").join("deep"), "page.png", b"leftover");
         put(&l.work, "stray.tmp", b"leftover");
         put(&l.input, "a.pdf", b"A");
-        let r = go(&d, fake_metrics, verify_ok);
+        let r = go(&d, fake_metrics, render_ok);
         assert_eq!(r.code, 0);
         assert!(work_is_empty(&d));
         let _ = std::fs::remove_dir_all(&d);
@@ -594,8 +616,12 @@ mod tests {
     #[test]
     fn errors_remove_the_run_dir_and_write_nothing() {
         for (agg, ver, want) in [
-            (fake_metrics as fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics, verify_bad as fn(&str) -> Result<(), &'static str>, "error: OE-VERIFY"),
-            (huge_metrics, verify_ok, "error: OE-SIZE"),
+            (
+                fake_metrics as fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics,
+                render_bad as fn(&OwnerEvalMetrics) -> Result<String, &'static str>,
+                "error: OE-VERIFY",
+            ),
+            (huge_metrics, render_ok, "error: OE-SIZE"),
         ] {
             let d = tmp();
             let l = Layout::under(&d);
@@ -616,7 +642,7 @@ mod tests {
         let l = Layout::under(&d);
         put(&l.input, "a.pdf", b"A");
         put(&l.input, "b.pdf", b"B");
-        let r = go_with(&d, fake_metrics, verify_ok, |b| if b == b"A" { Err("timeout") } else { Err("Bad Code /etc/a.pdf") });
+        let r = go_with(&d, fake_metrics, render_ok, |b| if b == b"A" { Err("timeout") } else { Err("Bad Code /etc/a.pdf") });
         assert_eq!(r.code, 1);
         assert_eq!(
             r.lines,
@@ -624,7 +650,7 @@ mod tests {
         );
         assert!(work_is_empty(&d));
         // One good document is enough to write the file.
-        let r = go_with(&d, fake_metrics, verify_ok, |b| if b == b"A" { Err("timeout") } else { Ok(counters()) });
+        let r = go_with(&d, fake_metrics, render_ok, |b| if b == b"A" { Err("timeout") } else { Ok(counters()) });
         assert_eq!(r.code, 0);
         assert!(l.out_file().is_file());
         let _ = std::fs::remove_dir_all(&d);
@@ -635,7 +661,7 @@ mod tests {
         let d = tmp();
         let l = Layout::under(&d);
         put(&l.input, "a.pdf", b"A");
-        let r = go(&d, panics, verify_ok);
+        let r = go(&d, panics, render_ok);
         assert_eq!(r.code, 1);
         assert!(!r.run_dir.unwrap().exists());
         assert!(work_is_empty(&d));
@@ -651,9 +677,10 @@ mod tests {
         let big = std::fs::File::create(l.input.join("SECRET-BIG.pdf")).unwrap();
         big.set_len(MAX_FILE_BYTES + 1).unwrap();
         let mut all = Vec::new();
-        for (agg, ver) in
-            [(fake_metrics as fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics, verify_ok as fn(&str) -> Result<(), &'static str>), (fake_metrics, verify_bad)]
-        {
+        for (agg, ver) in [
+            (fake_metrics as fn(&[OwnerEvalCounters]) -> OwnerEvalMetrics, render_ok as fn(&OwnerEvalMetrics) -> Result<String, &'static str>),
+            (fake_metrics, render_bad),
+        ] {
             all.extend(go(&d, agg, ver).lines);
             all.extend(go_with(&d, agg, ver, |_| Err("timeout")).lines);
         }
