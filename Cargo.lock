@@ -1519,6 +1519,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glyphmem"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "engine-indic-digits",
+ "model",
+ "ocr-common",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gobject-sys"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
