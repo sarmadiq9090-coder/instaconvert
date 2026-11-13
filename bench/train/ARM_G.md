@@ -50,6 +50,20 @@ flagged; one-sided 95% Clopper-Pearson upper bound via `gate_v3.cp_upper`).
 
 **Pick:** the eligible blend with the largest mean relative CER gain on realscan + realdev (ties: lower alpha).
 
+## Amendment before the run (2026-11-13 23:20 local, data made, nothing trained)
+Manager evidence (2026-11-13): in the app, Arabic-Indic amounts lose the thousands separator `٬` (read as the
+decimal mark `٫`), and the leading `٢` of 4-digit years is dropped in some dates.
+- **Which model makes these errors:** the app's Indic number slot is `indic-crnn` (IndicA, `indic_crnn_v1.onnx`,
+  `engines/indic-digits`), checked by `indic-knn` (IndicB). Arm G trains the PP-OCRv5 Arabic LINE reader (the
+  armE05 family), not indic-crnn, so arm G cannot fix that slot. The indic-crnn fix is pre-registered separately in
+  `INDIC_CRNN_V2.md`.
+- **Data audit of rec-armg (done before upload):** of 12,568 lines with Arabic-Indic digits, 1,996 contain `٬`
+  as a thousands separator (1,328 more group with `,`), 4,573 contain `٫`, and 1,292 contain `٫` followed by exactly
+  3 digits (the IQD fils form that looks like a grouped thousand), so the `٬`/`٫` contrast is present. 1,075 lines
+  hold full dd/mm/yyyy Indic dates with 4-digit years (for example `١٤/٠٨/٢٠٢٢`). No change to the recipe or data.
+- **Added reports (not criteria):** on devf and devf2 Arabic lines, for the pick, armE05 and r6w: the count of `٬`
+  read as `٫` (and the reverse), and the count of 4-digit Indic years whose first digit is dropped.
+
 ## Then
 - No gateB look until O3b lands (council 2026-11-13).
 - If G is eligible and ARM_F's AMP verdict passes, a later G repeat may run with `amp=True`; that would need its
