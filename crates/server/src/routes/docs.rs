@@ -235,7 +235,7 @@ pub async fn convert_and_store(
     let name = name.map(file_name_only);
     // Our own facts about the input, never the worker's.
     let sha256 = worker::sha256_hex(&bytes);
-    let req = worker::Request { name: name.clone(), mode, password, probe: None, keep_unread };
+    let req = worker::Request { name: name.clone(), mode, password, probe: None, keep_unread, owner_eval: false };
     let (exe, lib) = (st.worker_exe.clone(), st.lib_dir.clone());
     let guard = JobGuard::new(st);
     let (job, cancel) = (guard.id.clone(), guard.cancel.clone());

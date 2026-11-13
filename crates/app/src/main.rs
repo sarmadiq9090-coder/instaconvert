@@ -238,7 +238,7 @@ fn cli(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let req = worker::Request { name, mode, password: opt("--password"), probe: None, keep_unread: false };
+    let req = worker::Request { name, mode, password: opt("--password"), probe: None, keep_unread: false, owner_eval: false };
     // Untrusted bytes are parsed only in the sandboxed worker.
     let res = worker::convert_in_child(&worker::worker_exe_in(&exe_dir()), &bytes, &req);
     let mut out = match res {
@@ -407,7 +407,8 @@ fn sandbox_test(data: &std::path::Path, say: &mut impl FnMut(bool, &str)) {
     readers_test(&exe, say);
     models_folder_test(&exe, say);
     // The readers must work from inside the sandbox, not only be registered here.
-    let req = worker::Request { name: Some("selftest.png".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
+    let req =
+        worker::Request { name: Some("selftest.png".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false, owner_eval: false };
     match worker::convert_in_child(&exe, &worker::synthetic_scan_png(), &req) {
         Ok(o) => {
             let cells = o.doc.tables.iter().flat_map(|t| &t.rows).flat_map(|r| &r.cells).filter(|c| !c.raw.trim().is_empty()).count();

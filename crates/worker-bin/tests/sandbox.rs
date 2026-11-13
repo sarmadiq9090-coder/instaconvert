@@ -57,7 +57,7 @@ fn the_worker_cannot_open_a_socket_read_files_or_spawn() {
 #[test]
 fn a_conversion_runs_in_the_sandbox_and_can_be_cancelled() {
     // Garbage bytes: the worker answers `unsupported` from inside the AppContainer.
-    let req = worker::Request { name: Some("x.pdf".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
+    let req = worker::Request { name: Some("x.pdf".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false, owner_eval: false };
     let r = worker::convert_in_child(&exe(), b"not a document", &req);
     assert!(matches!(&r, Err((code, _)) if code == "unsupported"), "{:?}", r.err());
     let c = worker::Cancel::default();
@@ -71,7 +71,7 @@ fn a_conversion_runs_in_the_sandbox_and_can_be_cancelled() {
 /// not open the models folder).
 #[test]
 fn a_scan_is_read_in_the_sandbox_or_refused() {
-    let req = worker::Request { name: Some("scan.png".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false };
+    let req = worker::Request { name: Some("scan.png".into()), mode: model::Mode::Fast, password: None, probe: None, keep_unread: false, owner_eval: false };
     match worker::convert_in_child(&exe(), &worker::synthetic_scan_png(), &req) {
         Ok(o) => {
             let cells = o.doc.tables.iter().flat_map(|t| &t.rows).flat_map(|r| &r.cells).filter(|c| !c.raw.trim().is_empty()).count();

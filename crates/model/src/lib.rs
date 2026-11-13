@@ -8,6 +8,7 @@ pub mod build;
 mod decide;
 mod doc;
 mod money;
+pub mod owner_eval;
 mod registry;
 mod summary;
 pub mod walk;
