@@ -81,14 +81,17 @@ def _load_id(d, rid):
     return load_img(d, "train", rid)
 
 
+class _Batches:
+    """Map-style dataset fn(batches[k]); module level so that Windows (spawn) workers can pickle it."""
+    def __init__(self, fn, batches): self.fn, self.batches = fn, batches
+    def __len__(self): return len(self.batches)
+    def __getitem__(self, k): return self.fn(self.batches[k])
+
+
 def loader(fn, batches, workers):
     """Iterate fn(b) for b in batches, in order, prefetched by worker processes."""
     import torch.utils.data as tud
-
-    class DS(tud.Dataset):
-        def __len__(self): return len(batches)
-        def __getitem__(self, k): return fn(batches[k])
-    return tud.DataLoader(DS(), batch_size=None, shuffle=False, num_workers=workers, pin_memory=False,  # r8: CUDA illegal address raised from the pin-memory thread
+    return tud.DataLoader(_Batches(fn, batches), batch_size=None, shuffle=False, num_workers=workers, pin_memory=False,  # r8: CUDA illegal address raised from the pin-memory thread
                           persistent_workers=False, prefetch_factor=4 if workers else None)
 
 
