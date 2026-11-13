@@ -1,0 +1,283 @@
+{
+ "what": "O3b: app text path (engines/ppocr read_v5_text) breaking lines the recogniser read right",
+ "date": "2026-11-13",
+ "code": {
+  "branch": "claude/o3b-text-path",
+  "commit": "965d8dd",
+  "base": "origin/main 20fa271"
+ },
+ "harness": "bench/train/deployed-harness (qa-training-gpu 5fdac80) built against the branch, --text; model alone = r6w whole-line decode in the same engine (--text-visual on the baseline run)",
+ "models": {
+  "text_slot": "r6w.onnx dbfdeb3c585ee98f42529328645e68e382876f96a4b7c74c0ad5428337914a8f",
+  "voter": "t2.onnx (single reads, pmin_del), tau 0.90",
+  "v6s": "pinned"
+ },
+ "rule": "H1-T (council 2026-11-09): per language CP95 UB silent/line <= 0.20% gateB, <= 0.60% gateB_vocab; flags <= 35%. flag = voter != app read or p_min < 0.90",
+ "sets": {
+  "devf": "de160e108789d2134cd1ef19708144b1b0489dd4d57b283b39255443d8c1aa37",
+  "gateB": "18b94262c330683072dee499d72c9bff97687ad99a34200dc82b6c15e3159f02",
+  "gateB_vocab": "fc3fdf7e94c77de31238ca7ad4fd59b765971741127361bd345e1acf165a0a01",
+  "note": "manifest shas of E:/fast kiwi pro neq/ic-data/sets, computed with labels' CRLF line ends read as LF; equal to results/sets_v3.tsv"
+ },
+ "dev_devf": {
+  "before_main_20fa271": {
+   "base/main/ar": {
+    "N": 5378,
+    "app_exact": 0.6331,
+    "model_exact": 0.682,
+    "silent": 41,
+    "ub95": 0.00988,
+    "flags": 0.5407,
+    "model_right_app_wrong": 322,
+    "classes": {
+     "substitution": 121,
+     "extra chars": 87,
+     "stray ا/١ inserted": 82,
+     "spaces only": 19,
+     "missing chars": 13
+    },
+    "silent_classes": {
+     "substitution": 40,
+     "spaces only": 1
+    },
+    "pass": false
+   },
+   "base/main/en": {
+    "N": 5422,
+    "app_exact": 0.9461,
+    "model_exact": 0.9744,
+    "silent": 5,
+    "ub95": 0.00194,
+    "flags": 0.1381,
+    "model_right_app_wrong": 207,
+    "classes": {
+     "substitution": 93,
+     "spaces only": 81,
+     "missing chars": 30,
+     "extra chars": 3
+    },
+    "silent_classes": {
+     "missing chars": 3,
+     "substitution": 2
+    },
+    "pass": true
+   }
+  },
+  "after_965d8dd": {
+   "c3/main/ar": {
+    "N": 5378,
+    "app_exact": 0.6683,
+    "model_exact": 0.682,
+    "silent": 42,
+    "ub95": 0.01009,
+    "flags": 0.5299,
+    "model_right_app_wrong": 166,
+    "classes": {
+     "substitution": 103,
+     "missing chars": 26,
+     "spaces only": 22,
+     "extra chars": 9,
+     "stray ا/١ inserted": 6
+    },
+    "silent_classes": {
+     "substitution": 41,
+     "spaces only": 1
+    },
+    "pass": false
+   },
+   "c3/main/en": {
+    "N": 5422,
+    "app_exact": 0.9591,
+    "model_exact": 0.9744,
+    "silent": 5,
+    "ub95": 0.00194,
+    "flags": 0.1359,
+    "model_right_app_wrong": 133,
+    "classes": {
+     "substitution": 93,
+     "missing chars": 30,
+     "spaces only": 7,
+     "extra chars": 3
+    },
+    "silent_classes": {
+     "missing chars": 3,
+     "substitution": 2
+    },
+    "pass": true
+   }
+  }
+ },
+ "gate_looks": 1,
+ "gateB_after_965d8dd": {
+  "r6w+t2_o3b/main/ar": {
+   "N": 6028,
+   "app_exact": 0.8807,
+   "silent": 13,
+   "ub95": 0.00343,
+   "flags": 0.2482,
+   "silent_classes": {
+    "substitution": 10,
+    "missing chars": 3
+   },
+   "silent_examples": [
+    [
+     "الإجمالي المستحق: 23,874",
+     "الإجمالي المستحق: 23.874"
+    ],
+    [
+     "اعتبارا من تاريخه دينار عراقي رصيد ضمان صيانة مولدة",
+     "اعتبارا من تاريخه ديتار عراقي رصيد ضمان صيانة مولدة"
+    ],
+    [
+     "الموضوع: إهلاك مصاريف إدارية المجموع ما بعده أجور",
+     "الموضوع: إهلاك مصاريف إدارية المجموع ما بعدة أجور"
+    ],
+    [
+     "إلى: شعبة الصادرة والواردة",
+     "إلى: شغبة الصادرة والواردة"
+    ],
+    [
+     "العدد: ١٥٢٨٢",
+     "العدد: ١٥٢٨٣"
+    ],
+    [
+     "المجموع الفرعي: ٩٤٠.٦٩",
+     "المجموع الفرعي: ٩٤٠٠٦٩"
+    ],
+    [
+     "٧٬٨٨١",
+     "٧،٨٨١"
+    ],
+    [
+     "بموجب التعليمات النافذة رأي No.:",
+     "بموجب التعليمات النافذة رأي No."
+    ],
+    [
+     "وفق الضوابط المعمول بها رصيد افتتاحي فوائد دائنة عليه عقد",
+     "وفق الضوابط المعمول بها رصيد افتتاحي فوائد دائنة عليه غقد"
+    ],
+    [
+     "AED ١٬٥١٣٫٦١",
+     "AED ١،٥١٣٫٦١"
+    ],
+    [
+     "الرقم الضريبي: 938276715064",
+     "الرقم الضريي: 938276715064"
+    ],
+    [
+     "التاريخ: ٠٦-٠٦-٢٠٢٤",
+     "التاريخ: ٠٦٠٦-٢٠٢٤"
+    ],
+    [
+     "اعتبارا من تاريخه دفعة مقدمة للمقاول فوائد مدينة KWD",
+     "/عتبارا من تاريخه دفعة مقدمة للمقاول فوائد مدينة KWD"
+    ]
+   ],
+   "pass": false
+  },
+  "r6w+t2_o3b/main/en": {
+   "N": 5972,
+   "app_exact": 0.9429,
+   "silent": 6,
+   "ub95": 0.00198,
+   "flags": 0.1716,
+   "silent_classes": {
+    "substitution": 6
+   },
+   "silent_examples": [
+    [
+     "supplier approval Salary credit quarter,",
+     "supplier approval Salary credit quarter."
+    ],
+    [
+     "Date: December 11, 2015",
+     "Date: December 11. 2015"
+    ],
+    [
+     "To: Maria Brown",
+     "To: Marla Brown"
+    ],
+    [
+     "To: Internal Audit Unit",
+     "To: Intemal Audit Unit"
+    ],
+    [
+     "3,136",
+     "3.136"
+    ],
+    [
+     "642,595,493.262 KWD",
+     "642.595.493.262 KWD"
+    ]
+   ],
+   "pass": true
+  },
+  "r6w+t2_o3b/vocab/ar": {
+   "N": 1205,
+   "app_exact": 0.8747,
+   "silent": 7,
+   "ub95": 0.01088,
+   "flags": 0.2307,
+   "silent_classes": {
+    "substitution": 6,
+    "missing chars": 1
+   },
+   "silent_examples": [
+    [
+     "حليب حليب صحراء",
+     "حليب حليب صخراء"
+    ],
+    [
+     "زصحتضض لتر",
+     "رصحتضض لتر"
+    ],
+    [
+     "صحراء وادي سكر نخلة باب",
+     "صحراء واذي سكر نخلة باب"
+    ],
+    [
+     "أفضثظك قعاد",
+     "أفصثظك قعاد"
+    ],
+    [
+     "زظد قفنوهؤ",
+     "زظد ققنوهؤ"
+    ],
+    [
+     "إبذعك أزسهعوع جارهغث وععيخد",
+     "إبذعك أزسهعوع جارهغث وعيخد"
+    ],
+    [
+     "قثذ",
+     "قثد"
+    ]
+   ],
+   "pass": false
+  },
+  "r6w+t2_o3b/vocab/en": {
+   "N": 1195,
+   "app_exact": 0.9289,
+   "silent": 3,
+   "ub95": 0.00648,
+   "flags": 0.1649,
+   "silent_classes": {
+    "substitution": 3
+   },
+   "silent_examples": [
+    [
+     "dbcuoba prnb Iac Zcig",
+     "dbcuoba prnb lac Zcig"
+    ],
+    [
+     "dweup eyqlv lskpol Jco",
+     "dweup eyqlv Iskpol Jco"
+    ],
+    [
+     "dfdtwpir lnzol mkblgrh",
+     "dfdtwpir Inzol mkblgrh"
+    ]
+   ],
+   "pass": false
+  }
+ }
+}
