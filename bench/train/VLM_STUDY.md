@@ -12,9 +12,10 @@ council protocol in `PSEUDO-LABELS.md`. This file was written before any model w
 | `Qwen/Qwen3-VL-2B-Instruct` | teacher candidate | `89644892e4d85e24eaac8bacfd4f463576704203` | apache-2.0 | safetensors, 4.27 GB | fp16 |
 | `Qwen/Qwen3-VL-4B-Instruct` | teacher candidate | `ebb281ec70b05090aa6165b016eac8ec08e71b17` | apache-2.0 | safetensors, 8.89 GB | 4-bit (nf4) to fit 8 GB |
 | Tesseract 5 + tessdata_best 4.1.0 `ara`/`eng` | teacher candidate | UB-Mannheim build (version recorded); traineddata sha256 as in `results/realscan_PROVENANCE.md` | Apache-2.0 | traineddata | CPU, `--psm 7` |
-| `PaddlePaddle/PaddleOCR-VL` | **comparator only, never a teacher** (PaddleOCR family) | `dae2996584399c9fb7eabfeecf8acd2c7cae95b7` | apache-2.0 | safetensors, 2.14 GB | fp16 |
+| ~~`PaddlePaddle/PaddleOCR-VL`~~ | **comparator removed: requires remote code** (manager ruling 2026-11-14) | ~~`dae29965…`~~ | | | |
 
-- Total download about 19.7 GB (noted before any download, per the manager's 10 GB rule). Each model's card
+- Total download about 17.6 GB after the removal (19.7 GB noted before any download, per the manager's 10 GB rule; approved
+  2026-11-14). Each model's card
   and LICENSE are saved next to it, with the sha256 of every weight file. safetensors only; no `.bin`/pickle.
 - Hardware: the local RTX 2070 8 GB, only while ARM_F is not training on it. Budget: at most 6 GPU h in total.
 - Fixed decoding for every VLM: greedy, `max_new_tokens` 160, one fixed prompt per language
@@ -22,7 +23,21 @@ council protocol in `PSEUDO-LABELS.md`. This file was written before any model w
   lines), the crop at its stored size (height 48) upscaled ×2 with Lanczos. Prompts and settings never change
   after the first line is read.
 
-## Data (dev sets only; never calib or gate)
+## Amendment before the study (2026-11-14; nothing read yet)
+- **Comparator removed: requires remote code.** PaddleOCR-VL ships its own Python model code (`modeling_paddleocr_vl.py`
+  and three more files) and loads only with `trust_remote_code`. The manager refused running downloaded code on the
+  owner's PC; it was only a comparator (the PaddleOCR family is never a teacher). Its downloaded files were deleted
+  without being run.
+- **Stock classes only.** Every remaining VLM must load with stock `transformers` classes and `trust_remote_code=False`,
+  in one pinned environment (`ic-train/.venv-vlm`: transformers 4.57.6, accelerate 1.12.0, bitsandbytes 0.48.2,
+  torch 2.9.1+cu128). Checked before the study: the configs name `Qwen2VLForConditionalGeneration` (Qari v0.3) and
+  `Qwen3VLForConditionalGeneration` (Qwen3-VL-2B/4B), with no `auto_map` and no `.py` files in the repos. A model that
+  fails to load that way is dropped and reported, not patched.
+- **Load check done 2026-11-14 (CPU, offline, `trust_remote_code=False`):** Qari v0.3 → `Qwen2VLForConditionalGeneration`
+  + `Qwen2VLProcessor`; Qwen3-VL-2B and -4B → `Qwen3VLForConditionalGeneration` + `Qwen3VLProcessor`; every checkpoint tensor
+  loads (0 missing, 0 unexpected keys) for all three. No line was read. Record: `ic-data/models-vlm/native_load_check.json`.
+- The study runs on the RTX 2070 only after ARM_F (F1, F2) and INDIC_CRNN_V2, never while a training run uses the GPU.
+
 - **realscan** (all 1,975 lines: CORD 791 EN human truth, Yarmouk 1,184 AR auto-aligned). Caveat, decided now:
   the Yarmouk lines were accepted only where **Tesseract** matched the page truth, so Tesseract's realscan-AR
   numbers are biased upward. Tesseract is compared with the others on devf, and on realscan-EN (CORD), only.
@@ -39,8 +54,7 @@ council protocol in `PSEUDO-LABELS.md`. This file was written before any model w
   - reported on all lines and on **digit-free lines** (no Western or Arabic-Indic digit, Dr/Cr or currency token),
     because arm B keeps only digit-free lines.
 - Unrelated pairs (the only pairs that may teach): Tesseract × {Qari v0.3, Qwen3-VL-2B, Qwen3-VL-4B}.
-  Qari v0.3 × Qwen3-VL are reported but treated as RELATED (the same Qwen-VL lineage). Any pair with
-  PaddleOCR-VL is reported only.
+  Qari v0.3 × Qwen3-VL are reported but treated as RELATED (the same Qwen-VL lineage).
 
 ## Pre-registered conclusion rule (the only output that feeds ARM_B)
 An unrelated pair qualifies as arm B's teacher pair if, on digit-free Arabic lines of devf subset + realscan
