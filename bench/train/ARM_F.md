@@ -33,7 +33,7 @@ lp_epochs=0, lr=5e-5, l2sp=5e-4, ema=0.999, bs=32, hours=3.5, workers=8, seed=7)
 - Then a WiSE blend r1w07 ↔ {F1, soup} at alpha 0.4, 0.5, 0.6 and 0.7
   (`blend_text_eval.py r1w07.onnx <raw> <out> --alphas 0.4,0.5,0.6,0.7 --ref armE05.onnx`).
 
-## Pre-run note (2026-11-14 00:30 local; no arm F result seen)
+## Pre-run note (2026-11-14 00:13 local; no arm F result seen)
 The recipe's batch of 32 needs more than the RTX 2070's 8 GB: attempt 1 spilled 3.1 GB into system RAM through the
 Windows driver (very slow), and a 6.4 GB cap ran out of memory. F1 and F2 therefore run with `--micro 2`
 (`finetune_rec.py`): each batch of 32 is the same padded tensor cut into 2 slices of 16, gradients are accumulated
