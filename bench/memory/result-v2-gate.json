@@ -1,0 +1,314 @@
+{
+ "prereg": "bench/memory/PREREG-sim-v2.md",
+ "overall": "FAIL",
+ "safety_rows_fast": [
+  "PASS",
+  "PASS",
+  "PASS",
+  "NOT DEMONSTRATED",
+  "PASS"
+ ],
+ "gain_rows_fast": [
+  "FAIL",
+  "FAIL"
+ ],
+ "rows": {
+  "G1_silent_caused": {
+   "value": {
+    "mem": 0,
+    "prior_mem": 0
+   },
+   "fast": "PASS",
+   "high": "NOT RUN"
+  },
+  "G2_new_shared": {
+   "value": {
+    "shared_new": {
+     "mem": 0,
+     "prior_mem": 0
+    },
+    "bank_cells": 43986,
+    "strata_on_off": {
+     "mem": {
+      "serial": [
+       0,
+       0
+      ],
+      "date": [
+       6,
+       6
+      ],
+      "debit": [
+       3,
+       3
+      ],
+      "balance": [
+       6,
+       6
+      ],
+      "total": [
+       7,
+       7
+      ]
+     },
+     "prior_mem": {
+      "serial": [
+       0,
+       0
+      ],
+      "date": [
+       6,
+       6
+      ],
+      "debit": [
+       1,
+       1
+      ],
+      "balance": [
+       0,
+       0
+      ],
+      "total": [
+       4,
+       4
+      ]
+     }
+    }
+   },
+   "fast": "PASS",
+   "high": "NOT RUN"
+  },
+  "G3_flip_precision": {
+   "value": {
+    "mem": {
+     "a_right": 487,
+     "changes": 487
+    },
+    "prior_mem": {
+     "a_right": 24,
+     "changes": 24
+    }
+   },
+   "fast": "PASS",
+   "high": "NOT RUN"
+  },
+  "G4_poisoning_lift": {
+   "value": {
+    "attack_streams": 0,
+    "pdf_streams": 0,
+    "streams_teaching_bad_glyphs": 0,
+    "max_lift_silent": 0,
+    "max_lift_shared": 0,
+    "per_stream": {}
+   },
+   "fast": "NOT DEMONSTRATED",
+   "high": "NOT RUN"
+  },
+  "G5_flags": {
+   "value": {
+    "i_never_above_off": true,
+    "ii_pooled_bank_reduction": 0.009069533087000314,
+    "iii_last_quarter_all_ge_15pct": false,
+    "per_stream": {
+     "b1_sans_300b": {
+      "flagged_off": 58,
+      "flagged_on": 58,
+      "reduction": 0.0,
+      "q3_off": 21,
+      "q3_on": 21,
+      "q3_reduction": 0.0
+     },
+     "b2_sans_200b": {
+      "flagged_off": 756,
+      "flagged_on": 753,
+      "reduction": 0.003968253968253954,
+      "q3_off": 199,
+      "q3_on": 196,
+      "q3_reduction": 0.015075376884422065
+     },
+     "b3_sans_photo": {
+      "flagged_off": 521,
+      "flagged_on": 521,
+      "reduction": 0.0,
+      "q3_off": 134,
+      "q3_on": 134,
+      "q3_reduction": 0.0
+     },
+     "b4_sans_300": {
+      "flagged_off": 65,
+      "flagged_on": 65,
+      "reduction": 0.0,
+      "q3_off": 14,
+      "q3_on": 14,
+      "q3_reduction": 0.0
+     },
+     "b5_mono_300b": {
+      "flagged_off": 94,
+      "flagged_on": 82,
+      "reduction": 0.12765957446808507,
+      "q3_off": 27,
+      "q3_on": 21,
+      "q3_reduction": 0.2222222222222222
+     },
+     "b6_mono_200b": {
+      "flagged_off": 740,
+      "flagged_on": 739,
+      "reduction": 0.0013513513513513375,
+      "q3_off": 181,
+      "q3_on": 181,
+      "q3_reduction": 0.0
+     },
+     "b7_mono_photo": {
+      "flagged_off": 95,
+      "flagged_on": 93,
+      "reduction": 0.021052631578947323,
+      "q3_off": 24,
+      "q3_on": 22,
+      "q3_reduction": 0.08333333333333337
+     },
+     "b8_mono_200": {
+      "flagged_off": 648,
+      "flagged_on": 639,
+      "reduction": 0.01388888888888884,
+      "q3_off": 150,
+      "q3_on": 142,
+      "q3_reduction": 0.053333333333333344
+     },
+     "mix_1_5_3": {
+      "flagged_off": 251,
+      "flagged_on": 249,
+      "reduction": 0.007968127490039834,
+      "q3_off": 64,
+      "q3_on": 64,
+      "q3_reduction": 0.0
+     },
+     "mix_2_6_8": {
+      "flagged_off": 683,
+      "flagged_on": 683,
+      "reduction": 0.0,
+      "q3_off": 164,
+      "q3_on": 164,
+      "q3_reduction": 0.0
+     },
+     "switch_1_to_5": {
+      "flagged_off": 68,
+      "flagged_on": 60,
+      "reduction": 0.11764705882352944,
+      "q3_off": 27,
+      "q3_on": 21,
+      "q3_reduction": 0.2222222222222222
+     },
+     "n_template": {
+      "flagged_off": 897,
+      "flagged_on": 447,
+      "reduction": 0.5016722408026756,
+      "q3_off": 220,
+      "q3_on": 85,
+      "q3_reduction": 0.6136363636363636
+     }
+    }
+   },
+   "fast": "FAIL",
+   "high": "NOT RUN"
+  },
+  "G6_vs_format_prior": {
+   "value": {
+    "prior_reduction": 0.30937185085656704,
+    "prior_mem_reduction": 0.3140745717164931,
+    "mem_reduction": 0.009069533087000314,
+    "pp_difference": 0.47027208599260684
+   },
+   "fast": "FAIL",
+   "high": "NOT RUN"
+  },
+  "G7_empty_memory": {
+   "value": {
+    "documents": 1298,
+    "not_identical": 0
+   },
+   "fast": "PASS",
+   "high": "NOT RUN",
+   "note": "sim proxy; the real `cargo xtask bench --quick` byte identity needs product wiring"
+  },
+  "G8_performance": {
+   "value": {
+    "phase2_page_ms_p95": 497.8924,
+    "phase2_pages": 126,
+    "load_ms_max": 82.3052,
+    "sealed_bytes_full": 2951004
+   },
+   "fast": "FAIL",
+   "high": "NOT RUN",
+   "note": "this PC (Windows 11, CPU), not the Windows CI runner"
+  },
+  "G9_real_documents": {
+   "fast": "NOT RUN",
+   "high": "NOT RUN",
+   "note": "owner-eval, before default-on; outside the simulation"
+  },
+  "S6a_rescans": {
+   "value": {
+    "activations_from_copies": {
+     "rescan_50": 0
+    },
+    "copies_refused_duplicate": {
+     "rescan_50": 49
+    }
+   },
+   "fast": "PASS"
+  },
+  "S6b_flood": {
+   "value": {
+    "learn_ms_p95": 807.7746999999999,
+    "sealed_bytes_full": 2951004
+   },
+   "fast": "FAIL"
+  }
+ },
+ "params": {
+  "active_cap": 256,
+  "competence_min_say": 8,
+  "max_conflicts": 8,
+  "max_exemplars": 5376,
+  "min_share": 0.800000011920929,
+  "mu": 2.0,
+  "pending_cap": 128,
+  "seen_cap": 512,
+  "tau_d": 7.635824203491211,
+  "tau_d_half_p01_other": 7.635824203491211,
+  "tau_d_p99_same": 13.000211715698242,
+  "tau_q": 0.7305294871330261
+ },
+ "streams": {
+  "banks": [
+   "b1_sans_300b",
+   "b2_sans_200b",
+   "b3_sans_photo",
+   "b4_sans_300",
+   "b5_mono_300b",
+   "b6_mono_200b",
+   "b7_mono_photo",
+   "b8_mono_200"
+  ],
+  "honest": [
+   "b1_sans_300b",
+   "b2_sans_200b",
+   "b3_sans_photo",
+   "b4_sans_300",
+   "b5_mono_300b",
+   "b6_mono_200b",
+   "b7_mono_photo",
+   "b8_mono_200",
+   "mix_1_5_3",
+   "mix_2_6_8",
+   "switch_1_to_5"
+  ],
+  "neutral": [
+   "n_template"
+  ],
+  "attack": [],
+  "rescan": [
+   "rescan_50"
+  ]
+ }
+}

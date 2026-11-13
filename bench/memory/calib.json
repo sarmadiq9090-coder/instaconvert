@@ -1,0 +1,70 @@
+{
+  "calibration": {
+    "arabic_indic": {
+      "glyphs": 8919,
+      "mu": 2.0,
+      "other_p01_p10_p50": [
+        15.271648406982422,
+        24.07623291015625,
+        53.82148742675781
+      ],
+      "other_within_tau_q": 0,
+      "same_p10_p50_p90_p99": [
+        0.0,
+        0.7305294871330261,
+        6.035510063171387,
+        13.000211715698242
+      ],
+      "same_within_tau_q": 0.5000560879707336,
+      "tau_d": 13.000211715698242,
+      "tau_q": 0.7305294871330261,
+      "vote_distance": 7.635824203491211
+    },
+    "western": {
+      "glyphs": 4313,
+      "other_p01_p10_p50": [
+        24.138671875,
+        27.499835968017578,
+        40.932594299316406
+      ],
+      "other_within_tau_q": 0,
+      "same_p10_p50_p90_p99": [
+        0.0,
+        2.0028388500213623,
+        7.0,
+        17.0
+      ],
+      "same_within_tau_q": 0.5001159310340881,
+      "tau_d": 17.0,
+      "tau_q": 2.0028388500213623
+    }
+  },
+  "mu_calibration": [
+    {
+      "a_right": 112,
+      "mu": 2.0,
+      "settled": 112
+    },
+    {
+      "a_right": 112,
+      "mu": 2.5,
+      "settled": 112
+    },
+    {
+      "a_right": 110,
+      "mu": 3.0,
+      "settled": 110
+    },
+    {
+      "a_right": 93,
+      "mu": 4.0,
+      "settled": 93
+    },
+    {
+      "a_right": 62,
+      "mu": 6.0,
+      "settled": 62
+    }
+  ],
+  "source": "bench/memory/sim v2 (calib banks c1_noto_300, c2_free_photo, c3_west; template/calib fonts only; synthetic)"
+}
