@@ -10,13 +10,25 @@
 //!   amounts of its column (٥٬٧٣٦٬٦٠٢٫٣ for ٥٬٧٣٦٬٦٠٢٫٦٣): a digit was lost or added. The numbers
 //!   check asks this of cells; the printed total is not a cell.
 //!
+//! - `trow_cell_unreadable`: a money cell of a total or balance row (the opening balance, a page
+//!   total, the total) that does not read as a clean number («٧٨٦٬٠٠٠٫٬٠٠»). The numbers check
+//!   reads data rows only, and a balance table's total row is no printed total: no other check
+//!   ever reads these cells.
+//! - `trow_total_decimals` on a cell: a money cell of a total or balance row with another number
+//!   of decimal places than its column's amounts («1,000.000» among whole amounts).
+//! - `trow_cell_mismatch`: a money cell of the table's last total row that does not agree with its
+//!   column: an amount column's sum (of the whole table, or of the rows since the previous total
+//!   row), or the closing balance.
+//!
 //! Flags only, on the table (the table's total is what is in question); nothing is suggested,
-//! since the repair is the table's structure, not a value.
+//! since the repair is the table's structure, not a value. The two cell rules flag the cell, so
+//! Review and every export mark the very figure in doubt: a total is never wrong in silence.
 
 use check_common::{cell_money, fold};
 use linkme::distributed_slice;
 use model::walk::{display_text, header};
-use model::{CHECKS, Check, Document, Flag, Lang, Money, Reason, Role, Row, RowKind, Shape, Table};
+use model::{CHECKS, Cell, CellRef, Check, Column, Document, Flag, Lang, Money, Reason, Role, Row, RowKind, Shape, Table, newest_first};
+use numparse::{CurrencyRules, Sides, parse_amount_in};
 
 pub struct TotalRow;
 
@@ -38,6 +50,16 @@ static REASONS: &[Reason] = &[
         key: "trow_total_decimals",
         ar: "في المجموع المطبوع «{raw}» {got} من المراتب العشرية، وفي مبالغ عمود «{column}» {expected}: ربما سقط رقم أو زاد، فقارنه بالأصل",
         en: "The printed total “{raw}” has {got} decimal places, but the amounts in column “{column}” have {expected}: a digit may have been lost or added, so compare it with the original",
+    },
+    Reason {
+        key: "trow_cell_unreadable",
+        ar: "«{raw}» في صف المجموع أو الرصيد (عمود «{column}») لا يُقرأ رقمًا سليمًا؛ قارنه بالأصل",
+        en: "“{raw}” in a total or balance row (column “{column}”) does not read as a clean number; compare it with the original",
+    },
+    Reason {
+        key: "trow_cell_mismatch",
+        ar: "«{raw}» في صف المجموع (عمود «{column}») لا يتفق مع عموده الذي يعطي {expected}؛ قارنه بالأصل",
+        en: "“{raw}” in the total row (column “{column}”) does not agree with its column, which gives {expected}; compare it with the original",
     },
 ];
 
@@ -69,6 +91,7 @@ impl Check for TotalRow {
                 out.extend(total_as_data(t));
             }
             out.extend(total_decimals(t));
+            out.extend(total_cells(t));
         }
         out
     }
@@ -199,6 +222,109 @@ fn row_as_total(t: &Table, last: &Row, above: &[&Row]) -> (Option<Flag>, Option<
     }
     // By its label alone the row is a guess: it also needs the serial and date the rows have.
     (None, (labelled && no_serial_or_date).then(|| flag("trow_label_as_data", None).warn()))
+}
+
+/// The number of decimals most of a column's amounts have (four in five of three or more).
+fn column_scale(t: &Table, c: &Column) -> Option<u8> {
+    let scales: Vec<u8> = t
+        .rows
+        .iter()
+        .filter(|r| r.kind == RowKind::Data)
+        .filter_map(|r| r.cell(&c.key))
+        .filter(|x| !display_text(x).trim().is_empty())
+        .filter_map(|x| x.effective().and_then(|v| v.money()))
+        .map(|m| m.scale)
+        .collect();
+    let mut counts = std::collections::BTreeMap::<u8, usize>::new();
+    for s in &scales {
+        *counts.entry(*s).or_insert(0) += 1;
+    }
+    let (&d, &n) = counts.iter().max_by_key(|(_, n)| **n)?;
+    (scales.len() >= MIN_ABOVE && n as f64 >= MOST * scales.len() as f64).then_some(d)
+}
+
+/// A cell's money only when its text reads cleanly for its column (a fix is the user's own).
+fn clean(cell: &Cell, c: &Column) -> Option<Money> {
+    let v = cell.effective().and_then(|v| v.money())?;
+    if cell.fix.is_some() {
+        return Some(v);
+    }
+    let a = parse_amount_in(display_text(cell).trim(), CurrencyRules::for_code(c.cur.as_deref()), Sides::column(c.role, false)).ok()?;
+    (a.issues.is_empty() && a.money.same_value(v)).then_some(v)
+}
+
+/// What the last total row must print in column `c`, from the rows above it (`rows`): an amount
+/// column's sum, of the whole table or of the rows since the previous total row (a page total);
+/// a balance column's closing balance. `None` when a value it needs is missing (the numbers check
+/// flags the cell) or the column has nothing above.
+fn expected(t: &Table, rows: &[Row], c: &Column) -> Option<Vec<Money>> {
+    let data: Vec<&Row> = rows.iter().filter(|r| r.kind == RowKind::Data).collect();
+    if c.role == Role::Balance {
+        let last = if newest_first(t) { data.first() } else { data.last() }?;
+        let cell = last.cell(&c.key)?;
+        return Some(vec![cell.effective().and_then(|v| v.money())?]);
+    }
+    let (mut running, mut page, mut terms) = (Money::default(), Money::default(), 0);
+    for r in rows {
+        let Some(x) = r.cell(&c.key).filter(|x| !display_text(x).trim().is_empty()) else { continue };
+        match r.kind {
+            RowKind::Data => {
+                let v = x.effective().and_then(|v| v.money())?;
+                running = running.checked_add(v).ok()?;
+                page = page.checked_add(v).ok()?;
+                terms += 1;
+            }
+            RowKind::Subtotal => page = Money::default(),
+        }
+    }
+    (terms > 0).then(|| vec![running, page])
+}
+
+/// The money cells of total and balance rows: each must read cleanly, and the last row's must
+/// agree with its column.
+fn total_cells(t: &Table) -> Vec<Flag> {
+    let mut out = Vec::new();
+    let last = t.rows.len().saturating_sub(1);
+    for (ri, r) in t.rows.iter().enumerate().filter(|(_, r)| r.kind == RowKind::Subtotal) {
+        for c in t.columns.iter().filter(|c| c.role.is_money()) {
+            let Some(cell) = r.cell(&c.key) else { continue };
+            let text = display_text(cell).trim();
+            if text.is_empty() {
+                continue;
+            }
+            let flag = |reason: &str| {
+                Flag::new("total_row", reason)
+                    .at(&CellRef::new(&t.id, &r.id, &c.key))
+                    .crop(cell.crop_ref.as_ref())
+                    .arg("raw", text)
+                    .arg("column", header(c, Lang::Ar))
+            };
+            let Some(v) = clean(cell, c) else {
+                out.push(flag("trow_cell_unreadable"));
+                continue;
+            };
+            // Decimals the column's amounts do not have («1,000.000» among whole amounts): a group
+            // mark read as the decimal mark, or a digit lost or added.
+            if cell.fix.is_none()
+                && let Some(d) = column_scale(t, c)
+                && v.scale != 0
+                && v.scale != d
+            {
+                out.push(flag("trow_total_decimals").arg("got", v.scale).arg("expected", d));
+                continue;
+            }
+            if ri != last {
+                continue;
+            }
+            if let Some(want) = expected(t, &t.rows[..ri], c)
+                && !want.iter().any(|w| w.same_value(v))
+            {
+                let diff = v.checked_sub(want[0]).map(|d| d.minor_string()).unwrap_or_default();
+                out.push(flag("trow_cell_mismatch").arg("expected", want[0]).impact(diff));
+            }
+        }
+    }
+    out
 }
 
 fn total_decimals(t: &Table) -> Option<Flag> {
