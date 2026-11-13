@@ -243,14 +243,19 @@ fn numeric_crops(doc: &Document, img: &GrayImage) -> HashMap<[u32; 4], Crop> {
 /// Convert one page in fast mode (as the default and the committed gate baseline), or load it
 /// from `cache`.
 pub fn convert_page(dir: &Path, cache: &Path, id: &str) -> Result<Conv, String> {
-    let png = std::fs::read(dir.join(format!("{id}.png"))).map_err(|e| format!("{id}: {e}"))?;
-    let sha: [u8; 32] = Sha256::digest(&png).into();
     let truth: J = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{id}.json"))).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let (dj, cj) = (cache.join(format!("{id}.doc.json")), cache.join(format!("{id}.crops")));
     if let (Ok(s), Ok(crops)) = (std::fs::read_to_string(&dj), read_crops(&cj)) {
         let doc = Document::from_json(&s)?;
+        // The cache keeps the file's sha256 in the document (the page itself may be deleted).
+        let mut sha = [0u8; 32];
+        for (i, b) in sha.iter_mut().enumerate() {
+            *b = doc.source.sha256.get(2 * i..2 * i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).unwrap_or(0);
+        }
         return Ok(Conv { id: id.into(), doc, crops, truth, sha });
     }
+    let png = std::fs::read(dir.join(format!("{id}.png"))).map_err(|e| format!("{id}: {e}"))?;
+    let sha: [u8; 32] = Sha256::digest(&png).into();
     let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_luma8();
     let dpi = truth["dpi"].as_u64().unwrap_or(300) as u32;
     let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();

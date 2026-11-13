@@ -26,8 +26,11 @@ extern crate engine_ppocr;
 
 mod corpus;
 mod mem;
+mod mem2;
 mod reads;
 mod review;
+mod rules;
+mod v2;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -553,7 +556,22 @@ fn flood(p: Params) -> J {
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(cmd) = all.first().filter(|c| c.starts_with("v2")) {
+        let flag = |f: &str| all.iter().any(|a| a == f);
+        let val = |f: &str| all.iter().position(|a| a == f).and_then(|i| all.get(i + 1)).map(PathBuf::from);
+        let Some(dir) = all.get(1).map(PathBuf::from) else {
+            eprintln!("usage: glyphmem-sim v2-convert|v2-probe|v2 <corpus> [...]");
+            return ExitCode::from(2);
+        };
+        return match cmd.as_str() {
+            "v2-convert" => v2::convert(&dir, flag("--watch"), flag("--rm-png")),
+            "v2-probe" => v2::probe(&dir, &val("--out").unwrap_or_else(|| dir.join("probe.json"))),
+            "v2" => v2::run(&dir, &val("--out").unwrap_or_else(|| PathBuf::from("result-v2.json")), val("--positions"), val("--only").map(|p| p.display().to_string()), val("--calib")),
+            _ => ExitCode::from(2),
+        };
+    }
+    let mut args = all.into_iter();
     let (mut dir, mut out) = (None::<PathBuf>, None::<PathBuf>);
     let mut only: Option<String> = None;
     while let Some(a) = args.next() {

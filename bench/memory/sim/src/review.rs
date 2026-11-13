@@ -184,7 +184,9 @@ pub fn teaching(conv: &Conv, doc: &Document, rv: &Reviewed, truth: &Truth, allow
                     Some(f) => (f.raw.clone(), false),
                     None => {
                         let text_layer = c.reads.iter().any(|x| x.reader.contains("text"));
-                        if c.reads.len() < 2 || c.reads[0].raw != c.reads[1].raw || c.raw.trim().is_empty() || c.value.is_none() || text_layer {
+                        // R7 (phase-2 council): a B read that came from the memory never teaches.
+                        let from_memory = c.reads.iter().any(|x| x.reader.contains("+pcmem"));
+                        if from_memory || c.reads.len() < 2 || c.reads[0].raw != c.reads[1].raw || c.raw.trim().is_empty() || c.value.is_none() || text_layer {
                             continue;
                         }
                         if rv.error_cells.contains(&key) {
