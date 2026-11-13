@@ -3,7 +3,8 @@
  "date": "2026-11-13",
  "code": {
   "branch": "claude/o3b-text-path",
-  "commit": "965d8dd",
+  "gate_look_commit": "965d8dd",
+  "dev_commit": "c4 (letters move, spaces stay; this commit)",
   "base": "origin/main 20fa271"
  },
  "harness": "bench/train/deployed-harness (qa-training-gpu 5fdac80) built against the branch, --text; model alone = r6w whole-line decode in the same engine (--text-visual on the baseline run)",
@@ -17,7 +18,9 @@
   "devf": "de160e108789d2134cd1ef19708144b1b0489dd4d57b283b39255443d8c1aa37",
   "gateB": "18b94262c330683072dee499d72c9bff97687ad99a34200dc82b6c15e3159f02",
   "gateB_vocab": "fc3fdf7e94c77de31238ca7ad4fd59b765971741127361bd345e1acf165a0a01",
-  "note": "manifest shas of E:/fast kiwi pro neq/ic-data/sets, computed with labels' CRLF line ends read as LF; equal to results/sets_v3.tsv"
+  "note": "manifest shas of E:/fast kiwi pro neq/ic-data/sets, computed with labels' CRLF line ends read as LF; equal to results/sets_v3.tsv",
+  "devf_vocab": "0dbb92261662ee30ee55829b4c410e13daf8239addb4471c4e6853898436fd0d",
+  "devf2_not_used": "a9dd78123b4bed132cb82d529a1b1be23ecd67444c0d8179a70241ab7d6abf32 in ic-data != sets_v3 2dfa6e3e…07e3 (IC_VOCAB drift); not run"
  },
  "dev_devf": {
   "before_main_20fa271": {
@@ -63,8 +66,8 @@
     "pass": true
    }
   },
-  "after_965d8dd": {
-   "c3/main/ar": {
+  "after_c4": {
+   "c4/main/ar": {
     "N": 5378,
     "app_exact": 0.6683,
     "model_exact": 0.682,
@@ -85,7 +88,7 @@
     },
     "pass": false
    },
-   "c3/main/en": {
+   "c4/main/en": {
     "N": 5422,
     "app_exact": 0.9591,
     "model_exact": 0.9744,
@@ -279,5 +282,113 @@
    ],
    "pass": false
   }
+ },
+ "dev_devf_vocab": {
+  "before_main_20fa271": {
+   "base/vocab/ar": {
+    "N": 593,
+    "app_exact": 0.4924,
+    "model_exact": 0.4924,
+    "silent": 10,
+    "ub95": 0.02844,
+    "flags": 0.6442,
+    "model_right_app_wrong": 0,
+    "classes": {},
+    "silent_classes": {
+     "substitution": 10
+    },
+    "pass": false
+   },
+   "base/vocab/en": {
+    "N": 607,
+    "app_exact": 0.9176,
+    "model_exact": 0.944,
+    "silent": 4,
+    "ub95": 0.01502,
+    "flags": 0.173,
+    "model_right_app_wrong": 25,
+    "classes": {
+     "substitution": 14,
+     "spaces only": 7,
+     "missing chars": 3,
+     "extra chars": 1
+    },
+    "silent_classes": {
+     "substitution": 3,
+     "extra chars": 1
+    },
+    "pass": false
+   }
+  },
+  "after_c4": {
+   "c4/vocab/ar": {
+    "N": 593,
+    "app_exact": 0.4924,
+    "model_exact": 0.4924,
+    "silent": 10,
+    "ub95": 0.02844,
+    "flags": 0.6442,
+    "model_right_app_wrong": 0,
+    "classes": {},
+    "silent_classes": {
+     "substitution": 10
+    },
+    "pass": false
+   },
+   "c4/vocab/en": {
+    "N": 607,
+    "app_exact": 0.9275,
+    "model_exact": 0.944,
+    "silent": 4,
+    "ub95": 0.01502,
+    "flags": 0.1713,
+    "model_right_app_wrong": 18,
+    "classes": {
+     "substitution": 14,
+     "missing chars": 3,
+     "extra chars": 1
+    },
+    "silent_classes": {
+     "substitution": 3,
+     "extra chars": 1
+    },
+    "pass": false
+   }
+  }
+ },
+ "dev_silent_trace": [
+  {
+   "id": "devf-0001092",
+   "lang": "ar",
+   "kind": "unmasked",
+   "truth": "1. تأمين صحي اشتراك إنترنت الميزانية العمومية ثمانية إيجار المخزن",
+   "main": "1 1. تأمين صكي اشتراك إنترنت الميزانية العمومية ثمانية إيجار المخزن",
+   "main_p": 0.916,
+   "branch": "1. تأمين صكي اشتراك إنترنت الميزانية العمومية ثمانية إيجار المخزن",
+   "branch_p": 0.916,
+   "t2_visual": "نزخملا راجيإ ةينامث ةيمومعلا ةينازيملا تنرتنإ كارتشا يكص نيمأت .1",
+   "note": "main flagged only because the voter disagreed with the doubled '1'; «صكي» is the recogniser's own reading (r6w whole line = branch read) and t2's"
+  }
+ ],
+ "quick_gate": {
+  "fonts": "INSTACONVERT_FONT_DIR=E:/FastKiwi/deps/fonts",
+  "result": "exit 1 on main and on the branch alike: the same 8 Indic-digit/Arabic flag-rate failures (Windows template fonts). Tables and numbers identical to main (0 silent numeric).",
+  "text_line_silent_main": {
+   "arabic": 4,
+   "arabic_numbers": 12,
+   "english": 0,
+   "english_numbers": 0,
+   "mixed": 0
+  },
+  "text_line_silent_branch": {
+   "arabic": 4,
+   "arabic_numbers": 12,
+   "english": 0,
+   "english_numbers": 0,
+   "mixed": 0
+  },
+  "english_numbers_correct": "41 -> 44",
+  "text_pages_en_lines_correct": "77 -> 80",
+  "hasb_line": "letter_ar_w_s1400_scan300b «…حسب الاتفاق»: 965d8dd read «حسبا لاتفاق» (silent; space moved to the left word's last column, before its alef); now read right"
  }
 }

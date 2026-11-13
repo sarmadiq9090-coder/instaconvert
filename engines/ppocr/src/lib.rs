@@ -623,7 +623,7 @@ fn splice_spans(c: &Crop, line: &Decoded, px_per_frame: f32) -> Option<Read> {
         .zip(reads)
         .filter_map(|(s, r)| r.map(|r| SpanText { x0: s.x0, x1: s.x1, part: s.part, doubted: s.doubted, read: count_the_ink(c, s, r) }))
         .collect();
-    let chars: Vec<(f32, char)> = line.chars.iter().map(|d| (x_of(d.frame), d.ch)).collect();
+    let chars = owned_chars(line.chars.iter().map(|d| ((d.frame as f32 + 0.5) * px_per_frame, d.ch)), &words);
     splice(&chars, &read, &|taken| kept_confidence(c, line, px_per_frame, taken))
 }
 
@@ -641,6 +641,13 @@ fn owner_x(x: f32, words: &[(u32, u32)]) -> f32 {
         Some(w) => w.1 as f32 - 0.5,
         None => words.first().map_or(x, |w| w.0 as f32 + 0.5),
     }
+}
+
+/// The line's characters (x as emitted, character) with each letter at the word it belongs to
+/// (`owner_x`). A space stays where it was emitted: it parts the words on either side, and moved
+/// to a word's last column it can land before that word's own last letter («حسبا لاتفاق»).
+fn owned_chars(chars: impl Iterator<Item = (f32, char)>, words: &[(u32, u32)]) -> Vec<(f32, char)> {
+    chars.map(|(x, ch)| (if ch == ' ' { x } else { owner_x(x, words) }, ch)).collect()
 }
 
 /// Only marks: no letter and no digit ("...", "-", ":").
@@ -674,7 +681,7 @@ struct SpanText {
 ///   point more easily than it makes one up), and the line is in doubt.
 /// - Other spans replace what the line read there, with a space on each side.
 ///
-/// `chars` are at the word they belong to (`owner_x`): a letter emitted late stays with its word.
+/// Letters in `chars` are at the word they belong to (`owned_chars`): one emitted late stays with its word.
 fn splice(chars: &[(f32, char)], spans: &[SpanText], p_kept: &dyn Fn(&[(u32, u32)]) -> f32) -> Option<Read> {
     let in_span = |x: f32, s: &SpanText| x >= s.x0 as f32 && x < s.x1 as f32;
     let line_text = |s: &SpanText| chars.iter().filter(|(x, ch)| *ch != ' ' && in_span(*x, s)).map(|(_, ch)| *ch).collect::<String>();
@@ -989,7 +996,7 @@ mod tests {
 
     /// `line_at` with each character moved to the word it belongs to (`owner_x`).
     fn owned(visual: &str, words: &[(u32, u32)]) -> Vec<(f32, char)> {
-        line_at(visual).into_iter().map(|(x, ch)| (owner_x(x, words), ch)).collect()
+        owned_chars(line_at(visual).into_iter(), words)
     }
 
     #[test]
@@ -1021,6 +1028,23 @@ mod tests {
         let spans = || [span(0, 30, false, true, "Dell", 0.99, None), span(50, 100, false, true, "Wi-Fi", 0.99, None)];
         assert_eq!(splice(&line_at("Dell Wi-Fi"), &spans(), &|_| 0.99).unwrap().raw, "Dell l Wi-Fi", "the slip as it was");
         assert_eq!(splice(&owned("Dell Wi-Fi", &words), &spans(), &|_| 0.99).unwrap().raw, "Dell Wi-Fi");
+    }
+
+    #[test]
+    fn a_space_stays_between_the_words_it_parts() {
+        // «03/09/2026 حسب الاتفاق» (quick gate): the alef of ال is the left word's last letter, just
+        // inside its ink; the space after it was emitted in the gap. Moved to the word's last column
+        // the space came before the alef: «حسبا لاتفاق», read silently. Letters move, spaces stay.
+        let words = [(0, 40), (50, 120), (130, 160)];
+        let mut line: Vec<(f32, char)> = "2026".chars().enumerate().map(|(i, ch)| (5.0 + 10.0 * i as f32, ch)).collect();
+        line.push((45.0, ' '));
+        line.extend("قافتال".chars().enumerate().map(|(i, ch)| (55.0 + 10.0 * i as f32, ch)));
+        line.extend([(119.6, 'ا'), (125.0, ' ')]);
+        line.extend("بسح".chars().enumerate().map(|(i, ch)| (135.0 + 10.0 * i as f32, ch)));
+        let spans = [span(0, 40, false, true, "2026", 0.99, None)];
+        let all_moved: Vec<(f32, char)> = line.iter().map(|&(x, ch)| (owner_x(x, &words), ch)).collect();
+        assert_eq!(splice(&all_moved, &spans, &|_| 0.99).unwrap().raw, "حسبا لاتفاق 2026", "the slip as it was");
+        assert_eq!(splice(&owned_chars(line.into_iter(), &words), &spans, &|_| 0.99).unwrap().raw, "حسب الاتفاق 2026");
     }
 
     #[test]
