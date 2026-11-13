@@ -31,6 +31,8 @@ use model::{Document, Mode, Source};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
+pub mod owner_eval;
+
 pub const ARG: &str = "--worker";
 
 /// The GUI-free worker exe next to the app: `<dir>\instaconvert-worker.exe`
@@ -681,6 +683,9 @@ fn serve(input: &mut impl Read, out: &mut impl Write, lib_dir: &Path, limit: pdf
         let _ = frame(out, &serde_json::to_vec(&r).unwrap_or_default());
         return 0;
     }
+    if req.owner_eval {
+        return serve_owner_eval(bytes, &req, out, lib_dir);
+    }
     // A panic is a failed conversion with a reason, not a dead worker with nothing to say.
     // Images already given out mean nothing without a final answer.
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -699,6 +704,26 @@ fn serve(input: &mut impl Read, out: &mut impl Write, lib_dir: &Path, limit: pdf
     };
     let answer = frame(out, &serde_json::to_vec(&r).unwrap_or_default()).and_then(|()| out.flush());
     if answer.is_err() && matches!(r, Response::Ok { .. }) {
+        return 3;
+    }
+    0
+}
+
+/// Owner-eval in the worker: a `start` frame with the page count (the parent's time limit grows
+/// with it), then one [`Response::OwnerEval`] or a fixed error code with an empty detail.
+fn serve_owner_eval(bytes: &[u8], req: &Request, out: &mut impl Write, lib_dir: &Path) -> i32 {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        owner_eval::run(bytes, req, lib_dir, &mut |pages| {
+            let _ = frame(out, &serde_json::to_vec(&Response::Progress { ev: Progress::Start { pages } }).unwrap_or_default()).and_then(|()| out.flush());
+        })
+    }))
+    .unwrap_or(Err("internal"));
+    let r = match res {
+        Ok(c) => Response::OwnerEval { counters: Box::new(c) },
+        Err(code) => Response::Error { code: code.into(), detail: String::new() },
+    };
+    let answer = frame(out, &serde_json::to_vec(&r).unwrap_or_default()).and_then(|()| out.flush());
+    if answer.is_err() && matches!(r, Response::OwnerEval { .. }) {
         return 3;
     }
     0
@@ -1642,9 +1667,19 @@ mod tests {
     }
 }
 
-/// Owner-eval in the sandboxed worker: one text-layer PDF in, counters out (milestone B fills the
-/// worker side; error codes are fixed strings, never document content).
+/// Owner-eval in the sandboxed worker: one text-layer PDF in, counters out (same sandbox, limits
+/// and timeouts as [`convert_in_child`]). Errors are fixed codes ([`owner_eval::CODES`]), never
+/// document content. The worker's counters are refused unless they add up and the answer carries
+/// nothing else (no page images).
 pub fn owner_eval_in_child(exe: &Path, bytes: &[u8]) -> Result<model::owner_eval::OwnerEvalCounters, &'static str> {
-    let _ = (exe, bytes);
-    todo!("owner-eval milestone B")
+    let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false, owner_eval: true };
+    let (frames, _level) = run_child(exe, &req, bytes, &mut |_| {}, &Cancel::default()).map_err(|(code, _)| owner_eval::fixed_code(&code))?;
+    if frames.len() != 1 {
+        return Err("internal");
+    }
+    match serde_json::from_slice::<Response>(&frames[0]).map_err(|_| "internal")? {
+        Response::OwnerEval { counters } if owner_eval::plausible(&counters, pages_bound(bytes)) => Ok(*counters),
+        Response::Error { code, .. } => Err(owner_eval::fixed_code(&code)),
+        _ => Err("internal"),
+    }
 }
