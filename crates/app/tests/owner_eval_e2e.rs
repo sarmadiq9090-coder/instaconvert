@@ -82,6 +82,7 @@ fn statement(seed: u64, rows_per_page: usize, pages: usize) -> (Vec<u8>, Vec<Str
     for page in 0..pages {
         let mut ops = String::from("0.6 w\n");
         let mut y = 790.0;
+        let mut baselines: Vec<f64> = Vec::new();
         if page == 0 {
             text_at(&mut ops, x_date, y, 11.0, HOLDER);
             text_at(&mut ops, x_date, y - 14.0, size, ACCOUNT);
@@ -92,13 +93,14 @@ fn statement(seed: u64, rows_per_page: usize, pages: usize) -> (Vec<u8>, Vec<Str
         {
             text_at(&mut ops, if right { x - text_width(h, size) - 4.0 * size / 9.0 } else { x }, y, size, h);
         }
-        ops.push_str(&format!("{x_date} {:.2} m {r_bal} {:.2} l S\n", y - 4.0, y - 4.0));
+        baselines.push(y);
         y -= 16.0;
         if page == 0 {
             let b = money(balance);
             text_at(&mut ops, x_desc, y, size, "Opening balance");
             text_at(&mut ops, r_bal - text_width(&b, size), y, size, &b);
             shown.push(b);
+            baselines.push(y);
             y -= 14.0;
         }
         for _ in 0..rows_per_page {
@@ -122,16 +124,29 @@ fn statement(seed: u64, rows_per_page: usize, pages: usize) -> (Vec<u8>, Vec<Str
             text_at(&mut ops, r - text_width(&a, size), y, size, &a);
             text_at(&mut ops, r_bal - text_width(&b, size), y, size, &b);
             shown.extend([date, desc, a, b]);
+            baselines.push(y);
             y -= 14.0;
         }
         if page + 1 == pages {
-            ops.push_str(&format!("{x_date} {:.2} m {r_bal} {:.2} l S\n", y + 10.0, y + 10.0));
             let (d, c, b) = (money(total_dr), money(total_cr), money(balance));
             text_at(&mut ops, x_desc, y, size, "Total");
             text_at(&mut ops, r_debit - text_width(&d, size), y, size, &d);
             text_at(&mut ops, r_credit - text_width(&c, size), y, size, &c);
             text_at(&mut ops, r_bal - text_width(&b, size), y, size, &b);
             shown.extend([d, c, b]);
+            baselines.push(y);
+        }
+        // A full ruled grid (the pipeline reads ruled statements as tables): a line above the header,
+        // one under every row, and the column borders.
+        let top = baselines[0] + 11.0;
+        let bottom = baselines[baselines.len() - 1] - 4.0;
+        let (left, right) = (x_date - 4.0, r_bal + 5.0);
+        ops.push_str(&format!("{left} {top:.2} m {right} {top:.2} l S\n"));
+        for b in &baselines {
+            ops.push_str(&format!("{left} {:.2} m {right} {:.2} l S\n", b - 4.0, b - 4.0));
+        }
+        for x in [left, x_desc - 4.0, r_debit - 78.0, r_debit + 4.0, r_credit + 4.0, right] {
+            ops.push_str(&format!("{x:.2} {top:.2} m {x:.2} {bottom:.2} l S\n"));
         }
         contents.push(ops);
     }
