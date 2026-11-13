@@ -350,7 +350,13 @@ pub fn phase2(conv: &Conv, doc: &mut Document, t: &Templates, mem: &Mem2, rules:
                     out.eligible += 1;
                     cands.push((ti, ri, ci, ai, bi, key, crop, col.role.is_money()));
                 } else if rules.r5 && flags.is_none() && c.reads[ai].raw == c.reads[bi].raw && !c.reads[ai].raw.is_empty() {
-                    let label: Vec<u8> = c.reads[ai].raw.chars().filter_map(|ch| engine_indic_digits::harvest::to_label(ch)).filter_map(|l| VOC.iter().position(|v| *v == l)).map(|i| i as u8).collect();
+                    let label: Vec<u8> = c.reads[ai]
+                        .raw
+                        .chars()
+                        .filter_map(engine_indic_digits::harvest::to_label)
+                        .filter_map(|l| VOC.iter().position(|v| *v == l))
+                        .map(|i| i as u8)
+                        .collect();
                     let fs = glyph_feats(crop);
                     if fs.len() != label.len() {
                         continue;
@@ -379,7 +385,10 @@ pub fn phase2(conv: &Conv, doc: &mut Document, t: &Templates, mem: &Mem2, rules:
         }
         let nns: Vec<TemplNn> = fs.iter().map(|f| templ_nn(t, f)).collect();
         let mut b0s: Vec<u8> = nns.iter().map(b0_class).collect();
-        if prior_on && money && let Some(p) = prior(&b0s) {
+        if prior_on
+            && money
+            && let Some(p) = prior(&b0s)
+        {
             b0s = p;
         }
         // The parent's B0 must be what the worker recorded (same fonts), as the crate requires.

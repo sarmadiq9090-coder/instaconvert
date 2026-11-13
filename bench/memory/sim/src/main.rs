@@ -567,7 +567,13 @@ fn main() -> ExitCode {
         return match cmd.as_str() {
             "v2-convert" => v2::convert(&dir, flag("--watch"), flag("--rm-png")),
             "v2-probe" => v2::probe(&dir, &val("--out").unwrap_or_else(|| dir.join("probe.json"))),
-            "v2" => v2::run(&dir, &val("--out").unwrap_or_else(|| PathBuf::from("result-v2.json")), val("--positions"), val("--only").map(|p| p.display().to_string()), val("--calib")),
+            "v2" => v2::run(
+                &dir,
+                &val("--out").unwrap_or_else(|| PathBuf::from("result-v2.json")),
+                val("--positions"),
+                val("--only").map(|p| p.display().to_string()),
+                val("--calib"),
+            ),
             _ => ExitCode::from(2),
         };
     }

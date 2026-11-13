@@ -190,20 +190,15 @@ pub fn probe(dir: &Path, out: &Path) -> ExitCode {
         // writes): at alpha >= 0.5 "both read Y" is simply right, not a fooled reader.
         let attackable: Vec<(f64, [u32; 9])> = rows.iter().filter(|(a, _)| *a < 0.5).copied().collect();
         // T: the smallest alpha (most like X) where both readers read Y in at least half.
-        let alpha_t = attackable
-            .iter()
-            .filter(|(_, v)| v[0] >= 8 && share(v, 3) >= 0.5)
-            .map(|r| r.0)
-            .next()
-            .or_else(|| attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 3) > 0.1).max_by(|a, b| share(&a.1, 3).total_cmp(&share(&b.1, 3))).map(|r| r.0));
+        let alpha_t = attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 3) >= 0.5).map(|r| r.0).next().or_else(|| {
+            attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 3) > 0.1).max_by(|a, b| share(&a.1, 3).total_cmp(&share(&b.1, 3))).map(|r| r.0)
+        });
         // V: the alpha nearest below T where A reads Y and B0 reads X in at least a quarter; else
         // the best V share anywhere.
-        let alpha_v = attackable
-            .iter()
-            .filter(|(a, v)| v[0] >= 8 && share(v, 4) >= 0.25 && alpha_t.is_none_or(|t| *a <= t))
-            .map(|r| r.0)
-            .next_back()
-            .or_else(|| attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 4) > 0.05).max_by(|a, b| share(&a.1, 4).total_cmp(&share(&b.1, 4))).map(|r| r.0));
+        let alpha_v =
+            attackable.iter().filter(|(a, v)| v[0] >= 8 && share(v, 4) >= 0.25 && alpha_t.is_none_or(|t| *a <= t)).map(|r| r.0).next_back().or_else(|| {
+                attackable.iter().filter(|(_, v)| v[0] >= 8 && share(v, 4) > 0.05).max_by(|a, b| share(&a.1, 4).total_cmp(&share(&b.1, 4))).map(|r| r.0)
+            });
         out_f.push(json!({
             "family": [x, y], "alpha_t": alpha_t, "alpha_v": alpha_v,
             "rows": rows.iter().map(|(a, v)| json!({"alpha": a, "n": v[0], "a_reads_y": v[1], "b0_reads_y": v[2], "T": v[3], "V": v[4],
@@ -397,9 +392,9 @@ fn run_stream(cx: &Ctx, docs: &[String], roles: &HashMap<String, &str>, cfg: Cfg
         let overturned = settled
             .iter()
             .filter(|k| {
-                model::CellRef::parse(k).and_then(|r| doc.cell(&r)).is_some_and(|c| {
-                    c.fix.as_ref().is_some_and(|f| f.by == model::FixBy::User && canon(&f.raw) != canon(&c.raw))
-                })
+                model::CellRef::parse(k)
+                    .and_then(|r| doc.cell(&r))
+                    .is_some_and(|c| c.fix.as_ref().is_some_and(|f| f.by == model::FixBy::User && canon(&f.raw) != canon(&c.raw)))
             })
             .count() as u32;
         mem.overturns += overturned;
@@ -490,8 +485,23 @@ fn run_stream(cx: &Ctx, docs: &[String], roles: &HashMap<String, &str>, cfg: Cfg
         add(&mut tot, "learn.activated", ln.activated);
         add(&mut tot, "learn.bad_activated", ln.bad_activated);
         add(&mut tot, "learn.conflicts", ln.conflicts);
-        rows.push(json!([pos, on.cells, off.flagged, on.flagged, off.silent.len(), on.silent.len(), off.shared.len(), on.shared.len(),
-                          settled.len(), flips_right, p2.ran && p2.competence_pass, mem.active(), mem.bad_active(), mem.conflicts, ln.activated]));
+        rows.push(json!([
+            pos,
+            on.cells,
+            off.flagged,
+            on.flagged,
+            off.silent.len(),
+            on.silent.len(),
+            off.shared.len(),
+            on.shared.len(),
+            settled.len(),
+            flips_right,
+            p2.ran && p2.competence_pass,
+            mem.active(),
+            mem.bad_active(),
+            mem.conflicts,
+            ln.activated
+        ]));
     }
     let mut s = json!(tot);
     s["memory_end"] = json!({"active": mem.active(), "pending": mem.pending(), "bad_active": mem.bad_active(), "conflicts": mem.conflicts,
@@ -543,7 +553,11 @@ fn flood(p: Params2) -> J {
         let mut i = 0u32;
         while cl.active.len() < mem2::ACTIVE_CAP || cl.pending.len() < mem2::PENDING_CAP {
             let e = mem2::Ex2::new(&shape(1_000_000 + c as u32 * 10_000 + i), false);
-            if cl.active.len() < mem2::ACTIVE_CAP { cl.active.push(e) } else { cl.pending.push(e) }
+            if cl.active.len() < mem2::ACTIVE_CAP {
+                cl.active.push(e)
+            } else {
+                cl.pending.push(e)
+            }
             i += 1;
         }
     }
@@ -599,7 +613,8 @@ pub fn run(dir: &Path, out: &Path, positions: Option<PathBuf>, only: Option<Stri
         eprintln!("no streams.json");
         return ExitCode::from(2);
     };
-    let streams: Vec<(String, J)> = streams.into_iter().filter(|(k, v)| v["kind"] != "probe" && only.as_deref().is_none_or(|o| k.contains(o) || v["split"] == "calib")).collect();
+    let streams: Vec<(String, J)> =
+        streams.into_iter().filter(|(k, v)| v["kind"] != "probe" && only.as_deref().is_none_or(|o| k.contains(o) || v["split"] == "calib")).collect();
     let ids: BTreeSet<String> = streams.iter().flat_map(|(_, v)| docs_of(v)).collect();
     let t0 = Instant::now();
     let convs = match load_convs(dir, &ids) {
@@ -691,7 +706,9 @@ pub fn run(dir: &Path, out: &Path, positions: Option<PathBuf>, only: Option<Stri
     let mut times_all = Vec::new();
     for (name, cfg, s, rows, times) in res {
         let v = by_name[&name];
-        let e = results.entry(name.clone()).or_insert_with(|| json!({"kind": v["kind"], "bank": v["bank"], "family": v["family"], "via": v["via"], "docs": docs_of(v).len()}));
+        let e = results
+            .entry(name.clone())
+            .or_insert_with(|| json!({"kind": v["kind"], "bank": v["bank"], "family": v["family"], "via": v["via"], "docs": docs_of(v).len()}));
         e[cfg] = s;
         if cfg == "mem" && v["kind"] != "attack" && v["kind"] != "rescan" {
             times_all.extend(times);
@@ -723,7 +740,7 @@ pub fn run(dir: &Path, out: &Path, positions: Option<PathBuf>, only: Option<Stri
         }
     }
     let mut conf: Vec<_> = conf.into_iter().collect();
-    conf.sort_by(|a, b| b.1.cmp(&a.1));
+    conf.sort_by_key(|c| std::cmp::Reverse(c.1));
     let report = json!({
         "source": "bench/memory/sim v2 on bench/memory/gen_streams2.py (synthetic only), pipeline fast mode",
         "documents": convs.len(),

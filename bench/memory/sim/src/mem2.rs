@@ -284,8 +284,8 @@ impl Mem2 {
         for cl in &self.classes {
             let mut a: Vec<&Ex2> = cl.active.iter().collect();
             let mut p: Vec<&Ex2> = cl.pending.iter().collect();
-            a.sort_by(|x, y| x.q.cmp(&y.q));
-            p.sort_by(|x, y| x.q.cmp(&y.q));
+            a.sort_by_key(|x| x.q);
+            p.sort_by_key(|x| x.q);
             classes.push(format!(
                 "{{\"active\":[{}],\"pending\":[{}]}}",
                 a.iter().map(|e| row(e)).collect::<Vec<_>>().join(","),
@@ -370,7 +370,7 @@ pub fn unb64(s: &str) -> Option<Vec<u8>> {
         lut[*c as usize] = i as u8;
     }
     let b = s.as_bytes();
-    if b.len() % 4 != 0 {
+    if !b.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(b.len() / 4 * 3);
