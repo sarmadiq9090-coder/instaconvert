@@ -193,7 +193,7 @@ jobs:
         with:
           name: instaconvert-portable-ci
           path: dist/*.zip
-          retention-days: 7
+          retention-days: 3
 
   # The Store package: Store build (no updater) + Explorer menu DLL + the readers, packed, test-signed,
   # installed, --selftest inside the package, upgraded over itself (data kept), removed.
@@ -252,7 +252,7 @@ jobs:
         with:
           name: instaconvert-msix-ci
           path: msix-out0/
-          retention-days: 7
+          retention-days: 3
 
   # Screenshots (ar/en x light/dark) from --serve with a temporary data folder and
   # synthetic data only. packaging/screenshots/shoot.mjs is the hook: the UI module
@@ -283,7 +283,7 @@ jobs:
         with:
           name: screenshots
           path: shots/
-          retention-days: 14
+          retention-days: 3
 
   # Held-out accuracy gate (ENGINEERING §7.4): synthetic scanned pages with held-out fonts,
   # through the real pipeline and checks. Fails on any silent numeric error, any accuracy
@@ -320,4 +320,4 @@ jobs:
         with:
           name: accuracy-quick
           path: target/bench/accuracy-quick.json
-          retention-days: 30
+          retention-days: 3
