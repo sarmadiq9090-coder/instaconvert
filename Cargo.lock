@@ -75,6 +75,7 @@ dependencies = [
  "exporter-pptx",
  "exporter-txt",
  "exporter-xlsx",
+ "getrandom 0.3.4",
  "model",
  "models",
  "platform",

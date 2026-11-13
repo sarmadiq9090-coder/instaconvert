@@ -5,6 +5,7 @@
 //! - `--serve [port]`   server only, for tests and browser development (no window, no mutex)
 //! - `--worker`         the sandboxed conversion process (stdin → stdout), started by the app
 //! - `--cli <file> [--out <path>] [--format xlsx|docx|txt] [--json]`  convert from a terminal
+//! - `--cli owner-eval` / `--cli verify-metrics [path]`  the owner's own evaluation (`owner_eval`)
 //! - `--selftest`       check the install: DLLs, registrations, sandbox, Store mode, updater
 //! - `--version`
 //! - `--update-check` / `--update-apply`  portable build only: the updater from a terminal (CI)
@@ -16,6 +17,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod linked;
+mod owner_eval;
 #[cfg(windows)]
 mod window;
 
@@ -217,6 +219,11 @@ fn run_window(files: Vec<String>, after_update: bool) -> anyhow::Result<()> {
 }
 
 fn cli(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        Some("owner-eval") => return owner_eval::cli_owner_eval(&args[1..], &exe_dir()),
+        Some("verify-metrics") => return owner_eval::cli_verify_metrics(&args[1..]),
+        _ => {}
+    }
     let Some(input) = args.first() else {
         eprintln!("usage: instaconvert --cli <file> [--out <path>] [--format xlsx|docx|pptx|txt] [--mode fast|accurate] [--json] [--lang ar|en]");
         return 2;
