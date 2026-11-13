@@ -874,6 +874,18 @@ fn run_child(
     on_event: &mut dyn FnMut(Progress),
     cancel: &Cancel,
 ) -> Result<(Vec<Vec<u8>>, platform::sandbox::Level), (String, String)> {
+    run_child_env(exe, req, bytes, on_event, cancel, &[])
+}
+
+/// [`run_child`] with extra variables for the worker's (otherwise empty) environment.
+fn run_child_env(
+    exe: &Path,
+    req: &Request,
+    bytes: &[u8],
+    on_event: &mut dyn FnMut(Progress),
+    cancel: &Cancel,
+    extra_env: &[(&'static str, std::ffi::OsString)],
+) -> Result<(Vec<Vec<u8>>, platform::sandbox::Level), (String, String)> {
     let internal = |d: String| ("internal".to_string(), d);
     // No worker exe: no conversion (never a fallback to anything else).
     if !exe.is_file() {
@@ -891,6 +903,7 @@ fn run_child(
     if let Some(d) = vc_runtime_dir() {
         env.push((ocr_common::VC_RUNTIME_DIR_ENV, d.clone().into_os_string()));
     }
+    env.extend(extra_env.iter().cloned());
     let spec =
         platform::sandbox::Spec { exe, args: &[ARG], env: &env, memory: platform::job::WORKER_MEMORY_BYTES, min_level: required_level(), read_dirs: &dirs };
     let max_pages = pages_bound(bytes);
@@ -1062,6 +1075,28 @@ pub fn probe_in_child(exe: &Path, probe: Probe) -> Result<(platform::sandbox::Le
 /// The same probe without a sandbox (in this process): the positive control.
 pub fn probe_here(probe: &Probe) -> ProbeReport {
     run_probe(probe)
+}
+
+/// The data-folder override (CLAUDE.md), passed to an owner-eval worker when set.
+const DATA_DIR_ENV: &str = model::ids::DATA_ENV;
+
+/// Owner-eval in the sandboxed worker: one text-layer PDF in, counters out (same sandbox, limits
+/// and timeouts as [`convert_in_child`]). Errors are fixed codes ([`owner_eval::CODES`]), never
+/// document content. The worker's counters are refused unless they add up and the answer carries
+/// nothing else (no page images).
+pub fn owner_eval_in_child(exe: &Path, bytes: &[u8]) -> Result<model::owner_eval::OwnerEvalCounters, &'static str> {
+    let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false, owner_eval: true };
+    // The per-run data folder the CLI chose, and nothing else (never RUST_BACKTRACE).
+    let env: Vec<(&'static str, std::ffi::OsString)> = std::env::var_os(DATA_DIR_ENV).map(|d| (DATA_DIR_ENV, d)).into_iter().collect();
+    let (frames, _level) = run_child_env(exe, &req, bytes, &mut |_| {}, &Cancel::default(), &env).map_err(|(code, _)| owner_eval::fixed_code(&code))?;
+    if frames.len() != 1 {
+        return Err("internal");
+    }
+    match serde_json::from_slice::<Response>(&frames[0]).map_err(|_| "internal")? {
+        Response::OwnerEval { counters } if owner_eval::plausible(&counters, pages_bound(bytes)) => Ok(*counters),
+        Response::Error { code, .. } => Err(owner_eval::fixed_code(&code)),
+        _ => Err("internal"),
+    }
 }
 
 #[cfg(test)]
@@ -1664,22 +1699,5 @@ mod tests {
         let r = convert_in_child_with(&exe, b"x", &req, &mut |_| {}, &c);
         assert!(matches!(&r, Err((code, _)) if code == "cancelled"), "{:?}", r.err());
         assert!(t0.elapsed() < std::time::Duration::from_secs(10), "cancel waited for the worker");
-    }
-}
-
-/// Owner-eval in the sandboxed worker: one text-layer PDF in, counters out (same sandbox, limits
-/// and timeouts as [`convert_in_child`]). Errors are fixed codes ([`owner_eval::CODES`]), never
-/// document content. The worker's counters are refused unless they add up and the answer carries
-/// nothing else (no page images).
-pub fn owner_eval_in_child(exe: &Path, bytes: &[u8]) -> Result<model::owner_eval::OwnerEvalCounters, &'static str> {
-    let req = Request { name: None, mode: model::Mode::Fast, password: None, probe: None, keep_unread: false, owner_eval: true };
-    let (frames, _level) = run_child(exe, &req, bytes, &mut |_| {}, &Cancel::default()).map_err(|(code, _)| owner_eval::fixed_code(&code))?;
-    if frames.len() != 1 {
-        return Err("internal");
-    }
-    match serde_json::from_slice::<Response>(&frames[0]).map_err(|_| "internal")? {
-        Response::OwnerEval { counters } if owner_eval::plausible(&counters, pages_bound(bytes)) => Ok(*counters),
-        Response::Error { code, .. } => Err(owner_eval::fixed_code(&code)),
-        _ => Err("internal"),
     }
 }

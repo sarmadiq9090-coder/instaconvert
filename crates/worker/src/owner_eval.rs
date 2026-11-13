@@ -189,9 +189,7 @@ fn page_usable(doc: &Document, i: u32) -> bool {
             return false;
         }
         let open_error = doc.flags.iter().any(|f| {
-            f.is_open()
-                && f.severity == model::Severity::Error
-                && f.cell_ref().is_some_and(|c| c.table == t.id && rows.iter().any(|r| r.id == c.row))
+            f.is_open() && f.severity == model::Severity::Error && f.cell_ref().is_some_and(|c| c.table == t.id && rows.iter().any(|r| r.id == c.row))
         });
         if open_error {
             return false;
@@ -208,8 +206,7 @@ fn page_flagged(doc: &Document, i: u32) -> bool {
     let on_page = |t: &Table, row: &str| t.rows.iter().any(|r| r.id == row && r.page == i);
     doc.flags.iter().any(|f| {
         f.is_open()
-            && (f.crop_ref.as_ref().is_some_and(|c| c.page == i)
-                || f.cell_ref().is_some_and(|c| doc.table(&c.table).is_some_and(|t| on_page(t, &c.row))))
+            && (f.crop_ref.as_ref().is_some_and(|c| c.page == i) || f.cell_ref().is_some_and(|c| doc.table(&c.table).is_some_and(|t| on_page(t, &c.row))))
     })
 }
 
@@ -332,7 +329,9 @@ fn differs(field: FieldType, truth: &Cell, ocr: &Cell, t: &str, o: &str) -> bool
             _ => true,
         },
         (FieldType::Date, Some(Value::Date { iso, cal })) => !matches!(&ocr.value, Some(Value::Date { iso: i2, cal: c2 }) if i2 == iso && c2 == cal),
-        (FieldType::Serial, Some(Value::Int { v })) => !matches!(&ocr.value, Some(Value::Int { v: v2 }) if v2.trim_start_matches('0') == v.trim_start_matches('0')),
+        (FieldType::Serial, Some(Value::Int { v })) => {
+            !matches!(&ocr.value, Some(Value::Int { v: v2 }) if v2.trim_start_matches('0') == v.trim_start_matches('0'))
+        }
         _ => t != o,
     }
 }
