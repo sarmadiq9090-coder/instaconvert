@@ -1,0 +1,45 @@
+# Stand-alone on purpose: bench/** is qa's, so this simulation is not a workspace member and
+# never touches product code. Same toolchain, same pinned versions (Cargo.lock copied from the
+# root); it only reads the product crates through path dependencies.
+[package]
+name = "glyphmem-sim"
+description = "Step 0 of the learning-loop council (2026-11-13): per-PC glyph memory as a third read, simulated on synthetic statement streams"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license-file = "../../../LICENSE"
+
+[workspace]
+
+[dependencies]
+model = { path = "../../../crates/model" }
+numparse = { path = "../../../crates/numparse" }
+pipeline = { path = "../../../crates/pipeline" }
+engine-indic-digits = { path = "../../../engines/indic-digits" }
+engine-ppocr = { path = "../../../engines/ppocr" }
+ocr-common = { path = "../../../engines/ocr-common" }
+# The same checks the OCR gate links (crates/pipeline/examples/ocr_gate.rs).
+check-agreement = { path = "../../../checks/agreement" }
+check-balance = { path = "../../../checks/balance" }
+check-completeness = { path = "../../../checks/completeness" }
+check-dates = { path = "../../../checks/dates" }
+check-numbers = { path = "../../../checks/numbers" }
+check-serials = { path = "../../../checks/serials" }
+check-text-spans = { path = "../../../checks/text-spans" }
+check-total-row = { path = "../../../checks/total-row" }
+check-totals = { path = "../../../checks/totals" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rayon = "1.12"
+serde_json = "1.0"
+sha2 = "0.10"
+ab_glyph = "0.2"
+
+[lints.clippy]
+dbg_macro = "deny"
+needless_range_loop = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+
+[profile.release]
+opt-level = 3
+debug = false
