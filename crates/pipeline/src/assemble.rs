@@ -1204,11 +1204,21 @@ pub struct Stream {
     mode: Mode,
     collected: Collected,
     kept: crate::harvest::KeptCrops,
+    /// Owner-eval only (worker `Request.owner_eval`): see [`Stream::force_ocr`].
+    force_ocr: bool,
 }
 
 impl Stream {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, collected: Collected::default(), kept: Default::default() }
+        Self { mode, collected: Collected::default(), kept: Default::default(), force_ocr: false }
+    }
+
+    /// Internal, for owner-eval only (never in the UI or the document): every page is read with
+    /// the OCR reader slots as if it were a scan, the PDF's text layer ignored. The page image
+    /// is the one rendered for the page; nothing else changes.
+    pub fn force_ocr(mut self) -> Self {
+        self.force_ocr = true;
+        self
     }
 
     /// Read the next pages. `finish` receives each page's final image, on the page's own thread;
@@ -1218,7 +1228,12 @@ impl Stream {
         if let Some((k, p)) = pages.iter().enumerate().find(|(k, p)| p.i != next + *k as u32) {
             return Err(PageFailure { page: next + k as u32, detail: format!("page {} came in its place", p.i + 1) });
         }
-        let done = run_pages(pages, self.mode, true, finish)?;
+        let done = if self.force_ocr {
+            let scans: Vec<PageData> = pages.iter().map(|p| PageData { i: p.i, dpi: p.dpi, image: p.image.clone(), chars: vec![] }).collect();
+            run_pages(&scans, self.mode, true, finish)?
+        } else {
+            run_pages(pages, self.mode, true, finish)?
+        };
         Ok(done
             .into_iter()
             .map(|mut d| {
