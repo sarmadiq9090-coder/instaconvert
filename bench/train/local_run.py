@@ -34,6 +34,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run"); ap.add_argument("datasets"); ap.add_argument("work")
     ap.add_argument("--hours", type=float, default=None, help="override RUN['hours'] (safety cap)")
+    ap.add_argument("--micro", type=int, default=1, help="finetune_rec --micro: same batch update in N slices (8 GB GPUs)")
     a = ap.parse_args()
     RUN = json.load(open(a.run, encoding="utf-8"))
     out = pathlib.Path(a.work) / RUN["name"]; D = out / "data"
@@ -81,7 +82,7 @@ def main():
            "--occ-weight", str(RUN.get("occ_weight", 1.0)), "--conf-penalty", str(RUN.get("conf_penalty", 0)),
            "--seed", str(RUN.get("seed", 0)), "--ctc-cpu-over", str(RUN.get("ctc_cpu_over", 0))] \
         + (["--logits", RUN["logits"]] if RUN.get("logits") else []) + (["--sel", sel] if sel else []) \
-        + (["--amp"] if RUN.get("amp") else [])
+        + (["--amp"] if RUN.get("amp") else []) + (["--micro", str(a.micro)] if a.micro > 1 else [])
     t0 = time.time()
     with open(out / f"train_{RUN['name']}.log", "w", encoding="utf-8") as log:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
@@ -90,7 +91,7 @@ def main():
             if "W:onnxruntime" not in line:
                 print(line, end=""); log.write(line); log.flush()
         rc = p.wait()
-    rec = {**RUN, "hours": hours, "gpu_hours": round((time.time() - t0) / 3600, 3), "hardware": f"{hw} local",
+    rec = {**RUN, "hours": hours, "micro": a.micro, "gpu_hours": round((time.time() - t0) / 3600, 3), "hardware": f"{hw} local",
            "host": platform.platform(), "torch": torch.__version__, "exit_code": rc,
            "note": "local run: may differ from a T4 run only through GPU nondeterminism"}
     if os.path.exists(OUT):

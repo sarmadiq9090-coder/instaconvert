@@ -33,6 +33,15 @@ lp_epochs=0, lr=5e-5, l2sp=5e-4, ema=0.999, bs=32, hours=3.5, workers=8, seed=7)
 - Then a WiSE blend r1w07 ↔ {F1, soup} at alpha 0.4, 0.5, 0.6 and 0.7
   (`blend_text_eval.py r1w07.onnx <raw> <out> --alphas 0.4,0.5,0.6,0.7 --ref armE05.onnx`).
 
+## Pre-run note (2026-11-14 00:30 local; no arm F result seen)
+The recipe's batch of 32 needs more than the RTX 2070's 8 GB: attempt 1 spilled 3.1 GB into system RAM through the
+Windows driver (very slow), and a 6.4 GB cap ran out of memory. F1 and F2 therefore run with `--micro 2`
+(`finetune_rec.py`): each batch of 32 is the same padded tensor cut into 2 slices of 16, gradients are accumulated
+and there is ONE optimiser step, so the update is the batch-32 update (frozen BatchNorm; checked: max gradient
+difference 2.8e-6 against the full batch, i.e. float rounding). PyTorch is capped at 85% of VRAM
+(`IC_CUDA_MEM_FRACTION`) so the driver never spills. Both F1 and F2 use the same settings, so the AMP timing
+comparison stays like for like. Attempt 1 and the out-of-memory start are logged in `ic-data/runs/armF.log`.
+
 ## Criteria (each blend vs armE05; dev sets only; ARM_E's rule with armE05 as the reference)
 A blend is eligible if all three hold:
 1. **devf:** pooled CER per script is not higher than armE05's.

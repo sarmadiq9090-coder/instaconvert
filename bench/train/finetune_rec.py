@@ -178,6 +178,7 @@ def main():
     ap.add_argument("--occ-weight", type=float, default=1.0, help="loss weight of crops with a stamp/signature over the text")
     ap.add_argument("--conf-penalty", type=float, default=0.0, help="beta: subtract beta * mean frame entropy (keeps probabilities honest)")
     ap.add_argument("--ema", type=float, default=0.0, help="exponential moving average of weights (e.g. 0.999); EMA weights are evaluated and exported")
+    ap.add_argument("--micro", type=int, default=1, help="split each batch into N slices of the same padded tensor and accumulate gradients (same update; less GPU memory)")
     ap.add_argument("--amp", action="store_true", help="CUDA fp16 autocast for the forward pass (log-softmax and CTC stay fp32), with GradScaler")
     ap.add_argument("--sel", default=None, help="labels.jsonl of a DEV selection set (e.g. a devf subset) used for epoch selection "
                     "instead of the train-font slice; its images must be in DATA/train/img under their ids (never trained on)")
@@ -334,31 +335,39 @@ def main():
         bl = [srt[k:k + a.bs] for k in range(0, len(srt), a.bs)]; random.shuffle(bl)
         t1 = time.time(); tot = 0.0
         for b, x in stream(bl):
-            with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                logits = net(x)
-            lp = logits.float().log_softmax(-1).permute(1, 0, 2)  # T,N,C (fp32 for CTC)
-            tg = torch.tensor(sum((targets[i] for i in b), []))
-            tl = torch.tensor([len(targets[i]) for i in b])
-            # long sequences (crops up to 1600 px): CUDA ctc_loss hit an illegal memory access in r8,
-            # so wide batches compute the loss on the CPU (gradients flow back to the GPU)
-            on_cpu = dev.type == "cpu" or lp.shape[0] > a.ctc_cpu_over
-            ldev = torch.device("cpu") if on_cpu else dev
-            per = ctc(lp.float().cpu() if on_cpu else lp, tg.to(ldev),
-                      torch.full((len(b),), lp.shape[0], dtype=torch.long).to(ldev), tl.to(ldev))
-            w = wts[b].to(per.device)
-            per = per.to(dev) if not on_cpu else per
-            loss = ((per / tl.to(per.device).clamp(min=1) * w).sum() / w.sum()).to(dev)  # = CTCLoss 'mean' when all weights are 1
-            if a.conf_penalty:
-                loss = loss - a.conf_penalty * (-(lp.exp() * lp).sum(-1)).mean()
-            if a.l2sp:
-                loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
-            opt.zero_grad(); scaler.scale(loss).backward()
+            # --micro N: the same batch in N slices of the SAME padded tensor (identical per-crop inputs), gradients
+            # accumulated, one optimiser step: the batch-32 update of the recipe on a GPU with less memory.
+            parts = [list(range(len(b)))] if a.micro <= 1 else [list(q) for q in np.array_split(np.arange(len(b)), a.micro)]
+            wsum = wts[b].sum()
+            opt.zero_grad(); loss_tot = 0.0
+            for k_, part in enumerate(parts):
+                bp = [b[j] for j in part]
+                xp = x if len(parts) == 1 else x[torch.as_tensor(part, device=x.device)]
+                with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                    logits = net(xp)
+                lp = logits.float().log_softmax(-1).permute(1, 0, 2)  # T,N,C (fp32 for CTC)
+                tg = torch.tensor(sum((targets[i] for i in bp), []))
+                tl = torch.tensor([len(targets[i]) for i in bp])
+                # long sequences (crops up to 1600 px): CUDA ctc_loss hit an illegal memory access in r8,
+                # so wide batches compute the loss on the CPU (gradients flow back to the GPU)
+                on_cpu = dev.type == "cpu" or lp.shape[0] > a.ctc_cpu_over
+                ldev = torch.device("cpu") if on_cpu else dev
+                per = ctc(lp.float().cpu() if on_cpu else lp, tg.to(ldev),
+                          torch.full((len(bp),), lp.shape[0], dtype=torch.long).to(ldev), tl.to(ldev))
+                w = wts[bp].to(per.device)
+                per = per.to(dev) if not on_cpu else per
+                loss = ((per / tl.to(per.device).clamp(min=1) * w).sum() / wsum.to(per.device)).to(dev)  # = CTCLoss 'mean' when all weights are 1
+                if a.conf_penalty:
+                    loss = loss - a.conf_penalty * (-(lp.exp() * lp).sum(-1)).mean() * (len(bp) / len(b))
+                if a.l2sp and k_ == 0:
+                    loss = loss + a.l2sp * sum(((p - init[k]) ** 2).sum() for k, p in net.named_parameters())
+                scaler.scale(loss).backward(); loss_tot += loss.item()
             if ep < a.lp_epochs:  # LP phase: backbone frozen (its grads dropped, AdamW moments stay 0)
                 for p in backbone:
                     p.grad = None
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
-            scaler.step(opt); scaler.update(); sched.step(); step += 1; tot += loss.item()
+            scaler.step(opt); scaler.update(); sched.step(); step += 1; tot += loss_tot
             if PROGRESS and step % PROGRESS == 0:  # optional in-epoch progress (local runs; env IC_PROGRESS_EVERY)
                 print(f"  step {step} ep {ep + 1} loss {tot / max(1, step - ep * len(bl)):.4f} {time.time() - t1:.0f}s", flush=True)
             if ema:
