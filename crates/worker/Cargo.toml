@@ -18,5 +18,13 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+linkme.workspace = true
+check-balance = { path = "../../checks/balance" }
+check-totals = { path = "../../checks/totals" }
+check-numbers = { path = "../../checks/numbers" }
+check-agreement = { path = "../../checks/agreement" }
+check-dates = { path = "../../checks/dates" }
+
 [lints]
 workspace = true
