@@ -663,6 +663,13 @@ pub fn word_boxes(g: &GrayImage, bbox: [u32; 4]) -> Vec<[u32; 4]> {
 /// pixels of `g`): the largest bright region, clearly set off from a darker surround (a desk, a
 /// screen's bezel) and smaller than the frame. `None` for a scan or a screenshot (the page fills
 /// the frame), or when the region is no convex four-sided shape.
+///
+/// Cutting throws away everything around the region, so it is refused whenever what lies around
+/// it may be part of the document (PR #15 council): a surround on fewer than three sides (a phone
+/// screenshot with a dark header and a dark navigation bar, a scan with the scanner's bed along
+/// two edges), a region square on in the frame (a page in a dark-mode viewer: a plain crop gives
+/// the grid search nothing), and bright marks beyond noise in what would be thrown away (white
+/// figures in a header, a toolbar's text, a logo; a desk or a bezel has none).
 pub fn page_quad(g: &GrayImage) -> Option<[[f32; 2]; 4]> {
     let f = (g.width().max(g.height()) / 500).max(1);
     let small = image::imageops::resize(g, (g.width() / f).max(1), (g.height() / f).max(1), image::imageops::FilterType::Triangle);
@@ -743,15 +750,22 @@ pub fn page_quad(g: &GrayImage) -> Option<[[f32; 2]; 4]> {
     if area < w * h * 3 / 10 || area > w * h * 95 / 100 {
         return None;
     }
-    // A surround on two sides at least: a scan whose page has a dark band (a header bar) leaves
-    // a bright region that touches three sides of the frame, and is not cut.
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-    for (i, _) in label.iter().enumerate().filter(|(_, l)| **l == id) {
-        let (x, y) = (i % w, i / w);
-        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-    }
+    // A surround on three sides at least. A region that runs along two sides of the frame is a
+    // screenshot between its dark header and its dark navigation bar, or a scan with the bed
+    // along two edges: what is around it is part of the document (a header's figures). A tilted
+    // page whose corner just reaches the frame's edge still has its surround on that side.
     let (mx, my) = ((w / 100).max(2), (h / 100).max(2));
-    if [x0 >= mx, y0 >= my, x1 + mx < w, y1 + my < h].iter().filter(|b| **b).count() < 2 {
+    let (mut left, mut right, mut top, mut bottom) = (0usize, 0usize, 0usize, 0usize);
+    for y in 0..h {
+        left += usize::from((0..mx).any(|x| label[y * w + x] == id));
+        right += usize::from((w - mx..w).any(|x| label[y * w + x] == id));
+    }
+    for x in 0..w {
+        top += usize::from((0..my).any(|y| label[y * w + x] == id));
+        bottom += usize::from((h - my..h).any(|y| label[y * w + x] == id));
+    }
+    let surround = [left * OPEN_SIDE < h, right * OPEN_SIDE < h, top * OPEN_SIDE < w, bottom * OPEN_SIDE < w];
+    if surround.iter().filter(|b| **b).count() < 3 {
         return None;
     }
     // Corners: the region's extreme points along the two diagonals.
@@ -779,8 +793,98 @@ pub fn page_quad(g: &GrayImage) -> Option<[[f32; 2]; 4]> {
     if !convex || quad_area < area as f32 * 0.9 || quad_area > area as f32 * 1.1 {
         return None;
     }
+    // Square on in the frame: a crop, no perspective to undo. The grid search gains nothing, and
+    // the page's surround (a viewer's toolbar) would be lost.
+    let tilt = |a: [f32; 2], b: [f32; 2]| {
+        let deg = (b[1] - a[1]).abs().atan2((b[0] - a[0]).abs()).to_degrees();
+        deg.min(90.0 - deg)
+    };
+    if (0..4).map(|k| tilt(q[k], q[(k + 1) % 4])).fold(0.0f32, f32::max) < SQUARE_ON_DEG {
+        return None;
+    }
+    let page: Vec<bool> = label.iter().map(|l| *l == id).collect();
+    if bright_marks_outside(g, (w, h), &page, &q, thr, f) {
+        return None;
+    }
     let s = f as f32;
     Some(q.map(|c| [c[0] * s, c[1] * s]))
+}
+
+/// A side of the frame along which the region runs for this fraction (1/n) of its length or more
+/// has no surround.
+const OPEN_SIDE: usize = 3;
+
+/// Edges all within this many degrees of the frame's axes: the region is square on.
+const SQUARE_ON_DEG: f32 = 1.0;
+
+/// Bright marks in what a cut would throw away: an 8-connected bright component of `g`, larger
+/// than noise, outside both the page (`page`, a mask on the `w`×`h` reduced image) and its quad
+/// `q` (in reduced pixels), each widened by a band: the reduced image's coarse edge, a bent
+/// page's edge bulging past the quad, and a dim patch of paper cut off from the page's mask all
+/// leave bright page pixels there. A desk or a bezel has none; a header's white figures, a
+/// toolbar's text or a logo has.
+fn bright_marks_outside(g: &GrayImage, (w, h): (usize, usize), page: &[bool], q: &[[f32; 2]; 4], thr: u8, f: u32) -> bool {
+    // The page's mask widened by a band of at least 6 pixels of `g`.
+    let r = 6usize.div_ceil(f as usize).max(2);
+    let mut wide = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            wide[y * w + x] = (x.saturating_sub(r)..(x + r + 1).min(w)).any(|xx| page[y * w + xx]);
+        }
+    }
+    let mut keep = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            keep[y * w + x] = (y.saturating_sub(r)..(y + r + 1).min(h)).any(|yy| wide[yy * w + x]);
+        }
+    }
+    // Inside the quad, or less than `margin` reduced pixels outside one of its edges.
+    let margin = (w.max(h) as f32 / 100.0).max(2.0);
+    let near_quad = |x: f32, y: f32| {
+        (0..4).all(|k| {
+            let (a, b) = (q[k], q[(k + 1) % 4]);
+            let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1.0);
+            ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / len >= -margin
+        })
+    };
+    let (gw, gh) = (g.width() as usize, g.height() as usize);
+    let raw = g.as_raw();
+    let mut mark: Vec<bool> = (0..gw * gh)
+        .map(|i| {
+            let (x, y) = (i % gw, i / gw);
+            raw[i] > thr
+                && !keep[((y * h / gh).min(h - 1)) * w + (x * w / gw).min(w - 1)]
+                && !near_quad((x as f32 + 0.5) * w as f32 / gw as f32, (y as f32 + 0.5) * h as f32 / gh as f32)
+        })
+        .collect();
+    // Noise: a speck of dust, a glint, a few pixels of JPEG ringing.
+    let noise = (f as usize * f as usize).max(12);
+    let mut stack = Vec::new();
+    for s in 0..gw * gh {
+        if !mark[s] {
+            continue;
+        }
+        mark[s] = false;
+        stack.push(s);
+        let mut n = 0usize;
+        while let Some(i) = stack.pop() {
+            n += 1;
+            if n > noise {
+                return true;
+            }
+            let (x, y) = (i % gw, i / gw);
+            for yy in y.saturating_sub(1)..(y + 2).min(gh) {
+                for xx in x.saturating_sub(1)..(x + 2).min(gw) {
+                    let j = yy * gw + xx;
+                    if mark[j] {
+                        mark[j] = false;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The homography taking the unit rectangle `w`×`h` onto the quad `q` (TL, TR, BR, BL): solved
