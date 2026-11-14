@@ -115,6 +115,13 @@ setup is.
   it needs the app's page path (worker CLI on page images with a pinned build) and a page generator; it is deferred
   until the guard commit is pinned and is not part of the decision.
 
+## Set A sealed (2026-11-14, after the pre-registration commit cb03435; no model has read it)
+`python bench/train/indic_app_v5.py make ic-data/indic_app_v5` -> `set_a`, 8,000 crops.
+**Manifest sha256 (set_manifest.py): bbb22e665cb11b4a266e5d355f8a1839ddda6a43624fd29cd517f1bad994b9d9.**
+Composition: grouped 3,728, date 2,625, decimal 705, hard pair 600 (KWD 232, USD 193, IQD 175), other 342; kinds amount
+5,216, date 2,625, serial 159; Windows 5,300 / OFL 2,700; separator crops lt0.4 2,270, 0.4-0.8 2,763; 196-661 crops per
+family group (Gulzar 196 and Andalus 212: dates and serials only); occluded (stamp or signature) 1,352.
+
 ## Disclosure
 Before this file: font coverage and separator geometry were measured; a 120-crop generator check rendered into a
 scratch folder (discarded, no model run). No model has read any set-A crop or any set-A font.
