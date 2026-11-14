@@ -1,5 +1,6 @@
 //! An OCR cell with ink that every reader returns empty must not pass for a blank cell
-//! (`Cell::ink`, `agr_ink_unread`). Fake engines make the case exact and need no models.
+//! (`Cell::ink`, `agr_ink_unread`), nor one whose wide ink both readers read as a lone 0
+//! (`agr_zero_fragment`). Fake engines make the cases exact and need no models.
 
 extern crate check_agreement;
 extern crate check_numbers;
@@ -28,6 +29,11 @@ fn row_of(bbox: [u32; 4]) -> u32 {
 /// Printed but read as nothing by every reader: debit of grid row 3, date of grid row 4.
 fn unread(c: usize, row: u32) -> bool {
     (c == 1 && row == 3) || (c == 0 && row == 4)
+}
+
+/// Ink about four digits wide that both readers read as "0": debit of grid row 5.
+fn zero(c: usize, row: u32) -> bool {
+    c == 1 && row == 5
 }
 
 /// Blank cells: credit everywhere but row 1; a 2 px speck sits in the credit cell of row 2.
@@ -59,6 +65,7 @@ impl Engine for Fake {
                 // Western digits; the Indic pair sees nothing it knows.
                 (_, Slot::IndicA | Slot::IndicB) => "",
                 _ if unread(c, row) => "",
+                _ if zero(c, row) => "0",
                 (0, _) => "01/02/2024",
                 _ => "100",
             };
@@ -145,7 +152,10 @@ fn ink_every_reader_returned_empty_is_flagged_and_blank_cells_are_not() {
     // Read cells: ink recorded, no new flag.
     assert!(t.rows[0].cell(&debit).unwrap().ink.is_some());
     assert!(open_at(&d, &at(0, &debit)).is_empty(), "{:?}", d.flags);
-    assert!(!d.flags.iter().any(|f| f.reason == "agr_zero_fragment"));
+    // The lone "0" in four digits' worth of ink, and only there.
+    assert_eq!(t.rows[4].cell(&debit).unwrap().raw, "0");
+    assert_eq!(open_at(&d, &at(4, &debit)), vec!["agr_zero_fragment"], "{:?}", d.flags);
+    assert_eq!(d.flags.iter().filter(|f| f.reason == "agr_zero_fragment").count(), 1, "{:?}", d.flags);
     // The field survives the canonical JSON.
     let back = Document::from_json(&serde_json::to_string(&d).unwrap()).unwrap();
     assert_eq!(back.tables[0].rows[2].cell(&debit).unwrap().ink, t.rows[2].cell(&debit).unwrap().ink);

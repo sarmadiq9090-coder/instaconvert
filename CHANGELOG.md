@@ -10,3 +10,4 @@
 - Ruled-table grid detector and deskew; text-layer reading with visual→logical order.
 - Sandboxed `--worker` process in a Job object (memory cap, kill-on-close, no children).
 - OCR cells record the ink the readers were given (`Cell::ink`, optional); `agr_ink_unread` (warning) flags a number, date or serial cell with ink that every reader returned empty. خلية فيها حبر ولم يقرأ منها أي قارئ شيئًا تُعلَّم الآن بدل أن تُعدّ فارغة.
+- `agr_zero_fragment` (warning): an OCR amount read as 0, all zeros or one lone digit whose ink is wider than that reading can fill (a fragment of a degraded number); a narrow «0»/«٠» and a zero printed with its decimals stay quiet. مبلغ قُرئ صفرًا أو رقمًا واحدًا وحبره أعرض من ذلك يُعلَّم الآن.
