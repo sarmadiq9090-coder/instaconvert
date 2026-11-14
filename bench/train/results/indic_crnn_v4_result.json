@@ -1,0 +1,2730 @@
+{
+ "pre_registration": "bench/train/INDIC_CRNN_V4.md",
+ "evaluated": "2026-11-14, local PC CPU (onnxruntime)",
+ "decision_set": "indic_devf_v4",
+ "models": {
+  "v1": {
+   "file": "indic_crnn_v1.onnx",
+   "sha256": "f5120093edca3baa3cd81a7cbed1a0acdd45282eae0c3185704aac0c4518e4a7"
+  },
+  "v3": {
+   "file": "indic_crnn_v3.onnx",
+   "sha256": "519488e983cbba448b12f0da5710c29566fb4b44dfcf7920c61641a2a0b7f8ce"
+  },
+  "v4": {
+   "file": "indic_crnn_v4.onnx",
+   "sha256": "ab6c29c79d966d0f38fb8cbfb3be5feaed8c89e9414c1455583cb636d7b76e7d"
+  }
+ },
+ "sets": {
+  "indic_devf_v4": {
+   "manifest_sha256": "b868bd839a2219e87aebb933c9163f36ad9be6dac74b4e4cdf9c10053dbbab84",
+   "role": "decision",
+   "scores": {
+    "v1": {
+     "n": 4000,
+     "exact": 0.19825,
+     "sep_n": 4106,
+     "sep_swapped": 1069,
+     "year_n": 1411,
+     "year_digit_lost": 252,
+     "year_digit_lost_v3": 188,
+     "year_first_digit_dropped": 135,
+     "families": {
+      "date": {
+       "n": 1411,
+       "exact": 0.29412
+      },
+      "decimal": {
+       "n": 409,
+       "exact": 0.14914
+      },
+      "grouped": {
+       "n": 1988,
+       "exact": 0.1328
+      },
+      "other": {
+       "n": 192,
+       "exact": 0.27604
+      }
+     }
+    },
+    "v3": {
+     "n": 4000,
+     "exact": 0.66075,
+     "sep_n": 4106,
+     "sep_swapped": 1212,
+     "year_n": 1411,
+     "year_digit_lost": 21,
+     "year_digit_lost_v3": 18,
+     "year_first_digit_dropped": 1,
+     "families": {
+      "date": {
+       "n": 1411,
+       "exact": 0.91212
+      },
+      "decimal": {
+       "n": 409,
+       "exact": 0.3154
+      },
+      "grouped": {
+       "n": 1988,
+       "exact": 0.52565
+      },
+      "other": {
+       "n": 192,
+       "exact": 0.94792
+      }
+     }
+    },
+    "v4": {
+     "n": 4000,
+     "exact": 0.71,
+     "sep_n": 4106,
+     "sep_swapped": 1143,
+     "year_n": 1411,
+     "year_digit_lost": 4,
+     "year_digit_lost_v3": 2,
+     "year_first_digit_dropped": 0,
+     "families": {
+      "date": {
+       "n": 1411,
+       "exact": 0.97519
+      },
+      "decimal": {
+       "n": 409,
+       "exact": 0.40342
+      },
+      "grouped": {
+       "n": 1988,
+       "exact": 0.56288
+      },
+      "other": {
+       "n": 192,
+       "exact": 0.9375
+      }
+     }
+    }
+   },
+   "by_font": {
+    "v1": {
+     "Alyamama-400.ttf": {
+      "n": 371,
+      "exact": 0.25876,
+      "sep_n": 382,
+      "sep_swapped": 120,
+      "year_n": 146,
+      "year_digit_lost": 20,
+      "year_digit_lost_v3": 18,
+      "year_first_digit_dropped": 16,
+      "families": {
+       "date": {
+        "n": 146,
+        "exact": 0.49315
+       },
+       "decimal": {
+        "n": 37,
+        "exact": 0.18919
+       },
+       "grouped": {
+        "n": 177,
+        "exact": 0.06215
+       },
+       "other": {
+        "n": 11,
+        "exact": 0.54545
+       }
+      }
+     },
+     "Alyamama-700.ttf": {
+      "n": 360,
+      "exact": 0.21667,
+      "sep_n": 351,
+      "sep_swapped": 130,
+      "year_n": 142,
+      "year_digit_lost": 21,
+      "year_digit_lost_v3": 19,
+      "year_first_digit_dropped": 17,
+      "families": {
+       "date": {
+        "n": 142,
+        "exact": 0.33099
+       },
+       "decimal": {
+        "n": 40,
+        "exact": 0.2
+       },
+       "grouped": {
+        "n": 166,
+        "exact": 0.10843
+       },
+       "other": {
+        "n": 12,
+        "exact": 0.41667
+       }
+      }
+     },
+     "Alyamama-900.ttf": {
+      "n": 394,
+      "exact": 0.20305,
+      "sep_n": 398,
+      "sep_swapped": 150,
+      "year_n": 142,
+      "year_digit_lost": 26,
+      "year_digit_lost_v3": 25,
+      "year_first_digit_dropped": 22,
+      "families": {
+       "date": {
+        "n": 142,
+        "exact": 0.28169
+       },
+       "decimal": {
+        "n": 40,
+        "exact": 0.225
+       },
+       "grouped": {
+        "n": 195,
+        "exact": 0.11795
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.47059
+       }
+      }
+     },
+     "Firjar-400.ttf": {
+      "n": 379,
+      "exact": 0.04749,
+      "sep_n": 368,
+      "sep_swapped": 28,
+      "year_n": 132,
+      "year_digit_lost": 36,
+      "year_digit_lost_v3": 24,
+      "year_first_digit_dropped": 14,
+      "families": {
+       "date": {
+        "n": 132,
+        "exact": 0.06818
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.02174
+       },
+       "grouped": {
+        "n": 184,
+        "exact": 0.03804
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.05882
+       }
+      }
+     },
+     "Firjar-700.ttf": {
+      "n": 435,
+      "exact": 0.11954,
+      "sep_n": 445,
+      "sep_swapped": 102,
+      "year_n": 158,
+      "year_digit_lost": 30,
+      "year_digit_lost_v3": 21,
+      "year_first_digit_dropped": 10,
+      "families": {
+       "date": {
+        "n": 158,
+        "exact": 0.1962
+       },
+       "decimal": {
+        "n": 42,
+        "exact": 0.09524
+       },
+       "grouped": {
+        "n": 215,
+        "exact": 0.06977
+       },
+       "other": {
+        "n": 20,
+        "exact": 0.1
+       }
+      }
+     },
+     "Firjar-800.ttf": {
+      "n": 420,
+      "exact": 0.1619,
+      "sep_n": 437,
+      "sep_swapped": 124,
+      "year_n": 148,
+      "year_digit_lost": 22,
+      "year_digit_lost_v3": 16,
+      "year_first_digit_dropped": 7,
+      "families": {
+       "date": {
+        "n": 148,
+        "exact": 0.23649
+       },
+       "decimal": {
+        "n": 39,
+        "exact": 0.12821
+       },
+       "grouped": {
+        "n": 212,
+        "exact": 0.10849
+       },
+       "other": {
+        "n": 21,
+        "exact": 0.2381
+       }
+      }
+     },
+     "GoogleSans-400.ttf": {
+      "n": 384,
+      "exact": 0.22396,
+      "sep_n": 453,
+      "sep_swapped": 12,
+      "year_n": 110,
+      "year_digit_lost": 33,
+      "year_digit_lost_v3": 19,
+      "year_first_digit_dropped": 16,
+      "families": {
+       "date": {
+        "n": 110,
+        "exact": 0.10909
+       },
+       "decimal": {
+        "n": 34,
+        "exact": 0.32353
+       },
+       "grouped": {
+        "n": 216,
+        "exact": 0.27315
+       },
+       "other": {
+        "n": 24,
+        "exact": 0.16667
+       }
+      }
+     },
+     "GoogleSans-700.ttf": {
+      "n": 403,
+      "exact": 0.21092,
+      "sep_n": 392,
+      "sep_swapped": 12,
+      "year_n": 145,
+      "year_digit_lost": 34,
+      "year_digit_lost_v3": 26,
+      "year_first_digit_dropped": 25,
+      "families": {
+       "date": {
+        "n": 145,
+        "exact": 0.08276
+       },
+       "decimal": {
+        "n": 41,
+        "exact": 0.36585
+       },
+       "grouped": {
+        "n": 190,
+        "exact": 0.28947
+       },
+       "other": {
+        "n": 27,
+        "exact": 0.11111
+       }
+      }
+     },
+     "Parastoo-400.ttf": {
+      "n": 423,
+      "exact": 0.28369,
+      "sep_n": 429,
+      "sep_swapped": 196,
+      "year_n": 151,
+      "year_digit_lost": 17,
+      "year_digit_lost_v3": 11,
+      "year_first_digit_dropped": 3,
+      "families": {
+       "date": {
+        "n": 151,
+        "exact": 0.56291
+       },
+       "decimal": {
+        "n": 44,
+        "exact": 0.0
+       },
+       "grouped": {
+        "n": 212,
+        "exact": 0.13208
+       },
+       "other": {
+        "n": 16,
+        "exact": 0.4375
+       }
+      }
+     },
+     "Parastoo-700.ttf": {
+      "n": 431,
+      "exact": 0.25522,
+      "sep_n": 451,
+      "sep_swapped": 195,
+      "year_n": 137,
+      "year_digit_lost": 13,
+      "year_digit_lost_v3": 9,
+      "year_first_digit_dropped": 5,
+      "families": {
+       "date": {
+        "n": 137,
+        "exact": 0.52555
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.02174
+       },
+       "grouped": {
+        "n": 221,
+        "exact": 0.11312
+       },
+       "other": {
+        "n": 27,
+        "exact": 0.44444
+       }
+      }
+     }
+    },
+    "v3": {
+     "Alyamama-400.ttf": {
+      "n": 371,
+      "exact": 0.50674,
+      "sep_n": 382,
+      "sep_swapped": 166,
+      "year_n": 146,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 146,
+        "exact": 0.91096
+       },
+       "decimal": {
+        "n": 37,
+        "exact": 0.05405
+       },
+       "grouped": {
+        "n": 177,
+        "exact": 0.23729
+       },
+       "other": {
+        "n": 11,
+        "exact": 1.0
+       }
+      }
+     },
+     "Alyamama-700.ttf": {
+      "n": 360,
+      "exact": 0.52222,
+      "sep_n": 351,
+      "sep_swapped": 155,
+      "year_n": 142,
+      "year_digit_lost": 4,
+      "year_digit_lost_v3": 3,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 142,
+        "exact": 0.89437
+       },
+       "decimal": {
+        "n": 40,
+        "exact": 0.075
+       },
+       "grouped": {
+        "n": 166,
+        "exact": 0.27711
+       },
+       "other": {
+        "n": 12,
+        "exact": 1.0
+       }
+      }
+     },
+     "Alyamama-900.ttf": {
+      "n": 394,
+      "exact": 0.48477,
+      "sep_n": 398,
+      "sep_swapped": 203,
+      "year_n": 142,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 142,
+        "exact": 0.87324
+       },
+       "decimal": {
+        "n": 40,
+        "exact": 0.25
+       },
+       "grouped": {
+        "n": 195,
+        "exact": 0.20513
+       },
+       "other": {
+        "n": 17,
+        "exact": 1.0
+       }
+      }
+     },
+     "Firjar-400.ttf": {
+      "n": 379,
+      "exact": 0.5066,
+      "sep_n": 368,
+      "sep_swapped": 161,
+      "year_n": 132,
+      "year_digit_lost": 6,
+      "year_digit_lost_v3": 4,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 132,
+        "exact": 0.88636
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.0
+       },
+       "grouped": {
+        "n": 184,
+        "exact": 0.33696
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.76471
+       }
+      }
+     },
+     "Firjar-700.ttf": {
+      "n": 435,
+      "exact": 0.50345,
+      "sep_n": 445,
+      "sep_swapped": 197,
+      "year_n": 158,
+      "year_digit_lost": 4,
+      "year_digit_lost_v3": 4,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 158,
+        "exact": 0.89873
+       },
+       "decimal": {
+        "n": 42,
+        "exact": 0.0
+       },
+       "grouped": {
+        "n": 215,
+        "exact": 0.27442
+       },
+       "other": {
+        "n": 20,
+        "exact": 0.9
+       }
+      }
+     },
+     "Firjar-800.ttf": {
+      "n": 420,
+      "exact": 0.54762,
+      "sep_n": 437,
+      "sep_swapped": 173,
+      "year_n": 148,
+      "year_digit_lost": 3,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 148,
+        "exact": 0.93243
+       },
+       "decimal": {
+        "n": 39,
+        "exact": 0.02564
+       },
+       "grouped": {
+        "n": 212,
+        "exact": 0.33491
+       },
+       "other": {
+        "n": 21,
+        "exact": 0.95238
+       }
+      }
+     },
+     "GoogleSans-400.ttf": {
+      "n": 384,
+      "exact": 0.91146,
+      "sep_n": 453,
+      "sep_swapped": 26,
+      "year_n": 110,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 110,
+        "exact": 0.94545
+       },
+       "decimal": {
+        "n": 34,
+        "exact": 0.41176
+       },
+       "grouped": {
+        "n": 216,
+        "exact": 0.96759
+       },
+       "other": {
+        "n": 24,
+        "exact": 0.95833
+       }
+      }
+     },
+     "GoogleSans-700.ttf": {
+      "n": 403,
+      "exact": 0.91315,
+      "sep_n": 392,
+      "sep_swapped": 28,
+      "year_n": 145,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 145,
+        "exact": 0.95862
+       },
+       "decimal": {
+        "n": 41,
+        "exact": 0.36585
+       },
+       "grouped": {
+        "n": 190,
+        "exact": 0.98421
+       },
+       "other": {
+        "n": 27,
+        "exact": 1.0
+       }
+      }
+     },
+     "Parastoo-400.ttf": {
+      "n": 423,
+      "exact": 0.81087,
+      "sep_n": 429,
+      "sep_swapped": 57,
+      "year_n": 151,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 151,
+        "exact": 0.88742
+       },
+       "decimal": {
+        "n": 44,
+        "exact": 0.90909
+       },
+       "grouped": {
+        "n": 212,
+        "exact": 0.73113
+       },
+       "other": {
+        "n": 16,
+        "exact": 0.875
+       }
+      }
+     },
+     "Parastoo-700.ttf": {
+      "n": 431,
+      "exact": 0.86775,
+      "sep_n": 451,
+      "sep_swapped": 46,
+      "year_n": 137,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 137,
+        "exact": 0.94161
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.95652
+       },
+       "grouped": {
+        "n": 221,
+        "exact": 0.78733
+       },
+       "other": {
+        "n": 27,
+        "exact": 1.0
+       }
+      }
+     }
+    },
+    "v4": {
+     "Alyamama-400.ttf": {
+      "n": 371,
+      "exact": 0.57143,
+      "sep_n": 382,
+      "sep_swapped": 174,
+      "year_n": 146,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 146,
+        "exact": 1.0
+       },
+       "decimal": {
+        "n": 37,
+        "exact": 0.16216
+       },
+       "grouped": {
+        "n": 177,
+        "exact": 0.27684
+       },
+       "other": {
+        "n": 11,
+        "exact": 1.0
+       }
+      }
+     },
+     "Alyamama-700.ttf": {
+      "n": 360,
+      "exact": 0.58333,
+      "sep_n": 351,
+      "sep_swapped": 156,
+      "year_n": 142,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 142,
+        "exact": 0.97887
+       },
+       "decimal": {
+        "n": 40,
+        "exact": 0.25
+       },
+       "grouped": {
+        "n": 166,
+        "exact": 0.29518
+       },
+       "other": {
+        "n": 12,
+        "exact": 1.0
+       }
+      }
+     },
+     "Alyamama-900.ttf": {
+      "n": 394,
+      "exact": 0.59645,
+      "sep_n": 398,
+      "sep_swapped": 186,
+      "year_n": 142,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 142,
+        "exact": 0.98592
+       },
+       "decimal": {
+        "n": 40,
+        "exact": 0.7
+       },
+       "grouped": {
+        "n": 195,
+        "exact": 0.25641
+       },
+       "other": {
+        "n": 17,
+        "exact": 1.0
+       }
+      }
+     },
+     "Firjar-400.ttf": {
+      "n": 379,
+      "exact": 0.60158,
+      "sep_n": 368,
+      "sep_swapped": 131,
+      "year_n": 132,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 132,
+        "exact": 0.93939
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.0
+       },
+       "grouped": {
+        "n": 184,
+        "exact": 0.49457
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.76471
+       }
+      }
+     },
+     "Firjar-700.ttf": {
+      "n": 435,
+      "exact": 0.55172,
+      "sep_n": 445,
+      "sep_swapped": 186,
+      "year_n": 158,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 158,
+        "exact": 0.96835
+       },
+       "decimal": {
+        "n": 42,
+        "exact": 0.02381
+       },
+       "grouped": {
+        "n": 215,
+        "exact": 0.31628
+       },
+       "other": {
+        "n": 20,
+        "exact": 0.9
+       }
+      }
+     },
+     "Firjar-800.ttf": {
+      "n": 420,
+      "exact": 0.55,
+      "sep_n": 437,
+      "sep_swapped": 180,
+      "year_n": 148,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 148,
+        "exact": 0.97973
+       },
+       "decimal": {
+        "n": 39,
+        "exact": 0.05128
+       },
+       "grouped": {
+        "n": 212,
+        "exact": 0.3066
+       },
+       "other": {
+        "n": 21,
+        "exact": 0.90476
+       }
+      }
+     },
+     "GoogleSans-400.ttf": {
+      "n": 384,
+      "exact": 0.91406,
+      "sep_n": 453,
+      "sep_swapped": 25,
+      "year_n": 110,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 110,
+        "exact": 0.96364
+       },
+       "decimal": {
+        "n": 34,
+        "exact": 0.38235
+       },
+       "grouped": {
+        "n": 216,
+        "exact": 0.96759
+       },
+       "other": {
+        "n": 24,
+        "exact": 0.95833
+       }
+      }
+     },
+     "GoogleSans-700.ttf": {
+      "n": 403,
+      "exact": 0.94045,
+      "sep_n": 392,
+      "sep_swapped": 19,
+      "year_n": 145,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 145,
+        "exact": 0.98621
+       },
+       "decimal": {
+        "n": 41,
+        "exact": 0.5122
+       },
+       "grouped": {
+        "n": 190,
+        "exact": 0.98947
+       },
+       "other": {
+        "n": 27,
+        "exact": 1.0
+       }
+      }
+     },
+     "Parastoo-400.ttf": {
+      "n": 423,
+      "exact": 0.85816,
+      "sep_n": 429,
+      "sep_swapped": 52,
+      "year_n": 151,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 151,
+        "exact": 0.97351
+       },
+       "decimal": {
+        "n": 44,
+        "exact": 0.93182
+       },
+       "grouped": {
+        "n": 212,
+        "exact": 0.75943
+       },
+       "other": {
+        "n": 16,
+        "exact": 0.875
+       }
+      }
+     },
+     "Parastoo-700.ttf": {
+      "n": 431,
+      "exact": 0.90719,
+      "sep_n": 451,
+      "sep_swapped": 34,
+      "year_n": 137,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 137,
+        "exact": 0.9708
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.93478
+       },
+       "grouped": {
+        "n": 221,
+        "exact": 0.8552
+       },
+       "other": {
+        "n": 27,
+        "exact": 0.96296
+       }
+      }
+     }
+    }
+   }
+  },
+  "indic_devf": {
+   "manifest_sha256": "75ca6d19b49a080a731ff98ef14a01b725adb4a7a84d34e44a6053835bcf13d7",
+   "role": "report only",
+   "scores": {
+    "v1": {
+     "n": 4000,
+     "exact": 0.209,
+     "sep_n": 4010,
+     "sep_swapped": 329,
+     "year_n": 1453,
+     "year_digit_lost": 259,
+     "year_digit_lost_v3": 134,
+     "year_first_digit_dropped": 26,
+     "families": {
+      "date": {
+       "n": 1453,
+       "exact": 0.27736
+      },
+      "decimal": {
+       "n": 380,
+       "exact": 0.13947
+      },
+      "grouped": {
+       "n": 1961,
+       "exact": 0.16981
+      },
+      "other": {
+       "n": 206,
+       "exact": 0.22816
+      }
+     }
+    },
+    "v3": {
+     "n": 4000,
+     "exact": 0.76475,
+     "sep_n": 4010,
+     "sep_swapped": 67,
+     "year_n": 1453,
+     "year_digit_lost": 48,
+     "year_digit_lost_v3": 35,
+     "year_first_digit_dropped": 2,
+     "families": {
+      "date": {
+       "n": 1453,
+       "exact": 0.71025
+      },
+      "decimal": {
+       "n": 380,
+       "exact": 0.74737
+      },
+      "grouped": {
+       "n": 1961,
+       "exact": 0.80265
+      },
+      "other": {
+       "n": 206,
+       "exact": 0.82039
+      }
+     }
+    },
+    "v4": {
+     "n": 4000,
+     "exact": 0.81825,
+     "sep_n": 4010,
+     "sep_swapped": 55,
+     "year_n": 1453,
+     "year_digit_lost": 30,
+     "year_digit_lost_v3": 14,
+     "year_first_digit_dropped": 1,
+     "families": {
+      "date": {
+       "n": 1453,
+       "exact": 0.80867
+      },
+      "decimal": {
+       "n": 380,
+       "exact": 0.77368
+      },
+      "grouped": {
+       "n": 1961,
+       "exact": 0.83478
+      },
+      "other": {
+       "n": 206,
+       "exact": 0.81068
+      }
+     }
+    }
+   },
+   "by_font": {
+    "v1": {
+     "Lemonada-400.ttf": {
+      "n": 994,
+      "exact": 0.09256,
+      "sep_n": 998,
+      "sep_swapped": 75,
+      "year_n": 354,
+      "year_digit_lost": 104,
+      "year_digit_lost_v3": 29,
+      "year_first_digit_dropped": 3,
+      "families": {
+       "date": {
+        "n": 354,
+        "exact": 0.11299
+       },
+       "decimal": {
+        "n": 87,
+        "exact": 0.25287
+       },
+       "grouped": {
+        "n": 504,
+        "exact": 0.0496
+       },
+       "other": {
+        "n": 49,
+        "exact": 0.10204
+       }
+      }
+     },
+     "Lemonada-700.ttf": {
+      "n": 1068,
+      "exact": 0.08146,
+      "sep_n": 1071,
+      "sep_swapped": 164,
+      "year_n": 397,
+      "year_digit_lost": 79,
+      "year_digit_lost_v3": 29,
+      "year_first_digit_dropped": 11,
+      "families": {
+       "date": {
+        "n": 397,
+        "exact": 0.08564
+       },
+       "decimal": {
+        "n": 98,
+        "exact": 0.2551
+       },
+       "grouped": {
+        "n": 520,
+        "exact": 0.03846
+       },
+       "other": {
+        "n": 53,
+        "exact": 0.15094
+       }
+      }
+     },
+     "Ruwudu-400.ttf": {
+      "n": 971,
+      "exact": 0.31926,
+      "sep_n": 954,
+      "sep_swapped": 36,
+      "year_n": 352,
+      "year_digit_lost": 40,
+      "year_digit_lost_v3": 43,
+      "year_first_digit_dropped": 11,
+      "families": {
+       "date": {
+        "n": 352,
+        "exact": 0.41761
+       },
+       "decimal": {
+        "n": 97,
+        "exact": 0.01031
+       },
+       "grouped": {
+        "n": 468,
+        "exact": 0.30983
+       },
+       "other": {
+        "n": 54,
+        "exact": 0.31481
+       }
+      }
+     },
+     "Ruwudu-700.ttf": {
+      "n": 967,
+      "exact": 0.35884,
+      "sep_n": 987,
+      "sep_swapped": 54,
+      "year_n": 350,
+      "year_digit_lost": 36,
+      "year_digit_lost_v3": 33,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 350,
+        "exact": 0.52
+       },
+       "decimal": {
+        "n": 98,
+        "exact": 0.05102
+       },
+       "grouped": {
+        "n": 469,
+        "exact": 0.3049
+       },
+       "other": {
+        "n": 50,
+        "exact": 0.34
+       }
+      }
+     }
+    },
+    "v3": {
+     "Lemonada-400.ttf": {
+      "n": 994,
+      "exact": 0.80785,
+      "sep_n": 998,
+      "sep_swapped": 10,
+      "year_n": 354,
+      "year_digit_lost": 10,
+      "year_digit_lost_v3": 5,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 354,
+        "exact": 0.70904
+       },
+       "decimal": {
+        "n": 87,
+        "exact": 0.82759
+       },
+       "grouped": {
+        "n": 504,
+        "exact": 0.87103
+       },
+       "other": {
+        "n": 49,
+        "exact": 0.83673
+       }
+      }
+     },
+     "Lemonada-700.ttf": {
+      "n": 1068,
+      "exact": 0.44382,
+      "sep_n": 1071,
+      "sep_swapped": 57,
+      "year_n": 397,
+      "year_digit_lost": 25,
+      "year_digit_lost_v3": 16,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 397,
+        "exact": 0.40302
+       },
+       "decimal": {
+        "n": 98,
+        "exact": 0.21429
+       },
+       "grouped": {
+        "n": 520,
+        "exact": 0.51154
+       },
+       "other": {
+        "n": 53,
+        "exact": 0.50943
+       }
+      }
+     },
+     "Ruwudu-400.ttf": {
+      "n": 971,
+      "exact": 0.89804,
+      "sep_n": 954,
+      "sep_swapped": 0,
+      "year_n": 352,
+      "year_digit_lost": 7,
+      "year_digit_lost_v3": 9,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 352,
+        "exact": 0.86932
+       },
+       "decimal": {
+        "n": 97,
+        "exact": 0.98969
+       },
+       "grouped": {
+        "n": 468,
+        "exact": 0.8953
+       },
+       "other": {
+        "n": 54,
+        "exact": 0.94444
+       }
+      }
+     },
+     "Ruwudu-700.ttf": {
+      "n": 967,
+      "exact": 0.94105,
+      "sep_n": 987,
+      "sep_swapped": 0,
+      "year_n": 350,
+      "year_digit_lost": 6,
+      "year_digit_lost_v3": 5,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 350,
+        "exact": 0.9
+       },
+       "decimal": {
+        "n": 98,
+        "exact": 0.96939
+       },
+       "grouped": {
+        "n": 469,
+        "exact": 0.95949
+       },
+       "other": {
+        "n": 50,
+        "exact": 1.0
+       }
+      }
+     }
+    },
+    "v4": {
+     "Lemonada-400.ttf": {
+      "n": 994,
+      "exact": 0.77666,
+      "sep_n": 998,
+      "sep_swapped": 9,
+      "year_n": 354,
+      "year_digit_lost": 11,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 354,
+        "exact": 0.72599
+       },
+       "decimal": {
+        "n": 87,
+        "exact": 0.7931
+       },
+       "grouped": {
+        "n": 504,
+        "exact": 0.81151
+       },
+       "other": {
+        "n": 49,
+        "exact": 0.7551
+       }
+      }
+     },
+     "Lemonada-700.ttf": {
+      "n": 1068,
+      "exact": 0.64888,
+      "sep_n": 1071,
+      "sep_swapped": 45,
+      "year_n": 397,
+      "year_digit_lost": 15,
+      "year_digit_lost_v3": 9,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 397,
+        "exact": 0.64232
+       },
+       "decimal": {
+        "n": 98,
+        "exact": 0.38776
+       },
+       "grouped": {
+        "n": 520,
+        "exact": 0.71346
+       },
+       "other": {
+        "n": 53,
+        "exact": 0.54717
+       }
+      }
+     },
+     "Ruwudu-400.ttf": {
+      "n": 971,
+      "exact": 0.91452,
+      "sep_n": 954,
+      "sep_swapped": 0,
+      "year_n": 352,
+      "year_digit_lost": 3,
+      "year_digit_lost_v3": 3,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 352,
+        "exact": 0.92045
+       },
+       "decimal": {
+        "n": 97,
+        "exact": 0.95876
+       },
+       "grouped": {
+        "n": 468,
+        "exact": 0.89744
+       },
+       "other": {
+        "n": 54,
+        "exact": 0.94444
+       }
+      }
+     },
+     "Ruwudu-700.ttf": {
+      "n": 967,
+      "exact": 0.9514,
+      "sep_n": 987,
+      "sep_swapped": 1,
+      "year_n": 350,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 350,
+        "exact": 0.96857
+       },
+       "decimal": {
+        "n": 98,
+        "exact": 0.95918
+       },
+       "grouped": {
+        "n": 469,
+        "exact": 0.93177
+       },
+       "other": {
+        "n": 50,
+        "exact": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  "indic_sel4": {
+   "manifest_sha256": "9bb41a4111faf5ef6fd67d2457f5504f6de06b8b75ff3ee24046392714290b12",
+   "role": "report only",
+   "scores": {
+    "v1": {
+     "n": 4000,
+     "exact": 0.1855,
+     "sep_n": 4215,
+     "sep_swapped": 678,
+     "year_n": 1389,
+     "year_digit_lost": 255,
+     "year_digit_lost_v3": 173,
+     "year_first_digit_dropped": 117,
+     "families": {
+      "date": {
+       "n": 1389,
+       "exact": 0.21382
+      },
+      "decimal": {
+       "n": 360,
+       "exact": 0.33333
+      },
+      "grouped": {
+       "n": 2050,
+       "exact": 0.13317
+      },
+      "other": {
+       "n": 201,
+       "exact": 0.25871
+      }
+     }
+    },
+    "v3": {
+     "n": 4000,
+     "exact": 0.84525,
+     "sep_n": 4215,
+     "sep_swapped": 269,
+     "year_n": 1389,
+     "year_digit_lost": 28,
+     "year_digit_lost_v3": 20,
+     "year_first_digit_dropped": 3,
+     "families": {
+      "date": {
+       "n": 1389,
+       "exact": 0.84737
+      },
+      "decimal": {
+       "n": 360,
+       "exact": 0.46667
+      },
+      "grouped": {
+       "n": 2050,
+       "exact": 0.90341
+      },
+      "other": {
+       "n": 201,
+       "exact": 0.91542
+      }
+     }
+    },
+    "v4": {
+     "n": 4000,
+     "exact": 0.86925,
+     "sep_n": 4215,
+     "sep_swapped": 260,
+     "year_n": 1389,
+     "year_digit_lost": 12,
+     "year_digit_lost_v3": 5,
+     "year_first_digit_dropped": 1,
+     "families": {
+      "date": {
+       "n": 1389,
+       "exact": 0.93089
+      },
+      "decimal": {
+       "n": 360,
+       "exact": 0.48889
+      },
+      "grouped": {
+       "n": 2050,
+       "exact": 0.88488
+      },
+      "other": {
+       "n": 201,
+       "exact": 0.96517
+      }
+     }
+    }
+   },
+   "by_font": {
+    "v1": {
+     "AlanSans-400.ttf": {
+      "n": 102,
+      "exact": 0.36275,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 90,
+      "year_digit_lost": 14,
+      "year_digit_lost_v3": 14,
+      "year_first_digit_dropped": 8,
+      "families": {
+       "date": {
+        "n": 90,
+        "exact": 0.37778
+       },
+       "other": {
+        "n": 12,
+        "exact": 0.25
+       }
+      }
+     },
+     "AlanSans-700.ttf": {
+      "n": 153,
+      "exact": 0.41176,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 128,
+      "year_digit_lost": 15,
+      "year_digit_lost_v3": 11,
+      "year_first_digit_dropped": 6,
+      "families": {
+       "date": {
+        "n": 128,
+        "exact": 0.4375
+       },
+       "other": {
+        "n": 25,
+        "exact": 0.28
+       }
+      }
+     },
+     "AlanSans-900.ttf": {
+      "n": 111,
+      "exact": 0.04505,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 101,
+      "year_digit_lost": 15,
+      "year_digit_lost_v3": 9,
+      "year_first_digit_dropped": 8,
+      "families": {
+       "date": {
+        "n": 101,
+        "exact": 0.0396
+       },
+       "other": {
+        "n": 10,
+        "exact": 0.1
+       }
+      }
+     },
+     "Blaka-400.ttf": {
+      "n": 114,
+      "exact": 0.16667,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 104,
+      "year_digit_lost": 17,
+      "year_digit_lost_v3": 11,
+      "year_first_digit_dropped": 3,
+      "families": {
+       "date": {
+        "n": 104,
+        "exact": 0.16346
+       },
+       "other": {
+        "n": 10,
+        "exact": 0.2
+       }
+      }
+     },
+     "BlakaHollow-400.ttf": {
+      "n": 122,
+      "exact": 0.05738,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 111,
+      "year_digit_lost": 27,
+      "year_digit_lost_v3": 16,
+      "year_first_digit_dropped": 6,
+      "families": {
+       "date": {
+        "n": 111,
+        "exact": 0.06306
+       },
+       "other": {
+        "n": 11,
+        "exact": 0.0
+       }
+      }
+     },
+     "BlakaInk-400.ttf": {
+      "n": 120,
+      "exact": 0.10833,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 106,
+      "year_digit_lost": 25,
+      "year_digit_lost_v3": 17,
+      "year_first_digit_dropped": 3,
+      "families": {
+       "date": {
+        "n": 106,
+        "exact": 0.12264
+       },
+       "other": {
+        "n": 14,
+        "exact": 0.0
+       }
+      }
+     },
+     "CascadiaMono-400.ttf": {
+      "n": 480,
+      "exact": 0.3625,
+      "sep_n": 610,
+      "sep_swapped": 305,
+      "year_n": 100,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 100,
+        "exact": 0.64
+       },
+       "decimal": {
+        "n": 61,
+        "exact": 0.77049
+       },
+       "grouped": {
+        "n": 300,
+        "exact": 0.17333
+       },
+       "other": {
+        "n": 19,
+        "exact": 0.57895
+       }
+      }
+     },
+     "CascadiaMono-700.ttf": {
+      "n": 476,
+      "exact": 0.36134,
+      "sep_n": 644,
+      "sep_swapped": 310,
+      "year_n": 94,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 94,
+        "exact": 0.70213
+       },
+       "decimal": {
+        "n": 50,
+        "exact": 0.78
+       },
+       "grouped": {
+        "n": 308,
+        "exact": 0.17857
+       },
+       "other": {
+        "n": 24,
+        "exact": 0.5
+       }
+      }
+     },
+     "Fustat-300.ttf": {
+      "n": 486,
+      "exact": 0.08025,
+      "sep_n": 571,
+      "sep_swapped": 3,
+      "year_n": 109,
+      "year_digit_lost": 42,
+      "year_digit_lost_v3": 24,
+      "year_first_digit_dropped": 22,
+      "families": {
+       "date": {
+        "n": 109,
+        "exact": 0.04587
+       },
+       "decimal": {
+        "n": 55,
+        "exact": 0.12727
+       },
+       "grouped": {
+        "n": 300,
+        "exact": 0.07667
+       },
+       "other": {
+        "n": 22,
+        "exact": 0.18182
+       }
+      }
+     },
+     "Fustat-400.ttf": {
+      "n": 447,
+      "exact": 0.0962,
+      "sep_n": 589,
+      "sep_swapped": 10,
+      "year_n": 111,
+      "year_digit_lost": 35,
+      "year_digit_lost_v3": 31,
+      "year_first_digit_dropped": 29,
+      "families": {
+       "date": {
+        "n": 111,
+        "exact": 0.07207
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.17391
+       },
+       "grouped": {
+        "n": 278,
+        "exact": 0.08273
+       },
+       "other": {
+        "n": 12,
+        "exact": 0.33333
+       }
+      }
+     },
+     "Fustat-700.ttf": {
+      "n": 450,
+      "exact": 0.13556,
+      "sep_n": 622,
+      "sep_swapped": 14,
+      "year_n": 98,
+      "year_digit_lost": 15,
+      "year_digit_lost_v3": 10,
+      "year_first_digit_dropped": 10,
+      "families": {
+       "date": {
+        "n": 98,
+        "exact": 0.06122
+       },
+       "decimal": {
+        "n": 45,
+        "exact": 0.2
+       },
+       "grouped": {
+        "n": 293,
+        "exact": 0.14676
+       },
+       "other": {
+        "n": 14,
+        "exact": 0.21429
+       }
+      }
+     },
+     "Fustat-800.ttf": {
+      "n": 462,
+      "exact": 0.16667,
+      "sep_n": 579,
+      "sep_swapped": 12,
+      "year_n": 120,
+      "year_digit_lost": 30,
+      "year_digit_lost_v3": 25,
+      "year_first_digit_dropped": 21,
+      "families": {
+       "date": {
+        "n": 120,
+        "exact": 0.09167
+       },
+       "decimal": {
+        "n": 47,
+        "exact": 0.21277
+       },
+       "grouped": {
+        "n": 284,
+        "exact": 0.19014
+       },
+       "other": {
+        "n": 11,
+        "exact": 0.18182
+       }
+      }
+     },
+     "Jomhuria-400.ttf": {
+      "n": 477,
+      "exact": 0.06709,
+      "sep_n": 600,
+      "sep_swapped": 24,
+      "year_n": 117,
+      "year_digit_lost": 18,
+      "year_digit_lost_v3": 4,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 117,
+        "exact": 0.05128
+       },
+       "decimal": {
+        "n": 56,
+        "exact": 0.0
+       },
+       "grouped": {
+        "n": 287,
+        "exact": 0.08014
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.17647
+       }
+      }
+     }
+    },
+    "v3": {
+     "AlanSans-400.ttf": {
+      "n": 102,
+      "exact": 0.85294,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 90,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 90,
+        "exact": 0.85556
+       },
+       "other": {
+        "n": 12,
+        "exact": 0.83333
+       }
+      }
+     },
+     "AlanSans-700.ttf": {
+      "n": 153,
+      "exact": 0.75817,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 128,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 128,
+        "exact": 0.75
+       },
+       "other": {
+        "n": 25,
+        "exact": 0.8
+       }
+      }
+     },
+     "AlanSans-900.ttf": {
+      "n": 111,
+      "exact": 0.9009,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 101,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 101,
+        "exact": 0.89109
+       },
+       "other": {
+        "n": 10,
+        "exact": 1.0
+       }
+      }
+     },
+     "Blaka-400.ttf": {
+      "n": 114,
+      "exact": 0.84211,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 104,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 3,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 104,
+        "exact": 0.82692
+       },
+       "other": {
+        "n": 10,
+        "exact": 1.0
+       }
+      }
+     },
+     "BlakaHollow-400.ttf": {
+      "n": 122,
+      "exact": 0.79508,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 111,
+      "year_digit_lost": 4,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 111,
+        "exact": 0.79279
+       },
+       "other": {
+        "n": 11,
+        "exact": 0.81818
+       }
+      }
+     },
+     "BlakaInk-400.ttf": {
+      "n": 120,
+      "exact": 0.925,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 106,
+      "year_digit_lost": 5,
+      "year_digit_lost_v3": 4,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 106,
+        "exact": 0.92453
+       },
+       "other": {
+        "n": 14,
+        "exact": 0.92857
+       }
+      }
+     },
+     "CascadiaMono-400.ttf": {
+      "n": 480,
+      "exact": 0.92292,
+      "sep_n": 610,
+      "sep_swapped": 22,
+      "year_n": 100,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 100,
+        "exact": 0.86
+       },
+       "decimal": {
+        "n": 61,
+        "exact": 0.85246
+       },
+       "grouped": {
+        "n": 300,
+        "exact": 0.95333
+       },
+       "other": {
+        "n": 19,
+        "exact": 1.0
+       }
+      }
+     },
+     "CascadiaMono-700.ttf": {
+      "n": 476,
+      "exact": 0.92437,
+      "sep_n": 644,
+      "sep_swapped": 24,
+      "year_n": 94,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 94,
+        "exact": 0.88298
+       },
+       "decimal": {
+        "n": 50,
+        "exact": 0.84
+       },
+       "grouped": {
+        "n": 308,
+        "exact": 0.94481
+       },
+       "other": {
+        "n": 24,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-300.ttf": {
+      "n": 486,
+      "exact": 0.85802,
+      "sep_n": 571,
+      "sep_swapped": 53,
+      "year_n": 109,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 109,
+        "exact": 0.92661
+       },
+       "decimal": {
+        "n": 55,
+        "exact": 0.16364
+       },
+       "grouped": {
+        "n": 300,
+        "exact": 0.95
+       },
+       "other": {
+        "n": 22,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-400.ttf": {
+      "n": 447,
+      "exact": 0.8613,
+      "sep_n": 589,
+      "sep_swapped": 48,
+      "year_n": 111,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 111,
+        "exact": 0.93694
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.23913
+       },
+       "grouped": {
+        "n": 278,
+        "exact": 0.92806
+       },
+       "other": {
+        "n": 12,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-700.ttf": {
+      "n": 450,
+      "exact": 0.84444,
+      "sep_n": 622,
+      "sep_swapped": 60,
+      "year_n": 98,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 98,
+        "exact": 0.89796
+       },
+       "decimal": {
+        "n": 45,
+        "exact": 0.08889
+       },
+       "grouped": {
+        "n": 293,
+        "exact": 0.93515
+       },
+       "other": {
+        "n": 14,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-800.ttf": {
+      "n": 462,
+      "exact": 0.8355,
+      "sep_n": 579,
+      "sep_swapped": 62,
+      "year_n": 120,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 120,
+        "exact": 0.89167
+       },
+       "decimal": {
+        "n": 47,
+        "exact": 0.08511
+       },
+       "grouped": {
+        "n": 284,
+        "exact": 0.92958
+       },
+       "other": {
+        "n": 11,
+        "exact": 1.0
+       }
+      }
+     },
+     "Jomhuria-400.ttf": {
+      "n": 477,
+      "exact": 0.67715,
+      "sep_n": 600,
+      "sep_swapped": 0,
+      "year_n": 117,
+      "year_digit_lost": 5,
+      "year_digit_lost_v3": 2,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 117,
+        "exact": 0.62393
+       },
+       "decimal": {
+        "n": 56,
+        "exact": 0.82143
+       },
+       "grouped": {
+        "n": 287,
+        "exact": 0.67596
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.58824
+       }
+      }
+     }
+    },
+    "v4": {
+     "AlanSans-400.ttf": {
+      "n": 102,
+      "exact": 0.92157,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 90,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 90,
+        "exact": 0.92222
+       },
+       "other": {
+        "n": 12,
+        "exact": 0.91667
+       }
+      }
+     },
+     "AlanSans-700.ttf": {
+      "n": 153,
+      "exact": 0.9281,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 128,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 128,
+        "exact": 0.91406
+       },
+       "other": {
+        "n": 25,
+        "exact": 1.0
+       }
+      }
+     },
+     "AlanSans-900.ttf": {
+      "n": 111,
+      "exact": 0.97297,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 101,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 101,
+        "exact": 0.9703
+       },
+       "other": {
+        "n": 10,
+        "exact": 1.0
+       }
+      }
+     },
+     "Blaka-400.ttf": {
+      "n": 114,
+      "exact": 0.92982,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 104,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 104,
+        "exact": 0.92308
+       },
+       "other": {
+        "n": 10,
+        "exact": 1.0
+       }
+      }
+     },
+     "BlakaHollow-400.ttf": {
+      "n": 122,
+      "exact": 0.84426,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 111,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 1,
+      "families": {
+       "date": {
+        "n": 111,
+        "exact": 0.84685
+       },
+       "other": {
+        "n": 11,
+        "exact": 0.81818
+       }
+      }
+     },
+     "BlakaInk-400.ttf": {
+      "n": 120,
+      "exact": 0.96667,
+      "sep_n": 0,
+      "sep_swapped": 0,
+      "year_n": 106,
+      "year_digit_lost": 2,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 106,
+        "exact": 0.96226
+       },
+       "other": {
+        "n": 14,
+        "exact": 1.0
+       }
+      }
+     },
+     "CascadiaMono-400.ttf": {
+      "n": 480,
+      "exact": 0.92917,
+      "sep_n": 610,
+      "sep_swapped": 28,
+      "year_n": 100,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 100,
+        "exact": 0.96
+       },
+       "decimal": {
+        "n": 61,
+        "exact": 0.91803
+       },
+       "grouped": {
+        "n": 300,
+        "exact": 0.91667
+       },
+       "other": {
+        "n": 19,
+        "exact": 1.0
+       }
+      }
+     },
+     "CascadiaMono-700.ttf": {
+      "n": 476,
+      "exact": 0.94958,
+      "sep_n": 644,
+      "sep_swapped": 19,
+      "year_n": 94,
+      "year_digit_lost": 1,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 94,
+        "exact": 0.97872
+       },
+       "decimal": {
+        "n": 50,
+        "exact": 0.92
+       },
+       "grouped": {
+        "n": 308,
+        "exact": 0.94156
+       },
+       "other": {
+        "n": 24,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-300.ttf": {
+      "n": 486,
+      "exact": 0.83951,
+      "sep_n": 571,
+      "sep_swapped": 52,
+      "year_n": 109,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 109,
+        "exact": 0.92661
+       },
+       "decimal": {
+        "n": 55,
+        "exact": 0.14545
+       },
+       "grouped": {
+        "n": 300,
+        "exact": 0.92333
+       },
+       "other": {
+        "n": 22,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-400.ttf": {
+      "n": 447,
+      "exact": 0.8613,
+      "sep_n": 589,
+      "sep_swapped": 52,
+      "year_n": 111,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 111,
+        "exact": 0.99099
+       },
+       "decimal": {
+        "n": 46,
+        "exact": 0.19565
+       },
+       "grouped": {
+        "n": 278,
+        "exact": 0.91727
+       },
+       "other": {
+        "n": 12,
+        "exact": 0.91667
+       }
+      }
+     },
+     "Fustat-700.ttf": {
+      "n": 450,
+      "exact": 0.87778,
+      "sep_n": 622,
+      "sep_swapped": 53,
+      "year_n": 98,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 98,
+        "exact": 0.9898
+       },
+       "decimal": {
+        "n": 45,
+        "exact": 0.08889
+       },
+       "grouped": {
+        "n": 293,
+        "exact": 0.95563
+       },
+       "other": {
+        "n": 14,
+        "exact": 1.0
+       }
+      }
+     },
+     "Fustat-800.ttf": {
+      "n": 462,
+      "exact": 0.87013,
+      "sep_n": 579,
+      "sep_swapped": 56,
+      "year_n": 120,
+      "year_digit_lost": 0,
+      "year_digit_lost_v3": 0,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 120,
+        "exact": 0.99167
+       },
+       "decimal": {
+        "n": 47,
+        "exact": 0.10638
+       },
+       "grouped": {
+        "n": 284,
+        "exact": 0.94014
+       },
+       "other": {
+        "n": 11,
+        "exact": 1.0
+       }
+      }
+     },
+     "Jomhuria-400.ttf": {
+      "n": 477,
+      "exact": 0.67086,
+      "sep_n": 600,
+      "sep_swapped": 0,
+      "year_n": 117,
+      "year_digit_lost": 3,
+      "year_digit_lost_v3": 1,
+      "year_first_digit_dropped": 0,
+      "families": {
+       "date": {
+        "n": 117,
+        "exact": 0.75214
+       },
+       "decimal": {
+        "n": 56,
+        "exact": 0.85714
+       },
+       "grouped": {
+        "n": 287,
+        "exact": 0.59233
+       },
+       "other": {
+        "n": 17,
+        "exact": 0.82353
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "run": {
+  "hardware": "NVIDIA GeForce RTX 2070 local",
+  "wall_h": 0.652,
+  "init": "indic_crnn_v3.onnx",
+  "epochs": 16,
+  "lr": 0.0005,
+  "history": [
+   {
+    "epoch": 1,
+    "loss": 0.0495,
+    "s": 53,
+    "dev_exact": 0.829,
+    "dev_sep_swapped": 294,
+    "dev_year_lost": 26
+   },
+   {
+    "epoch": 2,
+    "loss": 0.0363,
+    "s": 54,
+    "dev_exact": 0.86175,
+    "dev_sep_swapped": 219,
+    "dev_year_lost": 25
+   },
+   {
+    "epoch": 3,
+    "loss": 0.027,
+    "s": 54,
+    "dev_exact": 0.85775,
+    "dev_sep_swapped": 246,
+    "dev_year_lost": 17
+   },
+   {
+    "epoch": 4,
+    "loss": 0.0223,
+    "s": 58,
+    "dev_exact": 0.856,
+    "dev_sep_swapped": 230,
+    "dev_year_lost": 15
+   },
+   {
+    "epoch": 5,
+    "loss": 0.0173,
+    "s": 53,
+    "dev_exact": 0.846,
+    "dev_sep_swapped": 253,
+    "dev_year_lost": 22
+   },
+   {
+    "epoch": 6,
+    "loss": 0.0143,
+    "s": 56,
+    "dev_exact": 0.854,
+    "dev_sep_swapped": 226,
+    "dev_year_lost": 18
+   },
+   {
+    "epoch": 7,
+    "loss": 0.0113,
+    "s": 90,
+    "dev_exact": 0.85875,
+    "dev_sep_swapped": 258,
+    "dev_year_lost": 16
+   },
+   {
+    "epoch": 8,
+    "loss": 0.0086,
+    "s": 116,
+    "dev_exact": 0.86225,
+    "dev_sep_swapped": 260,
+    "dev_year_lost": 12
+   },
+   {
+    "epoch": 9,
+    "loss": 0.0067,
+    "s": 93,
+    "dev_exact": 0.8535,
+    "dev_sep_swapped": 261,
+    "dev_year_lost": 15
+   },
+   {
+    "epoch": 10,
+    "loss": 0.0048,
+    "s": 64,
+    "dev_exact": 0.8595,
+    "dev_sep_swapped": 282,
+    "dev_year_lost": 17
+   },
+   {
+    "epoch": 11,
+    "loss": 0.0037,
+    "s": 51,
+    "dev_exact": 0.856,
+    "dev_sep_swapped": 252,
+    "dev_year_lost": 12
+   },
+   {
+    "epoch": 12,
+    "loss": 0.0026,
+    "s": 51,
+    "dev_exact": 0.86875,
+    "dev_sep_swapped": 250,
+    "dev_year_lost": 8
+   },
+   {
+    "epoch": 13,
+    "loss": 0.0019,
+    "s": 51,
+    "dev_exact": 0.86925,
+    "dev_sep_swapped": 260,
+    "dev_year_lost": 12
+   },
+   {
+    "epoch": 14,
+    "loss": 0.0016,
+    "s": 51,
+    "dev_exact": 0.8655,
+    "dev_sep_swapped": 265,
+    "dev_year_lost": 13
+   },
+   {
+    "epoch": 15,
+    "loss": 0.0014,
+    "s": 54,
+    "dev_exact": 0.866,
+    "dev_sep_swapped": 265,
+    "dev_year_lost": 13
+   },
+   {
+    "epoch": 16,
+    "loss": 0.0013,
+    "s": 52,
+    "dev_exact": 0.8675,
+    "dev_sep_swapped": 262,
+    "dev_year_lost": 13
+   }
+  ],
+  "best_indic_sel4_exact": 0.86925,
+  "exported_epoch": 13
+ },
+ "criteria_indic_devf_v4": {
+  "1_separator_swap_le_0.5pct": {
+   "v1": "1069/4106",
+   "v3": "1212/4106",
+   "v4": "1143/4106",
+   "v4_rate": 0.27837,
+   "v4_cp95_upper": 0.29011,
+   "result": "FAIL"
+  },
+  "2_year_digit_lost_le_0.5pct_corrected": {
+   "v1": "188/1411",
+   "v3": "18/1411",
+   "v4": "2/1411",
+   "v4_rate": 0.00142,
+   "v4_cp95_upper": 0.00446,
+   "old_rule": {
+    "v1": 252,
+    "v3": 21,
+    "v4": 4
+   },
+   "first_digit_dropped": {
+    "v1": 135,
+    "v3": 1,
+    "v4": 0
+   },
+   "result": "PASS"
+  },
+  "3_family_exact_not_lower_than_v1": {
+   "families": {
+    "date": {
+     "v1": 0.29412,
+     "v4": 0.97519,
+     "not_lower": true
+    },
+    "decimal": {
+     "v1": 0.14914,
+     "v4": 0.40342,
+     "not_lower": true
+    },
+    "grouped": {
+     "v1": 0.1328,
+     "v4": 0.56288,
+     "not_lower": true
+    },
+    "other": {
+     "v1": 0.27604,
+     "v4": 0.9375,
+     "not_lower": true
+    }
+   },
+   "result": "PASS"
+  }
+ },
+ "report_indic_devf_same_rules": {
+  "1_separator_swap_le_0.5pct": {
+   "v1": "329/4010",
+   "v3": "67/4010",
+   "v4": "55/4010",
+   "v4_rate": 0.01372,
+   "v4_cp95_upper": 0.01714,
+   "result": "FAIL"
+  },
+  "2_year_digit_lost_le_0.5pct_corrected": {
+   "v1": "134/1453",
+   "v3": "35/1453",
+   "v4": "14/1453",
+   "v4_rate": 0.00964,
+   "v4_cp95_upper": 0.01502,
+   "old_rule": {
+    "v1": 259,
+    "v3": 48,
+    "v4": 30
+   },
+   "first_digit_dropped": {
+    "v1": 26,
+    "v3": 2,
+    "v4": 1
+   },
+   "result": "FAIL"
+  },
+  "3_family_exact_not_lower_than_v1": {
+   "families": {
+    "date": {
+     "v1": 0.27736,
+     "v4": 0.80867,
+     "not_lower": true
+    },
+    "decimal": {
+     "v1": 0.13947,
+     "v4": 0.77368,
+     "not_lower": true
+    },
+    "grouped": {
+     "v1": 0.16981,
+     "v4": 0.83478,
+     "not_lower": true
+    },
+    "other": {
+     "v1": 0.22816,
+     "v4": 0.81068,
+     "not_lower": true
+    }
+   },
+   "result": "PASS"
+  }
+ },
+ "verdict": "NOT ELIGIBLE on indic_devf_v4: v1 stays the app's IndicA reader (1_separator_swap_le_0.5pct failed)",
+ "note_separators_devf_v4": {
+  "v4_swaps_by_font_thousands_to_decimal_and_reverse": {
+   "Alyamama-400": [
+    115,
+    59
+   ],
+   "Alyamama-700": [
+    116,
+    40
+   ],
+   "Alyamama-900": [
+    171,
+    15
+   ],
+   "Firjar-400": [
+    49,
+    82
+   ],
+   "Firjar-700": [
+    84,
+    102
+   ],
+   "Firjar-800": [
+    96,
+    84
+   ],
+   "GoogleSans-400": [
+    1,
+    24
+   ],
+   "GoogleSans-700": [
+    0,
+    19
+   ],
+   "Parastoo-400": [
+    50,
+    2
+   ],
+   "Parastoo-700": [
+    32,
+    2
+   ]
+  },
+  "reading": "Alyamama and Firjar draw both separators small at the baseline (Latin comma vs Latin period: U+066C 0.79-0.88..1.15-1.24 of the digit band, U+066B 0.80-0.88..1.00-1.02; IoU 0.48-0.61). At 32 px the difference is 1-2 px, and v4 swaps in both directions (about half of their separators); v1 (1069 swaps) and v3 (1212) do no better. GoogleSans (U+066C mid-height, IoU 0) and Parastoo swap 19-52 per font."
+ }
+}
