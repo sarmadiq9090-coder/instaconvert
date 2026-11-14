@@ -1,4 +1,5 @@
-# Score deployed-harness runs for the ink checks (`agr_ink_unread` = C, `agr_zero_fragment` = D).
+# Score deployed-harness runs for the new agreement flags (`agr_ink_unread` = C,
+# `agr_zero_fragment` = D, `agr_leading_zero` = F).
 #
 # usage: python -I bench/blank_cells/score.py LABELS RUN.jsonl [RUN2.jsonl ...]
 # Runs come from ic-train's bench/train/deployed-harness with deployed-harness.patch applied (built
@@ -16,7 +17,7 @@
 import collections, json, re, sys
 from decimal import Decimal, InvalidOperation
 
-NEW = {"agr_ink_unread": "C", "agr_zero_fragment": "D"}
+NEW = {"agr_ink_unread": "C", "agr_zero_fragment": "D", "agr_leading_zero": "F"}
 # Row flags that only exist because the one-cell document's row is that one cell: a blank cell in a
 # real table sits in a row with other text, so `cmp_blank_row` would not be raised there.
 ONE_CELL = {"cmp_blank_row"}

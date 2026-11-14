@@ -4,18 +4,22 @@
 //! An online reader is not one of the two: `checks/online` compares it and names it. An online
 //! reading that agrees still counts as the second read.
 //!
-//! Two OCR cases that are still not a reading, both only where the pipeline recorded the cell's
-//! ink (`Cell::ink`; INDIC_APP_V5 silent-cell diagnosis, D-064):
+//! OCR cases that are still not a reading (INDIC_APP_V5 silent-cell diagnosis, D-064). The first
+//! two only where the pipeline recorded the cell's ink (`Cell::ink`):
 //! - `agr_ink_unread`: the cell shows ink, yet every reader returned nothing. Without this flag an
 //!   inked debit, date or serial would be taken for a blank cell.
 //! - `agr_zero_fragment`: an amount read as 0 (all zeros) or as one lone digit, whose ink is wider
 //!   than such a reading can be: the readers kept a fragment of a degraded number. A real "0" in a
 //!   narrow cell, and a zero printed with its decimals ("0.000"), stay quiet.
+//! - `agr_leading_zero`: an accepted amount read with a zero that its value ignores («٠٨٠٨»,
+//!   "0558.549"). Statements do not print amounts that way: the zero is a misread mark, often a lost
+//!   minus ("-3808" read «٠٨٠٨» loses the sign). A single zero before the decimal mark («٠٫٥٠٠»,
+//!   "0.50") is how amounts under one are written and stays quiet; serials and dates are not amounts.
 
 use linkme::distributed_slice;
 use model::walk::cells_with;
 use model::{CHECKS, Check, Document, Flag, Reason, Role, Shape};
-use numparse::{CurrencyRules, digit_value, parse_amount};
+use numparse::{CurrencyRules, digit_value, is_bidi_mark, parse_amount};
 
 pub struct Agreement;
 
@@ -44,6 +48,11 @@ static REASONS: &[Reason] = &[
         key: "agr_zero_fragment",
         ar: "قُرئ المبلغ «{a}»، لكن الحبر في الخلية أعرض من ذلك بكثير؛ قد يكون جزءًا من رقم أطول، فقارنه بالأصل",
         en: "The amount was read as “{a}”, but the ink in the cell is much wider than that; it may be part of a longer number, so compare it with the original",
+    },
+    Reason {
+        key: "agr_leading_zero",
+        ar: "قُرئ المبلغ «{a}» وفي أوله صفر لا يُكتب في المبالغ؛ قد يكون علامة سالب أو رقمًا أُسيئت قراءته، فقارنه بالأصل",
+        en: "The amount was read as “{a}”, with a leading zero that amounts are not written with; it may be a minus sign or a misread digit, so compare it with the original",
     },
 ];
 
@@ -91,6 +100,15 @@ fn zero_fragment(raw: &str, ink: [u32; 4], rules: CurrencyRules) -> bool {
     }
     let room = if printed_zero(raw) { raw.trim().chars().count() as f32 + 1.0 } else { 2.0 };
     ink_glyphs(ink).is_some_and(|g| g > room)
+}
+
+/// A read that starts with a zero its value ignores: a zero followed by another digit before any
+/// separator (after spaces, direction marks and a sign). «٠٫٥٠٠» and "0.50" do not.
+fn leading_zero(raw: &str) -> bool {
+    let s: Vec<char> = raw.chars().filter(|c| !c.is_whitespace() && !is_bidi_mark(*c)).collect();
+    let s = s.iter().position(|c| !matches!(c, '-' | '\u{2212}' | '+' | '(')).map_or(&s[..0], |i| &s[i..]);
+    let zero = |c: &char| digit_value(*c).is_some_and(|(v, _)| v == 0);
+    s.len() >= 2 && zero(&s[0]) && digit_value(s[1]).is_some()
 }
 
 /// Digits only, as ASCII (so "١٢٣" and "123" agree; separators are ignored).
@@ -158,12 +176,22 @@ impl Check for Agreement {
                 out.push(fl);
                 continue;
             }
-            // Agreed, or one read accepted alone: the reading can still be a fragment.
-            let fragment = || v.column.role.is_money() && v.cell.fix.is_none() && v.cell.ink.is_some_and(|ink| zero_fragment(&v.cell.raw, ink, rules));
-            if reads.len() >= 2 || online_reads.iter().any(|r| same(v.column.role, &first.raw, &r.raw, rules)) {
-                if fragment() {
+            // Agreed, or one read accepted alone: the reading can still be a fragment of a degraded
+            // amount, or carry a zero no amount is printed with. One flag says it: a zero value
+            // (all zeros) is the fragment's.
+            let money = v.column.role.is_money() && v.cell.fix.is_none();
+            let fragment = money && v.cell.ink.is_some_and(|ink| zero_fragment(&v.cell.raw, ink, rules));
+            let nonzero = parse_amount(&v.cell.raw, rules).is_ok_and(|a| !a.money.is_zero());
+            let zero_led = if money && !fragment && nonzero { reads.iter().find(|r| leading_zero(&r.raw)) } else { None };
+            let accepted_flag = |out: &mut Vec<Flag>| {
+                if fragment {
                     out.push(f("agr_zero_fragment").arg("a", &v.cell.raw).warn());
+                } else if let Some(r) = zero_led {
+                    out.push(f("agr_leading_zero").arg("a", &r.raw).warn());
                 }
+            };
+            if reads.len() >= 2 || online_reads.iter().any(|r| same(v.column.role, &first.raw, &r.raw, rules)) {
+                accepted_flag(&mut out);
                 continue;
             }
             let needs_two = v.column.role.is_money() && v.table.shape != Shape::Balance;
@@ -171,8 +199,8 @@ impl Check for Agreement {
                 out.push(f("agr_single").arg("a", &first.raw));
             } else if first.p_min < TAU {
                 out.push(f("agr_low_conf").arg("a", &first.raw));
-            } else if fragment() {
-                out.push(f("agr_zero_fragment").arg("a", &v.cell.raw).warn());
+            } else {
+                accepted_flag(&mut out);
             }
         }
         // Ink that no reader read: every OCR read empty, or no read at all (the readers failed).
@@ -324,6 +352,46 @@ mod tests {
         t.rows[0].cells[0].ink = Some(ink_of("8,751", 31.0));
         t.rows[0].cells[0].fix = Some(user_fix());
         assert!(Agreement.run(&doc(vec![t])).is_empty());
+    }
+
+    /// The leading-zero reads the diagnosis and sel4 found: -3808 read «٠٨٠٨» / «٨٠٨» (the minus
+    /// read as a zero, the sign lost), 558,549 read «٠٥٥٨٫٥٤٩» / «٥٥٨٫٥٤٩», 542,250 read
+    /// «٠٥٤٢٫٢٥٠» / «٥٤٢٫٢٥٠».
+    #[test]
+    fn a_zero_the_value_ignores_is_flagged() {
+        let wide = Some(ink_of("-3808", 30.0));
+        for (a, b) in [("٠٨٠٨", "٨٠٨"), ("٠٥٥٨٫٥٤٩", "٥٥٨٫٥٤٩"), ("٠٥٤٢٫٢٥٠", "٥٤٢٫٢٥٠"), ("0808", "0808"), ("-٠٨٠٨", "-٨٠٨")]
+        {
+            assert_eq!(one_cell(Role::Amount, a, b, wide), vec!["agr_leading_zero"], "{a} / {b}");
+            assert_eq!(one_cell(Role::Debit, a, b, None), vec!["agr_leading_zero"], "{a} / {b}, no ink recorded");
+        }
+        // Only the second reader shows the zero: the cell's text is clean, the reading is not.
+        assert_eq!(one_cell(Role::Credit, "٨٠٨", "٠٨٠٨", None), vec!["agr_leading_zero"]);
+        let mut t = table("t0", Shape::Balance, &[("d", Role::Debit)], &[&["٠٨٠٨"]]);
+        t.rows[0].cells[0].reads = vec![rd("indic-crnn@v1", "٠٨٠٨", 0.95)];
+        let f: Vec<_> = Agreement.run(&doc(vec![t])).into_iter().map(|f| (f.reason, f.severity, f.args["a"].clone())).collect();
+        assert_eq!(f, vec![("agr_leading_zero".to_string(), model::Severity::Warn, "٠٨٠٨".to_string())], "one read accepted alone");
+    }
+
+    #[test]
+    fn amounts_under_one_serials_dates_and_decided_cells_keep_their_zero() {
+        for r in ["٠٫٥٠٠", "٠٬٥٠٠", "0.50", "-0.25", "٠٫٠٥", "٨٠٨", "1,008", "10.05"] {
+            assert!(one_cell(Role::Amount, r, r, None).is_empty(), "{r}");
+        }
+        assert!(one_cell(Role::Serial, "٠٠١٢٣", "٠٠١٢٣", None).is_empty(), "serial");
+        assert!(one_cell(Role::Date, "٠٥/٠٣/٢٠٢٤", "٠٥/٠٣/٢٠٢٤", None).is_empty(), "date");
+        // A zero value is the fragment rule's, never both.
+        assert_eq!(one_cell(Role::Amount, "٠٠", "-٠٠", Some(ink_of("9,217", 28.0))), vec!["agr_zero_fragment"]);
+        assert!(one_cell(Role::Amount, "٠٠", "٠٠", None).is_empty(), "zeros only, no ink: nothing to say");
+        let mut t = table("t0", Shape::Balance, &[("d", Role::Debit)], &[&["٠٨٠٨"]]);
+        t.rows[0].cells[0].reads = vec![rd("indic-crnn@v1", "٠٨٠٨", 0.9), rd("indic-knn@v1", "٨٠٨", 0.8)];
+        t.rows[0].cells[0].fix = Some(user_fix());
+        assert!(Agreement.run(&doc(vec![t])).is_empty(), "decided");
+        let mut t = table("t0", Shape::Balance, &[("d", Role::Debit)], &[&["0808"]]);
+        t.rows[0].cells[0].reads = vec![rd("text-layer", "0808", 1.0)];
+        assert!(Agreement.run(&doc(vec![t])).is_empty(), "text layer");
+        // Readers that disagree are already flagged once.
+        assert_eq!(one_cell(Role::Amount, "٠٨٠٨", "٣٨٠٨", None), vec!["agr_disagree"]);
     }
 
     #[test]
