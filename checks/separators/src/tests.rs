@@ -41,8 +41,13 @@ fn with_details(rows: &[[&str; 2]]) -> Table {
     typed(table("t0", Shape::NoTotal, &[("details", Role::Details), ("amount", Role::Amount)], &rr))
 }
 
-/// (reason, cell, suggestion) of every flag of `separators` and `sep_hard_pair`.
+/// (reason, cell, suggestion) of every flag.
 fn run(t: Table) -> Vec<(String, String, Option<String>)> {
+    Separators.run(&doc(vec![t])).into_iter().map(|f| (f.reason, f.cell.unwrap_or_default(), f.suggestion)).collect()
+}
+
+/// (reason, cell, suggestion) of every flag of `separators` and `sep_hard_pair`.
+fn run_both(t: Table) -> Vec<(String, String, Option<String>)> {
     let d = doc(vec![t]);
     Separators.run(&d).into_iter().chain(SepHardPair.run(&d)).map(|f| (f.reason, f.cell.unwrap_or_default(), f.suggestion)).collect()
 }
@@ -245,7 +250,7 @@ fn hard_pair_fires_when_nothing_settles_the_mark() {
 fn hard_pair_quiet_when_the_column_settles_it() {
     // A fils column (3 decimals, from amounts that read one way only): «٫» is the decimal mark.
     let t = amounts(Some("KWD"), &["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "١٫٢٣٤", "٧٬٨٠٠٫٠٠٠"]);
-    assert!(run(t).is_empty());
+    assert!(run_both(t).is_empty());
     // Whole grouped dinars: «٬» groups thousands.
     let t = amounts(Some("IQD"), &["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
     assert!(hard_pairs(t).is_empty());
@@ -254,38 +259,46 @@ fn hard_pair_quiet_when_the_column_settles_it() {
     assert!(hard_pairs(t).is_empty());
     // The column settles it the other way: `column_forms` names the cell, and only once.
     let t = amounts(Some("KWD"), &["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "١٬٢٣٤", "٧٬٨٠٠٫٠٠٠"]);
-    assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "١٫٢٣٤"));
-    // Other hard pairs count, as for `column_forms`: two grouped whole amounts say «٬», and a
-    // lone «٫» among them is the question (too few cells for `sep_decimal_for_group`). Two
-    // amounts that disagree settle nothing.
-    assert!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧"])).is_empty());
-    assert_eq!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٫١٠٧"])), vec![hp("r2", "amount", "٣٬١٠٧")]);
+    assert_eq!(run_both(t), one("sep_group_for_decimal", "r2", "amount", "١٫٢٣٤"));
+    // Hard pairs are no evidence for each other (the swap is the font's, so they are wrong
+    // together): a column of them alone settles nothing, agreeing or not.
+    assert_eq!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧"])).len(), 3);
+    assert_eq!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٫١٠٧"])).len(), 3);
     assert_eq!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٣٫١٠٧"])).len(), 2);
+    // Sub-dinar fils («٠٫٥٠٠») read one way only, so they are independent evidence.
+    assert!(hard_pairs(amounts(Some("KWD"), &["٠٫٢٥٠", "٠٫٧٥٠"])).is_empty());
+    assert!(hard_pairs(amounts(Some("KWD"), &["٠٫٢٥٠", "١٫٢٣٤", "٠٫٧٥٠"])).is_empty());
 }
 
 #[test]
 fn hard_pair_quiet_when_the_total_or_balance_settles_it() {
-    let t = totals_table(&["١٬٢٣٤", "٥٠٠"], "١٬٧٣٤");
+    let t = totals_table(&["١٬٢٣٤", "٥٠٠٫٥٠"], "١٬٧٣٤٫٥٠");
     assert!(hard_pairs(t).is_empty());
+    // A printed total that is a hard pair itself is no anchor: the same swap can hit it.
+    assert_eq!(hard_pairs(totals_table(&["١٬٢٣٤", "٥٠٠"], "١٬٧٣٤")).len(), 1);
     // The total adds up only the other way: the totals part names the cell, once.
-    let t = totals_table(&["١٫٢٣٤", "٥٠٠"], "١٬٧٣٤");
-    let f = run(t);
+    let t = totals_table(&["١٫٢٣٤", "٥٠٠٫٥٠"], "١٬٧٣٤٫٥٠");
+    let f = run_both(t);
     assert_eq!(f.iter().filter(|f| f.1 == "t0/r0/amount").count(), 1, "{f:?}");
     assert!(f.iter().all(|f| f.0 != "sep_hard_pair"), "{f:?}");
     // A total that does not add up either way settles nothing.
-    assert_eq!(hard_pairs(totals_table(&["١٬٢٣٤", "٥٠٠"], "٩٬٩٩٩")), vec![hp("r0", "amount", "١٫٢٣٤")]);
+    assert_eq!(hard_pairs(totals_table(&["١٬٢٣٤", "٥٠٠٫٥٠"], "٩٬٩٩٩٫٠٠")), vec![hp("r0", "amount", "١٫٢٣٤")]);
 
     // A debit of ١٬٢٣٤ that the running balance steps through.
     let rows: &[&[&str]] = &[&["١٬٢٣٤", "", "٨٬٧٦٦٫٠٠"], &["", "٥٠٠٫٠٠", "٩٬٢٦٦٫٠٠"]];
     assert!(hard_pairs(balance_table(rows, "١٠٬٠٠٠٫٠٠")).is_empty());
     // The same balance with a debit read ١٫٢٣٤: the balance part names it, once.
     let rows: &[&[&str]] = &[&["١٫٢٣٤", "", "٨٬٧٦٦٫٠٠"], &["", "٥٠٠٫٠٠", "٩٬٢٦٦٫٠٠"]];
-    let f = run(balance_table(rows, "١٠٬٠٠٠٫٠٠"));
+    let f = run_both(balance_table(rows, "١٠٬٠٠٠٫٠٠"));
     assert!(f.iter().any(|f| f.1 == "t0/r0/dr" && f.0.starts_with("sep_balance")), "{f:?}");
     assert!(f.iter().all(|f| f.0 != "sep_hard_pair"), "{f:?}");
     // A balance that is broken there for another reason settles nothing.
     let rows: &[&[&str]] = &[&["١٬٢٣٤", "", "٨٬٠٠٠٫٠٠"], &["", "٥٠٠٫٠٠", "٨٬٥٠٠٫٠٠"]];
     assert!(hard_pairs(balance_table(rows, "١٠٬٠٠٠٫٠٠")).contains(&hp("r0", "dr", "١٫٢٣٤")));
+    // Balances that are hard pairs themselves are no anchor: fils swapped alike everywhere
+    // (truth ١٠٫٠٠٠ − ١٫٢٣٤ = ٨٫٧٦٦) still step through.
+    let f = hard_pairs(balance_table(&[&["١٬٢٣٤", "", "٨٬٧٦٦"]], "١٠٬٠٠٠"));
+    assert!(f.contains(&hp("r0", "dr", "١٫٢٣٤")) && f.contains(&hp("r0", "bal", "٨٫٧٦٦")), "{f:?}");
 }
 
 #[test]
@@ -355,7 +368,7 @@ fn hard_pair_indic_regression_by_currency() {
     for (cur, col) in [("IQD", iqd), ("USD", usd), ("KWD", kwd)] {
         for raw in ["١٬٢٣٤", "١٫٢٣٤"] {
             let vals = [col[0], col[1], raw, col[2]];
-            let f = run(amounts(Some(cur), &vals));
+            let f = run_both(amounts(Some(cur), &vals));
             let on: Vec<_> = f.iter().filter(|f| f.1 == "t0/r2/amount").collect();
             let fits = matches!((cur, raw), ("KWD", "١٫٢٣٤") | ("IQD" | "USD", "١٬٢٣٤"));
             assert_eq!(on.len(), usize::from(!fits), "{cur} {raw}: {f:?}");
@@ -391,4 +404,68 @@ fn hard_pair_fires_in_a_one_cell_document() {
         // Raw and value as they were.
         assert_eq!((d.tables[0].rows[0].cells[0].raw.as_str(), &d.tables[0].rows[0].cells[0].value), (raw, &None));
     }
+}
+
+/// Both readers agree on every cell at p = 0.999, as a font-driven swap reads.
+fn agreed(mut t: Table) -> Table {
+    for r in &mut t.rows {
+        for c in &mut r.cells {
+            let raw = c.raw.clone();
+            c.reads = vec![rd("indic-crnn@v1", &raw, 0.999, &[]), rd("indic-knn@v1", &raw, 0.999, &[])];
+        }
+    }
+    t
+}
+
+/// Every wrong cell (row, printed truth) has an open flag from the linked checks, and where a
+/// flag there suggests a value, one of them suggests the truth.
+fn every_wrong_cell_flagged(t: Table, col: &str, wrong: &[(&str, &str)]) {
+    let d = doc(vec![agreed(t)]);
+    let all: Vec<Flag> = model::CHECKS.iter().flat_map(|c| c.run(&d)).collect();
+    for (row, truth) in wrong {
+        let cell = format!("t0/{row}/{col}");
+        let on: Vec<&Flag> = all.iter().filter(|f| f.cell.as_deref() == Some(cell.as_str()) && f.is_open()).collect();
+        assert!(!on.is_empty(), "{cell} (truth {truth}) is silent: {all:?}");
+        let s: Vec<&str> = on.iter().filter_map(|f| f.suggestion.as_deref()).collect();
+        assert!(s.is_empty() || s.contains(truth), "{cell}: suggestions {s:?}, truth {truth}");
+    }
+}
+
+/// The council's cases (B1): a swap shared by most of a column, or by the total, is not
+/// settled by the swapped cells themselves.
+#[test]
+fn hard_pair_swapped_alike_across_the_column_is_flagged() {
+    // A: fils «١٢٫٥٠٠, ٧٫٢٥٠, ٣٫١٠٧», all read «٬».
+    let t = amounts(None, &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠"), ("r2", "٣٫١٠٧")]);
+    // B: whole «١٢٬٥٠٠, ٧٬٢٥٠, ٣٬١٠٧, ٤٠٬٠٠٠», all read «٫».
+    let t = amounts(None, &["١٢٫٥٠٠", "٧٫٢٥٠", "٣٫١٠٧", "٤٠٫٠٠٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٬٥٠٠"), ("r1", "٧٬٢٥٠"), ("r2", "٣٬١٠٧"), ("r3", "٤٠٬٠٠٠")]);
+    // C: a fils column, 3 of 5 swapped.
+    let t = amounts(None, &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧", "٤٫٠٠٠", "٩٫٧٥٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠"), ("r2", "٣٫١٠٧")]);
+    // The same in a KWD column: `column_forms` names the three, with the truth.
+    let t = amounts(Some("KWD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧", "٤٫٠٠٠", "٩٫٧٥٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠"), ("r2", "٣٫١٠٧")]);
+    // D: a whole column, 3 of 5 swapped to «٫».
+    let t = amounts(None, &["١٢٫٥٠٠", "٧٫٢٥٠", "٣٫١٠٧", "٤٠٬٠٠٠", "٩٬٧٥٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٬٥٠٠"), ("r1", "٧٬٢٥٠"), ("r2", "٣٬١٠٧")]);
+    // E: fils items «١٢٫٥٠٠, ٧٫٥٠٠» and total «٢٠٫٠٠٠», all swapped: the total adds up.
+    let t = totals_table(&["١٢٬٥٠٠", "٧٬٥٠٠"], "٢٠٬٠٠٠");
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٥٠٠")]);
+}
+
+/// The text-layer skip follows the value's source, `reads[0]`, not the other reads.
+#[test]
+fn hard_pair_text_layer_skip_follows_the_value_source() {
+    let mut t = amounts(Some("KWD"), &["١٬٢٣٤"]);
+    // A text-layer value with an OCR second read appended: still the text layer's value.
+    t.rows[0].cells[0].reads = vec![rd("text-layer", "١٬٢٣٤", 1.0, &[]), rd("indic-crnn@v1", "١٬٢٣٤", 0.999, &[])];
+    assert!(hard_pairs(t.clone()).is_empty());
+    // Ink with no text in the layer is read by OCR.
+    t.rows[0].cells[0].reads = vec![rd("text-layer-ink", "", 1.0, &[]), rd("indic-crnn@v1", "١٬٢٣٤", 0.999, &[])];
+    assert_eq!(hard_pairs(t.clone()).len(), 1);
+    // An OCR value with a text-layer read after it is OCR's.
+    t.rows[0].cells[0].reads = vec![rd("indic-crnn@v1", "١٬٢٣٤", 0.999, &[]), rd("text-layer", "١٬٢٣٤", 1.0, &[])];
+    assert_eq!(hard_pairs(t).len(), 1);
 }
