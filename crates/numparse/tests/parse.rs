@@ -15,7 +15,47 @@ fn shared_normalize_vectors() {
         }
         n += 1;
     }
-    assert_eq!(n, 70);
+    assert_eq!(n, 130);
+    assert_eq!(golden(&v).len(), 107, "every InstaWords golden case");
+}
+
+/// The InstaWords golden cases: (id, input, cleaned, unit).
+fn golden(v: &serde_json::Value) -> Vec<(&str, &str, &str, &str)> {
+    v["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["src"] == "instawords golden")
+        .map(|c| (c["id"].as_str().unwrap(), c["input"].as_str().unwrap(), c["cleaned"].as_str().unwrap(), c["unit"].as_str().unwrap()))
+        .collect()
+}
+
+/// Every golden input read as an amount gives exactly its cleaned value, never rounded to the
+/// currency: a fraction finer than the currency has (InstaWords rounds "0.999" SAR to one riyal)
+/// is kept whole and flagged. IQD has 3 fils digits (ISO 4217), so "1500.125" IQD is clean.
+#[test]
+fn golden_inputs_as_amounts() {
+    let v: serde_json::Value = serde_json::from_str(include_str!("normalize-vectors.json")).unwrap();
+    let mut flagged = Vec::new();
+    for (id, input, cleaned, unit) in golden(&v) {
+        // Units that are not a currency code (riyal, lira, none, litre…) carry no decimals rule.
+        let code = if unit.len() == 3 && unit.chars().all(|c| c.is_ascii_uppercase()) { unit } else { "ANY" };
+        let rules = CurrencyRules::for_code(Some(code));
+        let a = parse_amount(input, rules).unwrap_or_else(|e| panic!("{id} {input:?}: {e:?}"));
+        let (int, frac) = cleaned.split_once('.').unwrap_or((cleaned, ""));
+        let scale = u32::from(a.money.scale);
+        assert!(frac.len() as u32 <= scale, "{id} {input:?}: scale {scale} loses digits of {cleaned}");
+        let want: i128 = format!("{int}{frac:0<w$}", w = scale as usize).parse().unwrap();
+        assert_eq!(a.money.minor, want, "{id} {input:?} ({unit}) must read as {cleaned}");
+        let finer = frac.len() > usize::from(rules.decimals);
+        let expect: Vec<Issue> = if finer { vec![Issue::TooManyDecimals] } else { vec![] };
+        assert_eq!(a.issues, expect, "{id} {input:?} ({unit}, {} decimals)", rules.decimals);
+        if finer {
+            flagged.push(id);
+        }
+    }
+    // InstaWords rounds these to the currency; here they are flagged.
+    assert_eq!(flagged, ["G41", "G42", "G65", "G66", "G95"]);
 }
 
 fn amt(s: &str, dec: u8) -> Result<Amount, AmountError> {
@@ -52,7 +92,7 @@ fn flagged_amounts() {
     assert_eq!(ok("1.234,56", 2), (Money::new(123456, 2), vec![Issue::AmbiguousSeparator]));
     assert_eq!(ok("1,5", 2).1, vec![Issue::AmbiguousSeparator, Issue::BadGrouping]);
     assert_eq!(ok("100.50", 0).1, vec![Issue::TooManyDecimals]);
-    assert_eq!(ok("100.00", 0).1, vec![], "IQD .00 is harmless");
+    assert_eq!(ok("100.00", 0).1, vec![], ".00 in a whole-unit currency is harmless");
 }
 
 #[test]

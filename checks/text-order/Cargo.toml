@@ -3,7 +3,8 @@ name = "check-text-order"
 description = "Text-layer order: low order score, reversed digits, visual-order Arabic, presentation forms"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

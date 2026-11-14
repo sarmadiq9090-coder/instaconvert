@@ -1,0 +1,16 @@
+[package]
+name = "check-separators"
+description = "Separator misreads every reader makes alike: ٫ read as ٬, '.' read as 0, lost decimal points, totals off by a shift"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+check-common = { path = "../common" }
+
+[lints]
+workspace = true

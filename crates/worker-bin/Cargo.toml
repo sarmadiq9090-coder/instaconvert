@@ -3,7 +3,8 @@ name = "worker-bin"
 description = "instaconvert-worker.exe: the GUI-free sandboxed conversion process (no user32/gdi32/WebView2 in the exe)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "instaconvert-worker"
@@ -28,10 +29,13 @@ check-letter = { path = "../../checks/letter" }
 check-numbers = { path = "../../checks/numbers" }
 check-online = { path = "../../checks/online" }
 check-outliers = { path = "../../checks/outliers" }
+check-separators = { path = "../../checks/separators" }
 check-serials = { path = "../../checks/serials" }
 check-subtotals = { path = "../../checks/subtotals" }
 check-templates = { path = "../../checks/templates" }
 check-text-order = { path = "../../checks/text-order" }
+check-text-spans = { path = "../../checks/text-spans" }
+check-total-row = { path = "../../checks/total-row" }
 check-totals = { path = "../../checks/totals" }
 check-words = { path = "../../checks/words" }
 engine-indic-digits = { path = "../../engines/indic-digits" }

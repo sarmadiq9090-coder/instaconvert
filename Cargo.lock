@@ -56,10 +56,13 @@ dependencies = [
  "check-numbers",
  "check-online",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-text-spans",
+ "check-total-row",
  "check-totals",
  "check-words",
  "engine-azure",
@@ -483,6 +486,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "check-separators"
+version = "0.1.0"
+dependencies = [
+ "check-common",
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
 name = "check-serials"
 version = "0.1.0"
 dependencies = [
@@ -517,6 +530,25 @@ dependencies = [
 
 [[package]]
 name = "check-text-order"
+version = "0.1.0"
+dependencies = [
+ "check-common",
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
+name = "check-text-spans"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "serde_json",
+]
+
+[[package]]
+name = "check-total-row"
 version = "0.1.0"
 dependencies = [
  "check-common",
@@ -991,6 +1023,21 @@ dependencies = [
  "ocr-common",
  "ort",
  "rayon",
+]
+
+[[package]]
+name = "engine-tesseract"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "engine-indic-digits",
+ "image",
+ "libloading",
+ "model",
+ "models",
+ "ocr-common",
+ "rayon",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2635,10 +2682,12 @@ dependencies = [
  "check-totals",
  "exporter-pdf-ocr",
  "image",
+ "krilla",
  "linkme",
  "model",
  "pdfium-render",
  "pipeline",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2750,10 +2799,16 @@ version = "0.1.0"
 dependencies = [
  "check-agreement",
  "check-balance",
+ "check-columns",
  "check-completeness",
  "check-dates",
+ "check-duplicates",
  "check-numbers",
+ "check-outliers",
  "check-serials",
+ "check-subtotals",
+ "check-text-spans",
+ "check-total-row",
  "check-totals",
  "engine-indic-digits",
  "engine-ppocr",
@@ -2784,6 +2839,8 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "platform"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "getrandom 0.3.4",
  "minisign-verify",
  "model",
  "serde",
@@ -3487,6 +3544,7 @@ dependencies = [
  "model",
  "numparse",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -4430,10 +4488,13 @@ dependencies = [
  "check-numbers",
  "check-online",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-templates",
  "check-text-order",
+ "check-text-spans",
+ "check-total-row",
  "check-totals",
  "check-words",
  "engine-indic-digits",

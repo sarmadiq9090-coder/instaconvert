@@ -1,0 +1,81 @@
+# Synthetic text spans for the O3b text-span probe (checks/text-spans/examples/text_probe.rs).
+# Each line is a span as printed, read correctly. The probe adds each slip class to it and
+# checks what `text-spans` says. Vocabulary from the synthetic generators
+# (bench/train/synth/content.py, crates/pipeline/bench/gen_scan.py); no real documents.
+# Arabic
+تسديد فاتورة كهرباء
+رواتب الموظفين لشهر آذار
+مشتريات قرطاسية
+أجور نقل بضاعة
+صيانة مولدة المكتب
+إيجار المخزن
+عمولة مصرفية
+اشتراك إنترنت
+شراء طابعة
+تسديد قسط سيارة
+وقود مولدة
+ضيافة اجتماع
+أجور تنظيف
+تصليح مكيف
+سلفة على الراتب
+مكافأة نهاية الخدمة
+تأمين صحي
+إيداع من الفرع الرئيسي
+تحويل إلى حساب المورد
+دفعة مقدمة للمقاول
+استرداد تأمينات
+غرامة تأخير
+هاتف وبريد
+طباعة واستنساخ
+المبلغ الكلي ٣٬١٢٥٬٧٠٠٫٠٠ دينار فقط
+بلغ رصيد حسابكم ٢٥٠٬٠٠٠ دينار
+نرفق لكم فاتورة بمبلغ 1,250,000 دينار
+الفاتورة المرقمة ٤٤٧١ بتاريخ ١٢/٠٣/٢٠٢٥
+يبلغ عدد الموظفين ١٢ موظفا في الفرع الرئيسي
+شاكرين لكم حسن تعاونكم معنا
+يرجى الاطلاع واتخاذ ما يلزم بهذا الشأن
+# Mixed
+اشتراك Microsoft 365 بمبلغ 250,000 دينار
+شراء طابعة HP بسعر 175,000 دينار
+صيانة جهاز UPS عدد ٣ لشهر نيسان
+تم شراء حبر Canon وجهاز Dell Latitude للمكتب
+# English
+Electricity bill payment
+Staff salaries for March
+Office stationery
+Freight charges
+Generator maintenance
+Warehouse rent
+Bank commission
+Internet subscription
+Printer purchase
+Car loan instalment
+Fuel for generator
+Meeting hospitality
+Cleaning services
+Air conditioner repair
+Salary advance
+End of service benefit
+Health insurance
+Licence renewal fee
+Transfer from head office
+Payment to supplier
+Advance to contractor
+Refund of deposit
+Late payment penalty
+Courier and postage
+Opening balance
+Closing balance
+Brought forward
+Statement of account
+Account number
+Net amount
+Total amount due
+Unit price
+Due date
+Invoice date
+Thank you for your payment
+Payment is due by 12/03/2025 as agreed
+The balance of your account was 1,250.00 IQD
+A transfer of 3,500.00 USD was made today
+Total 2,714,250.00

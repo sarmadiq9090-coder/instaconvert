@@ -3,7 +3,8 @@ name = "platform"
 description = "Windows integration: data folder, single instance + file pipe, worker sandbox (AppContainer + Job), Store mode, signed manifests, downloads, updater, crash log, UI language"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 build = "build.rs"
 
 [features]
@@ -21,6 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 minisign-verify = "0.3.0"
+getrandom.workspace = true
+# Gzip for the opt-in statistics upload (`improve`).
+flate2.workspace = true
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = [

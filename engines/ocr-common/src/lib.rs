@@ -4,8 +4,11 @@
 //! - [`crop`]: cut a job's box out of the page (the pipeline already applied the crop rules);
 //! - [`ctc_decode`]: greedy CTC with a character mask, per-character probabilities,
 //!   `p_min` and k-best single-substitution alternatives;
-//! - [`visual_to_logical`]: recognisers emit left-to-right visual order; Arabic words are
-//!   turned into logical order the same way the text layer is (pipeline/src/text.rs).
+//! - [`bidi`]: recognisers emit left-to-right visual order; lines with Arabic are turned into
+//!   logical order by the inverse of the bidirectional algorithm, as the text layer is
+//!   (pipeline/src/text.rs), and a line whose typed text the drawing does not settle says so.
+
+pub mod bidi;
 
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -177,9 +180,10 @@ pub fn vc_runtime_paths() -> Vec<(String, Option<String>)> {
     Vec::new()
 }
 
-/// Before ONNX Runtime: the runtime DLLs from the folder the parent named, if it named one.
-fn preload_vc_runtime() {
-    let state = match std::env::var_os(VC_RUNTIME_DIR_ENV) {
+/// Before any native library that imports the VC++ runtime (ONNX Runtime, Tesseract): the
+/// runtime DLLs from the folder the parent named, if it named one. Once per process.
+pub fn preload_vc_runtime() {
+    VC_PRELOAD.get_or_init(|| match std::env::var_os(VC_RUNTIME_DIR_ENV) {
         None => "not asked".to_string(),
         #[cfg(windows)]
         Some(d) => match native::preload(std::path::Path::new(&d), &VC_RUNTIME_DLLS) {
@@ -188,8 +192,20 @@ fn preload_vc_runtime() {
         },
         #[cfg(not(windows))]
         Some(_) => "not on this OS".to_string(),
-    };
-    let _ = VC_PRELOAD.set(state);
+    });
+}
+
+/// After [`preload_vc_runtime`]: would Windows load the native library at `p`? `Err` says why
+/// not, naming the VC++ runtime DLLs that are gone (and [`vc_runtime_missing`] turns true).
+/// Always `Ok` elsewhere.
+pub fn check_native_load(p: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Err(e) = native::load_check(p, &VC_RUNTIME_DLLS) {
+        VC_RUNTIME_MISSING.store(matches!(e, LoadFailure::VcRuntime { .. }), std::sync::atomic::Ordering::Relaxed);
+        return Err(format!("{}: {e}", p.display()));
+    }
+    let _ = p;
+    Ok(())
 }
 
 /// Load the runtime once. `Err` (cached) when no library is found or it fails to load;
@@ -201,11 +217,7 @@ pub fn runtime() -> Result<&'static ort::environment::Environment, String> {
         };
         preload_vc_runtime();
         // `ort` keeps only a sentence of LoadLibrary's error: ask Windows first, the same way.
-        #[cfg(windows)]
-        if let Err(e) = native::load_check(&p, &VC_RUNTIME_DLLS) {
-            VC_RUNTIME_MISSING.store(matches!(e, LoadFailure::VcRuntime { .. }), std::sync::atomic::Ordering::Relaxed);
-            return Err(format!("{}: {e}", p.display()));
-        }
+        check_native_load(&p)?;
         let b = ort::init_from(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         // Microsoft's ONNX Runtime builds send usage telemetry (ETW) unless told not to.
         // The app is offline: nothing about the user's models or runs leaves the machine.
@@ -744,11 +756,6 @@ pub fn ctc_decode(
     Decoded { chars, p_min, drops }
 }
 
-fn is_rtl(c: char) -> bool {
-    matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
-        && !matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' | '\u{066B}' | '\u{066C}')
-}
-
 /// Any digit a reader can print.
 pub fn is_digit(c: char) -> bool {
     c.is_ascii_digit() || matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
@@ -782,62 +789,11 @@ pub fn number_tokens(s: &str) -> Vec<String> {
     out
 }
 
-/// A visual word that holds Arabic letters → logical order. The letters are reversed; digits
-/// and Latin inside the word keep their left-to-right order ("ق/4567" → "4567/ق").
-fn word_to_logical(w: &str) -> String {
-    let c: Vec<char> = w.chars().rev().collect();
-    let ltr = |x: char| is_digit(x) || x.is_ascii_alphabetic();
-    let mut out = Vec::with_capacity(c.len());
-    let mut i = 0;
-    while i < c.len() {
-        if !ltr(c[i]) {
-            out.push(c[i]);
-            i += 1;
-            continue;
-        }
-        // One separator between digits belongs to the number ("5,21" here is printed 12,5).
-        let mut j = i + 1;
-        while j < c.len() && (ltr(c[j]) || (matches!(c[j], ',' | '.' | '/' | '-' | '\u{066B}' | '\u{066C}') && c.get(j + 1).is_some_and(|n| ltr(*n)))) {
-            j += 1;
-        }
-        out.extend(c[i..j].iter().rev());
-        i = j;
-    }
-    out.into_iter().collect()
-}
-
-/// Visual (left-to-right) recogniser output → logical order. Words split on spaces; in a word
-/// with Arabic letters the letters are reversed; in a line with any Arabic letter the word
-/// order is reversed too (same rule as the text layer). Runs of non-Arabic words keep their
-/// order ("Microsoft 365"), except numbers alone side by side: a right-to-left paragraph prints
-/// those in reverse. (Printed as a left-to-right block they would read reversed here: the line
-/// guard in `pipeline::blocks` flags such lines, because the page alone cannot settle it.)
+/// Visual (left-to-right) recogniser output → logical order ([`bidi::ocr_logical`]: the inverse
+/// of the bidirectional algorithm). Use [`bidi::ocr_logical`] to also learn whether the drawn line
+/// settles the typed text.
 pub fn visual_to_logical(visual: &str) -> String {
-    let words: Vec<(bool, String)> = visual
-        .split(' ')
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let r = w.chars().any(is_rtl);
-            (r, if r { word_to_logical(w) } else { w.to_string() })
-        })
-        .collect();
-    let mut ws = words;
-    if ws.iter().any(|w| w.0) {
-        ws.reverse();
-        let mut i = 0;
-        while i < ws.len() {
-            if ws[i].0 {
-                i += 1;
-                continue;
-            }
-            let j = (i..ws.len()).find(|&k| ws[k].0).unwrap_or(ws.len());
-            if !ws[i..j].iter().all(|w| w.1.chars().all(|c| is_digit(c) || matches!(c, ',' | '.' | '/' | '-' | '\u{066B}' | '\u{066C}'))) {
-                ws[i..j].reverse();
-            }
-            i = j;
-        }
-    }
-    ws.into_iter().map(|w| w.1).collect::<Vec<_>>().join(" ")
+    bidi::ocr_logical(visual).text
 }
 
 /// Western ASCII digits and the separators a number cell may hold.

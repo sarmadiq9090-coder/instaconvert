@@ -3,7 +3,8 @@ name = "check-totals"
 description = "Printed-total check (totals_only tables) with k-best repair suggestions"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

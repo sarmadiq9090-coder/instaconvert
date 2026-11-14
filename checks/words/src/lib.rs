@@ -194,7 +194,7 @@ impl Check for Words {
         if let (Some(w), Some(tot)) = (field(doc, "words"), field(doc, "total")) {
             match field_money(tot, cur) {
                 Some(m) => out.extend(compare(field_raw(w), m, field_raw(tot), cur, field_flag("words", "", w), w.crop_ref.as_ref())),
-                // "100.50" in IQD (no decimals) does not parse cleanly: say so.
+                // "100.5055" in IQD (3 fils digits) does not parse cleanly: say so.
                 None => out.push(field_flag("words", "words_unchecked", tot).arg("raw", field_raw(tot))),
             }
         }
@@ -295,8 +295,11 @@ mod tests {
     fn unknown_currency_and_unreadable_figures_are_flagged() {
         // "rupees" used to be skipped as filler: the currency was never compared.
         assert_eq!(invoice("100", "One Hundred Rupees Only", Some("IQD")), vec!["words_currency_unknown"]);
-        // Figures the currency cannot have: the pair used to be skipped silently.
-        assert_eq!(invoice("100.50", "مائة دينار عراقي", Some("IQD")), vec!["words_unchecked"]);
+        // Figures the currency cannot have (IQD has 3 fils digits): the pair used to be skipped silently.
+        assert_eq!(invoice("100.5055", "مائة دينار عراقي", Some("IQD")), vec!["words_unchecked"]);
+        // 100.50 dinars is 100 dinars and 500 fils (ISO 4217: 3 digits): the words lost the fils.
+        assert_eq!(invoice("100.50", "مائة دينار عراقي", Some("IQD")), vec!["words_mismatch"]);
+        assert!(invoice("100.500", "مائة دينار عراقي وخمسمائة فلس", Some("IQD")).is_empty());
         let mut t = model::build::table("t0", Shape::TotalsOnly, &[("amount", Role::Amount)], &[&["1,0O0"]]);
         t.words = Some(PrintedTotal { raw: "ألف دينار".into(), minor: None, scale: 0, col: None, crop_ref: None });
         assert_eq!(Words.run(&doc(vec![t])).iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), vec!["words_unchecked"]);

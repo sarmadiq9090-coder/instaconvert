@@ -10,15 +10,28 @@ through Claude sessions, with no fixed computer.
 - Never push to the default branch. Work on `claude/<topic>`, open a PR, and let the owner merge.
 - One integrator session owns this repo. Other agents are its sub-agents (see "Parallel agents").
 - The owner has no fixed computer: never ask them to keep files, keys or tools on a PC.
-- Weekly release train (Friday 09:00 Baghdad). This app is released only when complete (owner,
-  2026-11-04); until then nothing bumps the version on main. `release.yml` publishes a GitHub
-  pre-release automatically when the workspace version in `Cargo.toml` changes on main, so bump it
-  only on release day, in the train PR.
+- **Daily release train (D-035, D-047).** Each app ships once a week on its day at 09:00 Asia/Baghdad:
+  Sat InstaFind, Sun Remember Me, Mon Lemon, Tue InstaWords, Wed InstaConvert (only when complete),
+  Thu QA, Fri rest. ALL of an app's finished, green features merge together on its day (D-032/D-034);
+  nothing is merged on other days. An app not ready on its day rolls to the same day next week; its
+  Store update ships the same day as the release. The site (fastkiwi.app) is exempt: it publishes
+  when green (D-046). A critical security fix may go early with the owner's explicit approval.
+- **One GitHub writer (D-040, core/GITHUB-SAFETY.md in the brain).** Only the manager session pushes,
+  opens PRs, comments, merges or dispatches workflows; other sessions work locally and report to the
+  manager. Serial writes >=2 s apart, <=15 per hour, <=150 per day, <=3 new PRs per repo per day, <=2
+  workflow_dispatch per repo per day, 1 rerun max. On any 403/429/abuse/CAPTCHA signal: stop all
+  writes and tell the owner.
+- **Closed source (D-051, 2026-11-09).** FastKiwi apps are proprietary (free to use; pricing
+  undecided). Don't add "open source"/MIT wording; keep third-party notices. Code published before
+  2026-11-09 stays under its MIT licence.
+- **Mirror.** `.github/workflows/mirror.yml` pushes main, tags and claude/* daily to GitLab
+  (`fastkiwi1/instaconvert`), no force, no prune; it skips until the owner adds the `GITLAB_DEPLOY_KEY` secret.
 - Things only the owner can do: repo settings, secrets, merging, money, licence rulings.
 - Don't enable features that write to third-party systems or anything security-sensitive without
   the owner's explicit approval.
-- Commit only your own files (`git add <paths>`). Commit trailer:
-  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit only your own files (`git add <paths>`).
+- Commit trailer: `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`
+  and `Claude-Session: https://claude.ai/code/session_01H59LCK6b45r38j6yGz7oef`.
 
 ## Coding discipline (shared, same in every repo)
 
@@ -93,8 +106,9 @@ page PNGs → `server` keeps it in memory → UI Review → `model::apply_decisi
 ## Rules
 
 - Strings: every user-visible string in ar and en (`cargo xtask lint` checks parity).
-- No CSV export. No SheetJS, MuPDF, Surya or AGPL code. Licences: Apache/MIT/BSD code, OFL fonts,
-  Unicode-3.0 data (`deny.toml`). Models only from ONNX/safetensors/GGUF, never pickle.
+- No CSV export. No SheetJS, MuPDF, Surya or AGPL code. InstaConvert itself is proprietary (owner, 2026-11-09; `LICENSE`).
+  Third-party licences unchanged: Apache/MIT/BSD code, OFL fonts, Unicode-3.0 data (`deny.toml`). Models only from ONNX/safetensors/GGUF, never pickle.
+  Tesseract traineddata (Apache-2.0, not pickle, sha256-pinned, parsed only in the worker) is the one exception to ONNX/safetensors/GGUF.
 - Formula guard: `write_formula` only in `exporters/xlsx/src/formulas.rs`; never `write_url`;
   no Word fields or external relationships.
 - Synthetic data only in tests and screenshots; never real financial data.

@@ -19,6 +19,14 @@ pub enum Kind {
     Onnx,
     /// The ONNX Runtime shared library, extracted from an archive (`member`).
     Runtime,
+    /// A Tesseract `.traineddata` file (tessdata_best LSTM weights, Apache-2.0), read by
+    /// `engines/tesseract` in the worker. A documented exception to "models only as ONNX /
+    /// safetensors / GGUF" (council-approved for D-053, high accuracy = local multi-reader
+    /// ensemble): the format is Tesseract's own container (an offsets table and plain
+    /// sections: text unicharset, DAWGs, LSTM weights read by fixed-layout deserialisers). It
+    /// is not pickle and runs no code, it is pinned by sha256 like every model, and only the
+    /// sandboxed worker parses it. Nothing else may use this kind.
+    TrainedData,
 }
 
 /// One pinned file.
@@ -56,6 +64,12 @@ impl Spec {
         self.os.is_none_or(|o| o == std::env::consts::OS)
     }
 }
+
+/// Names `engines/tesseract` asks for. The tessdata_best entries are in [`MANIFEST`]; the
+/// Windows `tesseract` DLL (from our own `models-v*` release) gets one once it is built.
+pub const TESSDATA_BEST_ENG: &str = "tessdata-best-eng";
+pub const TESSDATA_BEST_ARA: &str = "tessdata-best-ara";
+pub const TESSERACT_RUNTIME: &str = "tesseract-runtime";
 
 /// The manifest. Every entry is pinned to a revision and a sha256; nothing is fetched
 /// from a moving branch. (ENGINEERING.md §1, dev/ml.md (f).)
@@ -101,6 +115,36 @@ pub static MANIFEST: &[Spec] = &[
         member_sha256: None,
         os: None,
         core: true,
+    },
+    // Tesseract LSTM weights (tessdata_best 4.1.0, Apache-2.0), the high-accuracy download for
+    // engines/tesseract. Kind::TrainedData is the one exception to "models only as ONNX" (see
+    // `Kind`). The ara model prints ٠ and ١ only, no ٢-٩: Tesseract is never used for
+    // Arabic-Indic numbers. Downloads and sha256 checked 2026-11-10 (raw.githubusercontent.com).
+    Spec {
+        name: "tessdata-best-eng",
+        file: "tessdata_best_eng.traineddata",
+        url: "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/eng.traineddata",
+        sha256: "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
+        size: 15_400_601,
+        licence: "Apache-2.0",
+        kind: Kind::TrainedData,
+        member: None,
+        member_sha256: None,
+        os: None,
+        core: false,
+    },
+    Spec {
+        name: "tessdata-best-ara",
+        file: "tessdata_best_ara.traineddata",
+        url: "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/ara.traineddata",
+        sha256: "ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896",
+        size: 12_603_724,
+        licence: "Apache-2.0",
+        kind: Kind::TrainedData,
+        member: None,
+        member_sha256: None,
+        os: None,
+        core: false,
     },
     Spec {
         name: "onnxruntime",
@@ -494,8 +538,16 @@ mod tests {
             assert!(["Apache-2.0", "MIT", "BSD-3-Clause"].contains(&s.licence), "{}", s.name);
             assert!(s.size > 0);
             assert_eq!(s.member.is_some(), s.member_sha256.is_some(), "{}: an extracted member needs its own pin", s.name);
-            assert!(s.file.ends_with(".onnx") || s.kind == Kind::Runtime, "models only as ONNX: {}", s.name);
+            // Models only as ONNX; the one exception is Tesseract's own container (Kind::TrainedData).
+            match s.kind {
+                Kind::Onnx => assert!(s.file.ends_with(".onnx"), "models only as ONNX: {}", s.name),
+                Kind::TrainedData => assert!(s.file.ends_with(".traineddata") && !s.core, "{}: tessdata is a high-accuracy download", s.name),
+                Kind::Runtime => {}
+            }
         }
         assert!(core_names().contains(&"onnxruntime"));
+        for n in [TESSDATA_BEST_ENG, TESSDATA_BEST_ARA] {
+            assert_eq!(spec(n).map(|s| s.kind), Some(Kind::TrainedData), "{n}");
+        }
     }
 }

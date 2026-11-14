@@ -3,7 +3,8 @@ name = "ooxml"
 description = "Shared helpers for hand-written OOXML (docx, pptx): escaping, bidi runs, zip packages"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

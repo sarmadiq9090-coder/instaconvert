@@ -1,9 +1,11 @@
 name: CI
 
+# Private repo (D-051): Actions minutes are capped at 2,000 a month and Windows minutes count
+# double. So: no runs on branch pushes (agents verify locally first), Linux jobs on pull requests,
+# and the Windows jobs (windows, msix) only by hand or on a PR labelled `release-day`.
 on:
-  push:
-    branches: [main, "claude/**"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -25,10 +27,11 @@ jobs:
   static:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: rustfmt
       - run: cargo fmt --all --check
@@ -37,39 +40,65 @@ jobs:
       - run: cargo xtask lint
       - name: owners
         if: github.event_name == 'pull_request'
-        run: cargo xtask owners --base origin/${{ github.base_ref }}
+        # Through env, never ${{ }} in the script: a branch name is attacker-chosen text.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: cargo xtask owners --base "origin/$BASE_REF"
       # The cargo-deny action runs in its own container without our pinned toolchain.
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@v2  # TODO(pin): SHA unknown offline, see docs/ci-pins-todo.md
         with:
           tool: cargo-deny@0.18
       - run: cargo deny check licenses bans sources
       # The Explorer menu DLL is its own workspace (packaging/shell-ext): same licence rules.
       - run: cargo deny --manifest-path packaging/shell-ext/Cargo.toml check --config "$GITHUB_WORKSPACE/deny.toml" licenses bans sources
+      # THIRD-PARTY-NOTICES.txt (crates, fonts, models, PDFium) must match Cargo.lock and the repo.
+      - run: python3 packaging/make_notices.py --check
+
+  # Known vulnerabilities and yanked crates (RustSec advisory database, deny.toml [advisories]),
+  # for both workspaces. Its own job: a new advisory names itself without hiding the other checks.
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      # Same install as the static job (the cargo-deny action's container lacks our pinned toolchain).
+      - uses: taiki-e/install-action@v2  # TODO(pin): SHA unknown offline, see docs/ci-pins-todo.md
+        with:
+          tool: cargo-deny@0.18
+      - run: cargo deny check advisories
+      - run: cargo deny --manifest-path packaging/shell-ext/Cargo.toml check --config "$GITHUB_WORKSPACE/deny.toml" advisories
 
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: python3 packaging/fetch.py linux "$HOME/pdfium"
       - run: cargo clippy --workspace --all-targets
       - run: PDFIUM_DIR="$HOME/pdfium" cargo test --workspace
 
   windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'release-day')
     runs-on: windows-latest
     env:
       # minisign 0.12 (github.com/jedisct1/minisign), checksum-pinned (same as Lemon's release.yml).
       MINISIGN_WIN64_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip
       MINISIGN_WIN64_SHA256: 37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
       - run: cargo clippy --workspace --all-targets
       # Includes crates/app/tests/sandbox.rs: the real worker in its AppContainer cannot
@@ -81,6 +110,12 @@ jobs:
         run: |
           cargo clippy --manifest-path packaging/shell-ext/Cargo.toml --all-targets
           cargo test --manifest-path packaging/shell-ext/Cargo.toml
+      - name: model assets from our release (sha256-checked by fetch-models next) (job token; the repo is private)
+        shell: bash
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --pattern PP-OCRv6_rec_small.onnx --pattern arabic_PP-OCRv5_rec_mobile.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/dist-models
       - name: models (pinned, sha256-checked)
         run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
         env:
@@ -154,7 +189,7 @@ jobs:
       - name: portable folder
         shell: pwsh
         run: ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: instaconvert-portable-ci
           path: dist/*.zip
@@ -163,15 +198,24 @@ jobs:
   # The Store package: Store build (no updater) + Explorer menu DLL + the readers, packed, test-signed,
   # installed, --selftest inside the package, upgraded over itself (data kept), removed.
   msix:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'release-day')
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: python packaging/fetch.py windows "${{ runner.temp }}/pdfium"
       # In this step's environment only: inside the package nothing points at this folder,
       # so the selftest proves the readers in the package's own models folder.
+      - name: model assets from our release (sha256-checked by fetch-models next) (job token; the repo is private)
+        shell: bash
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --pattern PP-OCRv6_rec_small.onnx --pattern arabic_PP-OCRv5_rec_mobile.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTACONVERT_MODELS_DIR: ${{ github.workspace }}/msix-models
       - name: models for the package (pinned, sha256-checked)
         run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
         env:
@@ -204,7 +248,7 @@ jobs:
             Invoke-WebRequest https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx -OutFile $dep
           }
           ./packaging/msix/test-install.ps1 -Package $first -Upgrade $next -Name $env:MSIX_name -Publisher $env:MSIX_publisher -Dependency $dep
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: instaconvert-msix-ci
           path: msix-out0/
@@ -216,10 +260,12 @@ jobs:
   screenshots:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@v4  # TODO(pin): SHA unknown offline, see docs/ci-pins-todo.md
         with:
           node-version: 22
       - run: cargo build -p app -p worker-bin
@@ -233,7 +279,7 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.48.2
           npx playwright install --with-deps chromium
           node shoot.mjs "$(grep -o 'token=[0-9a-f]*' ../../serve.log | cut -d= -f2)" ../../shots "$(grep -o '?k=[0-9a-f]*' ../../serve.log | cut -d= -f2)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: screenshots
           path: shots/
@@ -245,14 +291,22 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: fonts and Python for the corpus generator
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q fonts-noto-core fonts-dejavu-core fonts-freefont-ttf fonts-liberation fonts-crosextra-carlito libfribidi0 libraqm0 python3-numpy python3-pil
           python3 -c "import numpy, PIL; from PIL import features; print('raqm', features.check('raqm'))"
+      - name: model assets from our release (sha256-checked by fetch-models next) (job token; the repo is private)
+        shell: bash
+        run: gh release download models-v1 --repo "$GITHUB_REPOSITORY" --pattern indic_crnn_v1.onnx --pattern PP-OCRv6_rec_small.onnx --pattern arabic_PP-OCRv5_rec_mobile.onnx --dir "$INSTACONVERT_MODELS_DIR" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTACONVERT_MODELS_DIR: ${{ runner.temp }}/models
       - name: models (pinned, sha256-checked)
         run: cargo run -q --release -p models --features fetch --bin fetch-models -- core
         env:
@@ -261,7 +315,7 @@ jobs:
         run: cargo xtask bench --quick
         env:
           INSTACONVERT_MODELS_DIR: ${{ runner.temp }}/models
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: accuracy-quick

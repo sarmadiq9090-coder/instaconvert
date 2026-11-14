@@ -8,7 +8,7 @@ use model::{
     Cell, CellJob, Column, CropRef, Digits, Dir, Document, Flag, Mode, Page, PrintedTotal, Read, Role, Row, RowKind, Shape, Slot, Source, SourceKind, Table,
     TextChar, TextOrder,
 };
-use numparse::{CurrencyRules, parse_amount};
+use numparse::{CurrencyRules, Sides, parse_amount, parse_amount_in};
 use rayon::prelude::*;
 
 use crate::read;
@@ -17,6 +17,11 @@ use crate::text::cell_text;
 use crate::validate::{column_dmy, parse_value, revalidate};
 
 pub(crate) static REASONS: &[model::Reason] = &[
+    model::Reason {
+        key: "pipe_cell_no_layer",
+        ar: "في هذه الخلية كتابة في الصفحة ليس لها نص في الملف (قد تكون صورة)، فبقيت فارغة؛ قارنها بالأصل",
+        en: "This cell shows writing on the page that has no text in the file (it may be a picture), so it was left empty; compare it with the original",
+    },
     model::Reason {
         key: "pipe_engine_missing",
         ar: "قارئ «{slot}» غير متوفر؛ لم تُقرأ بعض الخلايا",
@@ -115,6 +120,8 @@ struct PCell {
     bbox: [u32; 4],
     /// High accuracy: the text layer has a number here, but the page shows no ink.
     unseen: bool,
+    /// A text cell's slip at an edge, confirmed by reading it again trimmed (`spans`).
+    span: Option<crate::spans::SpanFix>,
 }
 
 struct PTable {
@@ -214,11 +221,12 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         let t = text_of(r, c);
                         if !t.is_empty() {
                             vec![Read { reader: "text-layer".into(), raw: t, p_min: 1.0, alts: vec![] }]
-                        } else if (role.is_money() || role == Role::Other) && boxes[r][c].is_some() {
+                        } else if boxes[r][c].is_some() {
                             // No text there, but the page shows ink: a number drawn as a picture.
                             // Without this the cell would look like one with nothing in it. `Other`
                             // is a column with no known header and no text at all, which is what a
-                            // whole column of such numbers looks like.
+                            // whole column of such numbers looks like. Money in the four ledger roles
+                            // is the number check's; every other cell says so itself (`no_layer_flags`).
                             vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }]
                         } else {
                             vec![]
@@ -322,10 +330,32 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         reads,
                         bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)),
                         unseen: unseen.contains(&(ri, li)),
+                        span: None,
                     }
                 })
                 .collect();
             rows.push((RowKind::Data, cells));
+        }
+        // Text cells with a slip at an edge are read again with that edge trimmed.
+        if !text_layer {
+            let t = std::time::Instant::now();
+            let todo: Vec<(usize, usize)> = rows
+                .iter()
+                .enumerate()
+                .flat_map(|(ri, (_, cells))| cells.iter().enumerate().map(move |(li, _)| (ri, li)))
+                .filter(|&(ri, li)| matches!(roles[li], Role::Details | Role::Other) && boxes[ri + first][order[li]].is_some())
+                .collect();
+            let found: Vec<((usize, usize), crate::spans::SpanFix)> = todo
+                .par_iter()
+                .filter_map(|&(ri, li)| {
+                    let c = &rows[ri].1[li];
+                    crate::spans::reread(p.i, p.dpi, &img, c.bbox, c.reads.first()?).map(|f| ((ri, li), f))
+                })
+                .collect();
+            for ((ri, li), f) in found {
+                rows[ri].1[li].span = Some(f);
+            }
+            prof(p.i, "span re-reads", t);
         }
         // Special rows: opening (first), total / carried (last).
         let label = |cells: &Vec<PCell>| -> String {
@@ -357,7 +387,9 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
             let sums_up = || -> bool {
                 let Some(ai) = amount_col else { return false };
                 let ids_empty = cells.iter().zip(&roles).filter(|(_, r)| matches!(r, Role::Serial | Role::Date)).all(|(c, _)| c.raw.trim().is_empty());
-                let parse = |s: &str| parse_amount(s, CurrencyRules { decimals: 6 }).ok().filter(|a| a.issues.is_empty()).map(|a| a.money);
+                let parse = |s: &str| {
+                    parse_amount_in(s, CurrencyRules { decimals: 6 }, Sides::column(roles[ai], false)).ok().filter(|a| a.issues.is_empty()).map(|a| a.money)
+                };
                 let Some(want) = parse(&cells[ai].raw) else { return false };
                 let mut sum = model::Money::default();
                 for (k, c) in &rows[..last] {
@@ -635,7 +667,7 @@ fn text_order_score(t: &[PTable]) -> f32 {
             for (c, role) in cells.iter().zip(&pt.roles) {
                 if role.is_money() && !c.raw.trim().is_empty() {
                     n += 1;
-                    ok += usize::from(parse_amount(&c.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.is_empty()));
+                    ok += usize::from(parse_amount_in(&c.raw, CurrencyRules { decimals: 6 }, Sides::column(*role, true)).is_ok_and(|a| a.issues.is_empty()));
                 }
             }
         }
@@ -793,6 +825,30 @@ fn col_keys(roles: &[Role]) -> Vec<String> {
             if *n == 1 { base } else { format!("{base}_{n}") }
         })
         .collect()
+}
+
+/// Cells a text layer has no text for although the page shows ink there (a picture, outlines):
+/// left empty, so each is an open question. The number check already asks about amounts, debits,
+/// credits and balances. A quantity, a unit price or a tax can change a total: an error; the rest
+/// a warning. A text column with no text at all is the number check's: ink in several cells gets
+/// one warning for the column (`num_column_unread`), one mark alone is a tick or a stamp.
+fn no_layer_flags(table: &Table) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    let unread = |c: &Cell| c.raw.trim().is_empty() && c.reads.first().is_some_and(|x| x.reader == "text-layer-ink");
+    for col in &table.columns {
+        if matches!(col.role, Role::Amount | Role::Debit | Role::Credit | Role::Balance) {
+            continue;
+        }
+        let cells: Vec<(&model::Row, &Cell)> = table.rows.iter().filter_map(|r| r.cell(&col.key).map(|c| (r, c))).collect();
+        if matches!(col.role, Role::Details | Role::Other) && cells.iter().all(|(_, c)| c.raw.trim().is_empty()) {
+            continue;
+        }
+        for (r, c) in cells.into_iter().filter(|(_, c)| unread(c)) {
+            let f = Flag::new("pipeline", "pipe_cell_no_layer").at(&model::CellRef::new(&table.id, &r.id, &c.col)).crop(c.crop_ref.as_ref());
+            flags.push(if matches!(col.role, Role::Quantity | Role::UnitPrice | Role::Tax) { f } else { f.warn() });
+        }
+    }
+    flags
 }
 
 /// What the second reads of high accuracy found. A number in a number column can change the
@@ -1051,6 +1107,11 @@ impl Collected {
                             if c.unseen {
                                 unseen.push((id.clone(), k.clone()));
                             }
+                            if let Some(f) = &c.span {
+                                let at = model::CellRef::new(&format!("t{ti}"), &id, k);
+                                let crop = CropRef { page: seg.page, bbox: c.bbox, sha256: None };
+                                flags.push(f.cell_flag(&c.raw, Some(&crop)).at(&at));
+                            }
                             Cell {
                                 col: k.clone(),
                                 raw: c.raw,
@@ -1067,8 +1128,10 @@ impl Collected {
             let columns: Vec<Column> =
                 roles.iter().zip(&keys).zip(headers).map(|((r, k), h)| Column { key: k.clone(), role: *r, cur: None, header: h }).collect();
             let total_col = roles.iter().position(|r| *r == Role::Amount).or_else(|| roles.iter().position(|r| r.is_money())).map(|i| keys[i].clone());
-            let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>| -> PrintedTotal {
-                let a = parse_amount(&raw, CurrencyRules { decimals: 6 }).ok();
+            // A printed total or opening balance is read like its column (Dr/Cr by role).
+            let role_of = |col: &Option<String>| col.as_ref().and_then(|k| keys.iter().position(|x| x == k)).and_then(|i| roles.get(i).copied());
+            let mk_total = |(raw, bbox): (String, [u32; 4]), page: u32, col: Option<String>, role: Role| -> PrintedTotal {
+                let a = parse_amount_in(&raw, CurrencyRules { decimals: 6 }, Sides::column(role, false)).ok();
                 PrintedTotal {
                     minor: a.as_ref().map(|a| a.money.minor_string()),
                     scale: a.as_ref().map_or(0, |a| a.money.scale),
@@ -1085,13 +1148,15 @@ impl Collected {
             } else {
                 Shape::NoTotal
             };
-            let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone()));
+            let total_role = role_of(&total_col).unwrap_or(Role::Amount);
+            let printed_total = printed_total.map(|(t, page)| mk_total(t, page, total_col.clone(), total_role));
             if let Some(p) = &printed_total
-                && parse_amount(&p.raw, CurrencyRules { decimals: 6 }).is_ok_and(|a| !a.issues.is_empty())
+                && parse_amount_in(&p.raw, CurrencyRules { decimals: 6 }, Sides::column(total_role, false)).is_ok_and(|a| !a.issues.is_empty())
             {
                 flags.push(Flag::new("pipeline", "pipe_total_issue").on_table(&format!("t{ti}")).arg("raw", &p.raw).crop(p.crop_ref.as_ref()));
             }
-            let opening_balance = opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned()));
+            let opening_balance =
+                opening.map(|o| mk_total(o, first_page, keys.get(roles.iter().position(|r| *r == Role::Balance).unwrap_or(0)).cloned(), Role::Balance));
             let mut table = Table {
                 id: format!("t{ti}"),
                 shape,
@@ -1127,6 +1192,7 @@ impl Collected {
                     }
                 }
             }
+            flags.extend(no_layer_flags(&table));
             if opts.mode == Mode::Accurate {
                 flags.extend(second_read_flags(&table, &unseen));
             }
@@ -1262,5 +1328,56 @@ mod orientation_tests {
         assert_eq!(better_turn(100, &[(270, 150), (90, 199), (180, 10)]), None, "not twice as sure");
         assert_eq!(better_turn(0, &[(270, 5), (90, 3), (180, 0)]), None, "too little to mean anything");
         assert_eq!(better_turn(10, &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod no_layer_tests {
+    use super::*;
+    use model::Severity;
+
+    fn cell(col: &str, raw: &str, ink: bool) -> Cell {
+        let reads = if ink { vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }] } else { vec![] };
+        Cell { col: col.into(), raw: raw.into(), value: None, crop_ref: None, reads, fix: None }
+    }
+
+    #[test]
+    fn every_pictured_cell_outside_the_ledger_money_roles_is_flagged() {
+        let roles = [
+            ("tax", Role::Tax),
+            ("unit_price", Role::UnitPrice),
+            ("amount", Role::Amount),
+            ("details", Role::Details),
+            ("other", Role::Other),
+            ("blank", Role::Other),
+        ];
+        let columns = roles.iter().map(|(k, r)| Column { key: (*k).into(), role: *r, cur: None, header: None }).collect();
+        // (tax, unit price, amount, details, other, blank): `true` = ink with no text.
+        let rows = [
+            [("", true), ("1,000", false), ("", true), ("Rent", false), ("A1", false), ("", true)],
+            [("50", false), ("", true), ("", false), ("", true), ("", true), ("", true)],
+        ];
+        let rows = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| Row {
+                id: format!("r{i}"),
+                page: 0,
+                kind: RowKind::Data,
+                cells: r.iter().zip(&roles).map(|((raw, ink), (k, _))| cell(k, raw, *ink)).collect(),
+            })
+            .collect();
+        let t = Table { id: "t0".into(), columns, rows, ..Default::default() };
+        let got: Vec<(String, Severity)> = no_layer_flags(&t).into_iter().map(|f| (f.cell.unwrap_or_default(), f.severity)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("t0/r0/tax".to_string(), Severity::Error),
+                ("t0/r1/unit_price".to_string(), Severity::Error),
+                ("t0/r1/details".to_string(), Severity::Warn),
+                ("t0/r1/other".to_string(), Severity::Warn),
+            ],
+            "amounts are the number check's; a wholly pictured text column gets its one column warning there"
+        );
     }
 }

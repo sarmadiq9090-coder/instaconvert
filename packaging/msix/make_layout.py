@@ -143,7 +143,7 @@ def main(argv=None):
     os.makedirs(lic, exist_ok=True)
     if os.path.isdir(os.path.join(args.pdfium, "licenses", "pdfium")):
         shutil.copytree(os.path.join(args.pdfium, "licenses", "pdfium"), os.path.join(lic, "pdfium"))
-    for f in ("LICENSE", "NOTICE", "NOTICES.md", "TRADEMARKS.md"):
+    for f in ("LICENSE", "NOTICE", "NOTICES.md", "THIRD-PARTY-NOTICES.txt", "TRADEMARKS.md"):
         if os.path.isfile(os.path.join(ROOT, f)):
             shutil.copyfile(os.path.join(ROOT, f), os.path.join(lic, f))
     for src, name in LICENCE_FILES:

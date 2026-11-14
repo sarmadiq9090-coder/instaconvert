@@ -13,13 +13,20 @@
 //!   readers once dropped the last zero of «٣٤١٬٠٠٠٫٠٠»): fewer = error, more = warning.
 //! - a column of money that no rule above looks at, because it was not read as money: one open
 //!   warning on the column, never one per cell (see [`unread_or_unchecked_columns`]).
+//!
+//! Characters: every amount that parses is checked against the CLDR number symbols of its locale
+//! (`numparse::number_charset`: digit system, then the column's currency, else the market's
+//! locales). A character outside them (a space inside "1 000", "'", "−", "," with ٠–٩ digits …)
+//! is a warning `num_foreign_chars` listing each one: the parser read past it, so it is never
+//! left out silently. Direction marks inside a CLDR symbol (ALM in «؜-», LRM, RLM in Sorani) are
+//! part of the number; any other mark is `num_bidi_marks`, as before.
 
 use std::collections::BTreeMap;
 
 use linkme::distributed_slice;
 use model::walk::{CellView, cells_with, display_text};
 use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
-use numparse::{AmountError, CurrencyRules, Issue, SepUse, parse_amount, separator_use};
+use numparse::{AmountError, ColumnMarks, CurrencyRules, Issue, SepUse, number_charset, parse_amount, parse_amount_in, separator_use};
 
 pub struct Numbers;
 
@@ -191,9 +198,32 @@ static REASONS: &[Reason] = &[
         key: "num_bidi_marks", ar: "أُزيلت علامات اتجاه خفية من الرقم", en: "Hidden direction marks were removed from the number"
     },
     Reason {
+        key: "num_foreign_chars",
+        ar: "في «{raw}» رموز لا تُكتب بها الأرقام في {locale}: {chars}؛ قُرئ الرقم دونها، فقارنه بالأصل",
+        en: "“{raw}” has characters that numbers in {locale} are not written with: {chars}; the number was read without them, so compare it with the original",
+    },
+    Reason {
         key: "num_unusual_sign",
-        ar: "إشارة سالبة بصيغة غير معتادة (أقواس أو - في النهاية أو Cr/Dr)",
-        en: "Negative sign in an unusual form (parentheses, trailing -, or Cr/Dr)",
+        ar: "إشارة سالبة بصيغة غير معتادة (أقواس أو - في النهاية)",
+        en: "Negative sign in an unusual form (parentheses or a trailing -)",
+    },
+    Reason {
+        key: "num_sign_conflict",
+        ar: "في الخلية إشارة سالبة وعلامة مدين/دائن معًا؛ أيهما المقصود؟",
+        en: "The cell has both a minus sign and a Dr/Cr marker; which one is meant?",
+    },
+    Reason {
+        key: "num_wrong_side",
+        ar: "علامة الطرف الآخر في هذا العمود (دائن في عمود المدين أو العكس)؛ لم تُغيَّر الإشارة",
+        en: "The other side's marker in this column (Cr under Debit, or the reverse); the sign was not changed",
+    },
+    Reason {
+        key: "num_side_unknown", ar: "علامة مدين/دائن في عمود لا معنى لها فيه", en: "A Dr/Cr marker in a column where it has no meaning"
+    },
+    Reason {
+        key: "num_unconfirmed_letter",
+        ar: "حرف مفرد بجانب الرقم قد يعني مدين أو دائن، ولا يؤكد ذلك عنوان العمود ولا بقية خلاياه",
+        en: "A single letter beside the number may mean debit or credit, but neither the header nor the other cells confirm it",
     },
     Reason { key: "num_too_many_decimals", ar: "كسور عشرية لا تستعملها هذه العملة", en: "Decimals this currency does not use" },
     Reason {
@@ -263,6 +293,21 @@ fn convention(doc: &Document, t: &Table, col: &model::Column) -> Convention {
         .unwrap_or(Convention::Assumed)
 }
 
+/// `raw` with each `sep` that sits between two digits replaced by `with` (or removed).
+fn swap_between_digits(raw: &str, sep: char, with: Option<char>) -> String {
+    let cs: Vec<char> = raw.chars().collect();
+    let digit = |c: Option<&char>| c.is_some_and(|c| numparse::digit_value(*c).is_some());
+    let mut out = String::with_capacity(raw.len());
+    for (i, &c) in cs.iter().enumerate() {
+        if c == sep && i > 0 && digit(cs.get(i - 1)) && digit(cs.get(i + 1)) {
+            out.extend(with);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
     // One info note per table when the default decided a cell that reads both ways.
     let mut assumed = false;
@@ -276,6 +321,12 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             .filter_map(|r| r.cell(&col.key).map(|c| (r, c)))
             .filter(|(_, c)| !c.raw.trim().is_empty())
             .collect();
+        // No minor unit (JPY), or one not used in practice (IQD fils): one separator before
+        // exactly three digits can only group thousands. Unless the column prints its fils in
+        // full on most rows: then the separators check reads its '.' as the decimal mark (and
+        // asks of a "3,107" among them), and this check does not contradict it.
+        let printed: Vec<u8> = cells.iter().filter_map(|(_, c)| parse_amount(c.raw.trim(), rules).ok()).map(|a| a.money.scale).collect();
+        let whole = rules.decimals == 0 || (CurrencyRules::whole_units_in_practice(col.cur.as_deref()) && !rules.minor_in_use(&printed));
         let mut scales: Vec<(usize, u8)> = Vec::new();
         for (i, (r, c)) in cells.iter().enumerate() {
             let raw = c.raw.trim();
@@ -285,14 +336,14 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
                 scales.push((i, a.money.scale));
                 continue;
             };
-            // The parser read ',' as grouping and '.' as decimal. A currency with no
-            // decimals makes "." grouping whatever the convention ("1.000" IQD ≠ 1).
+            // The parser read ',' as grouping and '.' as decimal. A currency written in
+            // whole units makes "." grouping whatever the convention ("1.000" IQD ≠ 1).
             let other_reading = match conv {
-                _ if rules.decimals == 0 && sep == '.' => true,
+                _ if whole && sep == '.' => true,
                 Convention::English => false,
                 Convention::Assumed => {
-                    // In a no-decimals currency (IQD) "," can only group: nothing assumed.
-                    assumed |= rules.decimals > 0;
+                    // In a whole-unit currency (IQD) "," can only group: nothing assumed.
+                    assumed |= !whole;
                     false
                 }
                 Convention::European => true,
@@ -303,7 +354,8 @@ fn column_rules(doc: &Document, t: &Table, out: &mut Vec<Flag>) {
             };
             if other_reading {
                 // ',' as decimal → "1.234"; '.' as grouping → "1234".
-                let text = if sep == ',' { raw.replace(',', ".") } else { raw.replace('.', "") };
+                // Only the mark between digits: the dot of «د.ع» or "Dr." stays.
+                let text = swap_between_digits(raw, sep, if sep == ',' { Some('.') } else { None });
                 let Ok(alt) = parse_amount(&text, CurrencyRules { decimals: 6 }).map(|x| x.money) else { continue };
                 let (ar, en) = if sep == '.' { ("فاصلة آلاف", "groups thousands") } else { ("فاصلة عشرية", "is the decimal mark") };
                 out.push(
@@ -356,6 +408,8 @@ impl Check for Numbers {
         let mut out = Vec::new();
         let roles = [Role::Amount, Role::Debit, Role::Credit, Role::Balance];
         let mut sparse: BTreeMap<(&str, &str), (usize, usize, String)> = BTreeMap::new();
+        // Dr/Cr markers per column: its header and cells confirm single letters (D/C, م/د).
+        let mut marks: BTreeMap<(&str, &str), ColumnMarks> = BTreeMap::new();
         for v in cells_with(&doc.tables, &roles) {
             let raw = v.cell.raw.trim();
             let f = |reason: &str| Flag::new("numbers", reason).at(&v.cref()).crop(v.cell.crop_ref.as_ref()).arg("raw", &v.cell.raw);
@@ -375,22 +429,37 @@ impl Check for Numbers {
                 }
                 continue;
             }
-            match parse_amount(raw, CurrencyRules::for_code(v.column.cur.as_deref())) {
+            let cm = marks.entry((v.table.id.as_str(), v.column.key.as_str())).or_insert_with(|| {
+                let raws = v.table.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&v.column.key)).map(|c| c.raw.as_str());
+                ColumnMarks::scan(v.column.header.as_deref(), raws)
+            });
+            match parse_amount_in(raw, CurrencyRules::for_code(v.column.cur.as_deref()), cm.sides(v.column.role, raw)) {
                 Err(AmountError::TooLarge) => out.push(f("num_too_large")),
                 Err(_) => out.push(f("num_unparsed")),
                 Ok(a) => {
                     // "1.234,56" in a European column is not a question.
                     let settled_eu = separator_use(raw) == SepUse::European && convention(doc, v.table, v.column) == Convention::European;
-                    for i in a.issues.into_iter().filter(|i| !(settled_eu && *i == Issue::AmbiguousSeparator)) {
+                    let chars = number_charset(raw, v.column.cur.as_deref());
+                    // Marks that are all part of the locale's symbols (the Arabic minus «؜-») are not hidden.
+                    let marks_in_symbols = chars.as_ref().is_some_and(|c| c.stray_marks.is_empty());
+                    let skip = |i: &Issue| (settled_eu && *i == Issue::AmbiguousSeparator) || (marks_in_symbols && *i == Issue::BidiMarks);
+                    for i in a.issues.into_iter().filter(|i| !skip(i)) {
                         let key = match i {
                             Issue::MixedScripts => "num_mixed_scripts",
                             Issue::BadGrouping => "num_bad_grouping",
                             Issue::AmbiguousSeparator => "num_ambiguous_sep",
                             Issue::BidiMarks => "num_bidi_marks",
                             Issue::UnusualSign => "num_unusual_sign",
+                            Issue::SignConflict => "num_sign_conflict",
+                            Issue::WrongSide => "num_wrong_side",
+                            Issue::SideUnknown => "num_side_unknown",
+                            Issue::UnconfirmedLetter => "num_unconfirmed_letter",
                             Issue::TooManyDecimals => "num_too_many_decimals",
                         };
                         out.push(f(key));
+                    }
+                    if let Some(c) = chars.filter(|c| !c.foreign.is_empty()) {
+                        out.push(f("num_foreign_chars").arg("chars", c.foreign_text()).arg("locale", c.label()).warn());
                     }
                 }
             }
@@ -630,6 +699,37 @@ mod tests {
         );
     }
 
+    /// CLDR symbols decide which characters a number may have; anything else is listed.
+    #[test]
+    fn characters_outside_the_locale_are_flagged() {
+        let foreign = |rows: &[&str], cur: Option<&str>| {
+            let rr: Vec<Vec<&str>> = rows.iter().map(|r| vec![*r]).collect();
+            let rr: Vec<&[&str]> = rr.iter().map(Vec::as_slice).collect();
+            let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr);
+            t.columns[0].cur = cur.map(String::from);
+            Numbers.run(&doc(vec![t])).into_iter().filter(|f| matches!(f.reason.as_str(), "num_foreign_chars" | "num_bidi_marks")).collect::<Vec<_>>()
+        };
+        // Clean amounts in each market's own symbols: nothing.
+        assert!(foreign(&["25,000", "-1,500", "(300)", "1,000 IQD"], Some("IQD")).is_empty());
+        assert!(foreign(&["٣٤١٬٠٠٠٫٥٠", "\u{061C}-٥٠٠", "١٥"], None).is_empty(), "ALM is part of the Arabic minus");
+        assert!(foreign(&["\u{200F}-١٢٥"], Some("IQD")).is_empty(), "RLM is part of the Sorani minus");
+        assert!(foreign(&["1.234,56", "2.500,00"], Some("EUR")).is_empty());
+        // A space where groups are commas, Western separators with Arabic-Indic digits.
+        let f = foreign(&["1 000 000", "١٢,٥٠٠"], None);
+        let got: Vec<(&str, &str, &str)> = f.iter().map(|f| (f.cell.as_deref().unwrap(), f.args["chars"].as_str(), f.args["locale"].as_str())).collect();
+        assert_eq!(got, [("t0/r0/a", "U+0020", "en 0–9"), ("t0/r1/a", ", U+002C", "ar ٠–٩")]);
+        assert!(f.iter().all(|f| f.reason == "num_foreign_chars" && f.severity == model::Severity::Warn && f.is_open()));
+        for lang in [model::Lang::Ar, model::Lang::En] {
+            let text = model::reason_text(&f[1].reason, &f[1].args, lang);
+            assert!(text.contains("١٢,٥٠٠") && text.contains("U+002C") && !text.contains('{'), "{text}");
+        }
+        // A stray mark stays `num_bidi_marks`.
+        let f = foreign(&["\u{200F}1,000"], None);
+        assert_eq!(f.iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), ["num_bidi_marks"]);
+        // Unparsed cells are already errors; no second flag.
+        assert!(foreign(&["1,0O0"], None).is_empty());
+    }
+
     fn col(rows: &[&str], cur: Option<&str>) -> Vec<(String, String)> {
         let rr: Vec<Vec<&str>> = rows.iter().map(|r| vec![*r]).collect();
         let rr: Vec<&[&str]> = rr.iter().map(Vec::as_slice).collect();
@@ -643,7 +743,7 @@ mod tests {
     fn iraqi_whole_thousands_are_not_flagged() {
         let amounts = ["25,000", "1,500", "250,000", "75,000", "3,000", "12,000"];
         let note = vec![("t0".to_string(), "num_sep_default".to_string())];
-        // IQD has no decimals: "," can only group, nothing was assumed.
+        // IQD is written in whole dinars (fils are not in use): "," can only group, nothing was assumed.
         assert!(col(&amounts, Some("IQD")).is_empty());
         // Otherwise: no cell flag, one info note for the table (never open).
         assert_eq!(col(&amounts, None), note, "no currency: same default");
@@ -653,8 +753,49 @@ mod tests {
         let f = Numbers.run(&doc(vec![table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr)]));
         assert!(f.iter().all(|x| x.severity == model::Severity::Info && !x.is_open()));
         assert!(col(&["1,234", "35.13", "1,250,000"], Some("USD")).is_empty());
-        // "1.000" in a no-decimals currency is never one dinar.
+        // "1.000" in a whole-unit currency is never one dinar without a flag.
         assert_eq!(col(&["1.000"], Some("IQD")), vec![("t0/r0/a".into(), "num_sep_convention".into())]);
+        // ISO 4217 gives IQD 3 minor digits: fils written in full are clean, not flagged.
+        assert!(col(&["1,250,000.250", "12,500.000", "750"], Some("IQD")).is_empty());
+        // KWD really uses its fils: "1.500" reads both ways, so the table gets the info note.
+        assert_eq!(col(&["1.500"], Some("KWD")), note);
+    }
+
+    /// The dot of «د.ع» or "Dr." is not a separator: "12.500 د.ع" is not a European column's
+    /// 12.5 read without a question (whole dinars: "." groups, so it is 12500).
+    #[test]
+    fn a_currency_or_side_word_does_not_make_a_column_european() {
+        for raw in ["12.500 د.ع", "د.ع 12.500", "١٢.٥٠٠ د.ع", "12.500 Dr."] {
+            let f = col(&[raw], Some("IQD"));
+            assert!(f.contains(&("t0/r0/a".into(), "num_sep_convention".into())), "{raw}: {f:?}");
+        }
+        for rows in [["589,000 د.ع", "125,000 د.ع", "12.500 د.ع"], ["589,000 Dr.", "125,000 Dr.", "12.500 Dr."]] {
+            let f = col(&rows, Some("IQD"));
+            assert!(f.contains(&("t0/r2/a".into(), "num_sep_convention".into())), "{rows:?}: {f:?}");
+            // "589,000" can only group thousands: no question on the first two rows.
+            assert!(f.iter().all(|x| x.0 == "t0/r2/a"), "{rows:?}: {f:?}");
+        }
+        // The suggestion keeps the word: 12500, not a parse failure.
+        let rr: Vec<&[&str]> = vec![&["12.500 د.ع"]];
+        let mut t = table("t0", Shape::NoTotal, &[("a", Role::Amount)], &rr);
+        t.columns[0].cur = Some("IQD".into());
+        let f = Numbers.run(&doc(vec![t]));
+        let s = f.iter().find(|x| x.reason == "num_sep_convention").unwrap();
+        assert_eq!(s.suggestion.as_deref(), Some("12500"));
+    }
+
+    /// IQD fils printed in full on most rows: the separators check reads "3,107" as 3.107 among
+    /// them, so "12.500" is not also asked as 12500 here (the two checks would contradict).
+    #[test]
+    fn iqd_fils_in_use_by_the_column_are_not_thousands() {
+        let f = col(&["12.500", "7.250", "3,107", "4.000"], Some("IQD"));
+        assert!(f.iter().all(|x| x.1 != "num_sep_convention"), "{f:?}");
+        // One "12.500" among whole thousands is still asked.
+        let f = col(&["589,000", "125,000", "12.500", "74,500"], Some("IQD"));
+        assert_eq!(f.iter().filter(|x| x.1 == "num_sep_convention").map(|x| x.0.as_str()).collect::<Vec<_>>(), ["t0/r2/a"]);
+        // Two of four is no majority: still whole dinars.
+        let f = col(&["12.500", "7.250", "589,000", "125,000"], Some("IQD"));
+        assert_eq!(f.iter().filter(|x| x.1 == "num_sep_convention").count(), 2, "{f:?}");
     }
 
     #[test]
@@ -689,5 +830,44 @@ mod tests {
         assert_eq!(more.severity, model::Severity::Warn, "an extra digit is a warning");
         // Mixed columns without a clear majority are left alone.
         assert!(col(&["12.50", "34.1", "7.25", "1.0"], None).iter().all(|x| x.1 != "num_decimals_differ"));
+    }
+
+    /// Cell flags of one money column, as (reason, row).
+    fn marker_flags(role: Role, header: Option<&str>, rows: &[&'static str]) -> Vec<(String, String)> {
+        let rr: Vec<[&str; 1]> = rows.iter().map(|r| [*r]).collect();
+        let rr: Vec<&[&str]> = rr.iter().map(|r| &r[..]).collect();
+        let mut t = table("t0", Shape::NoTotal, &[("c", role)], &rr);
+        t.columns[0].header = header.map(String::from);
+        Numbers
+            .run(&doc(vec![t]))
+            .into_iter()
+            .filter(|f| f.cell.as_deref().is_some_and(|c| c.contains("/r")))
+            .map(|f| (f.reason, f.cell.unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn dr_cr_markers_are_parsed_not_flagged() {
+        assert!(marker_flags(Role::Balance, None, &["1,250.00 Cr", "300.00 Dr", "Cr 75.00", "\u{200F}٣٤٥٫٥٠ مدين"]).iter().all(|f| f.0 == "num_bidi_marks"));
+        assert!(marker_flags(Role::Debit, None, &["500 Dr", "Dr 20", "٥٠٠ مدين"]).is_empty());
+        assert!(marker_flags(Role::Credit, Some("Credit"), &["500", "٥٠٠ دائن", "1,000.00 CR"]).is_empty());
+    }
+
+    #[test]
+    fn dr_cr_questions_are_flagged() {
+        assert_eq!(marker_flags(Role::Debit, None, &["500 Dr", "300 Cr"]), vec![("num_wrong_side".into(), "t0/r1/c".into())]);
+        assert_eq!(marker_flags(Role::Balance, None, &["-500 Cr", "300"]), vec![("num_sign_conflict".into(), "t0/r0/c".into())]);
+    }
+
+    #[test]
+    fn single_letters_need_the_column_to_confirm_them() {
+        // A stray letter in a column of plain amounts.
+        assert_eq!(marker_flags(Role::Balance, None, &["100", "200", "300 C", "400"]), vec![("num_unconfirmed_letter".into(), "t0/r2/c".into())]);
+        // A D/C column, a header naming the family, Arabic letters beside an Arabic word marker.
+        assert!(marker_flags(Role::Balance, None, &["100 C", "50 D", "300 C"]).is_empty());
+        assert!(marker_flags(Role::Balance, Some("Balance (Dr/Cr)"), &["100", "200", "300 C"]).is_empty());
+        assert!(marker_flags(Role::Balance, None, &["١٠٠ دائن", "٢٠٠ م", "٣٠٠"]).is_empty());
+        // The other family does not confirm.
+        assert_eq!(marker_flags(Role::Balance, Some("الرصيد (مدين/دائن)"), &["100", "200", "300 C"]).len(), 1);
     }
 }

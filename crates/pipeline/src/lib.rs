@@ -9,6 +9,7 @@ mod blocks;
 pub mod harvest;
 mod read;
 mod roles;
+mod spans;
 mod text;
 mod validate;
 

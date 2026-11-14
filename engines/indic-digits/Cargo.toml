@@ -3,7 +3,8 @@ name = "engine-indic-digits"
 description = "Arabic-Indic digit readers: glyph kNN on font templates (A) and a tiny CRNN-CTC (B, ONNX)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

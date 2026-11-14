@@ -3,7 +3,8 @@ name = "worker"
 description = "The sandboxed conversion process: untrusted bytes on stdin, canonical JSON and page PNGs on stdout"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

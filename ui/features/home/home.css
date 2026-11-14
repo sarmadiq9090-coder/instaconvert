@@ -17,6 +17,7 @@ h3.sec .faint { font-size: 12px; font-weight: 400; }
 .drop .busy .spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid currentColor; border-top-color: transparent; animation: ic-spin 1s linear infinite; }
 @keyframes ic-spin { to { transform: rotate(360deg); } }
 .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.modes:not(:has(.mode:nth-child(3))) { grid-template-columns: repeat(2, 1fr); } /* local-only v1: two cards */
 .mode { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 13px 15px 12px; background: var(--layer-solid); border: 1px solid var(--stroke); border-radius: var(--r); cursor: pointer; text-align: start; font: inherit; color: inherit; }
 .mode.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset, var(--shadow-card); }
 .mode[disabled] { opacity: .6; cursor: default; }

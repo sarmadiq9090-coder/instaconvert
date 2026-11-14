@@ -3,7 +3,8 @@ name = "engine-ppocr"
 description = "PP-OCR recognisers (ONNX via ort, CPU): PP-OCRv6-small and PP-OCRv5-ar, cell by cell"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true

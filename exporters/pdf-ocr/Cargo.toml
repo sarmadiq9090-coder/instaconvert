@@ -3,7 +3,8 @@ name = "exporter-pdf-ocr"
 description = "Searchable PDF: each page image with an invisible, word-by-word text layer (krilla, embedded OFL fonts)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 model.workspace = true
