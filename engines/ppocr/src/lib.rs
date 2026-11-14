@@ -516,7 +516,10 @@ const WORD_UNSETTLED: f32 = 0.85;
 /// reads'). A word in doubt is read again alone: the same letters, surely, settle it. A word whose
 /// dots the model hesitated on and that reads differently alone stays unsettled, and the line
 /// says so: which reading is right is not guessed. Spaces beside a lost number and characters it
-/// nearly emitted there are doubt about the number, not about what is kept.
+/// nearly emitted there are doubt about the number, not about what is kept. Characters are where
+/// they were emitted, not moved to their word (`owned_xs`): a late letter outside its word lowers
+/// the confidence, and moving it there settled lines whose other letters both readers misread
+/// (devf: 2 more silent lines, «البيات» for «البيان»).
 fn kept_confidence(c: &Crop, line: &Decoded, px_per_frame: f32, taken: &[(u32, u32)]) -> f32 {
     use rayon::prelude::*;
     let x_of = |frame: usize| (frame as f32 + 0.5) * px_per_frame;
@@ -643,11 +646,30 @@ fn owner_x(x: f32, words: &[(u32, u32)]) -> f32 {
     }
 }
 
-/// The line's characters (x as emitted, character) with each letter at the word it belongs to
-/// (`owner_x`). A space stays where it was emitted: it parts the words on either side, and moved
-/// to a word's last column it can land before that word's own last letter («حسبا لاتفاق»).
+/// The x of each of the line's characters (x as emitted, character; in the order emitted) at the
+/// word it belongs to. A letter goes where `owner_x` puts it, but never before a letter emitted
+/// ahead of it: the splice sorts by x, and a letter moved to a word's edge must not cross its
+/// neighbour there («لاتاريخ» for «التاريخ», "213" for "123"). A space stays where it was emitted
+/// and takes no part in that order: moved to a word's last column it could land before the word's
+/// last letter («حسبا لاتفاق»), and a letter emitted after a space can still be the late last
+/// letter of the word before it.
+fn owned_xs(chars: impl Iterator<Item = (f32, char)>, words: &[(u32, u32)]) -> Vec<f32> {
+    let mut last = f32::MIN;
+    chars
+        .map(|(x, ch)| {
+            if ch == ' ' {
+                return x;
+            }
+            last = last.max(owner_x(x, words));
+            last
+        })
+        .collect()
+}
+
+/// The line's characters with their x from `owned_xs`.
 fn owned_chars(chars: impl Iterator<Item = (f32, char)>, words: &[(u32, u32)]) -> Vec<(f32, char)> {
-    chars.map(|(x, ch)| (if ch == ' ' { x } else { owner_x(x, words) }, ch)).collect()
+    let chars: Vec<(f32, char)> = chars.collect();
+    owned_xs(chars.iter().copied(), words).into_iter().zip(chars).map(|(x, (_, ch))| (x, ch)).collect()
 }
 
 /// Only marks: no letter and no digit ("...", "-", ":").
@@ -1045,6 +1067,42 @@ mod tests {
         let all_moved: Vec<(f32, char)> = line.iter().map(|&(x, ch)| (owner_x(x, &words), ch)).collect();
         assert_eq!(splice(&all_moved, &spans, &|_| 0.99).unwrap().raw, "حسبا لاتفاق 2026", "the slip as it was");
         assert_eq!(splice(&owned_chars(line.into_iter(), &words), &spans, &|_| 0.99).unwrap().raw, "حسب الاتفاق 2026");
+    }
+
+    #[test]
+    fn a_moved_letter_never_crosses_its_neighbour() {
+        // Council finding on 979ae35: «التاريخ» drawn in 70 px; the line's lam at x = 69.7, just
+        // inside the ink, and the late alef at 76, past it. Moved to the word's last column (69.5)
+        // alone, the alef sorted before the lam: «لاتاريخ».
+        let words = [(0, 70)];
+        let mut line: Vec<(f32, char)> = "خيرات".chars().enumerate().map(|(i, ch)| (5.0 + 12.0 * i as f32, ch)).collect();
+        line.extend([(69.7, 'ل'), (76.0, 'ا')]);
+        let whole = [span(0, 70, false, true, "خيراتلا", 0.99, None)];
+        // The span read alone takes the alef with the rest: one alef, in its place.
+        let xs: Vec<f32> = owned_chars(line.iter().copied(), &words).iter().map(|c| c.0).collect();
+        assert!(xs.windows(2).all(|w| w[0] <= w[1]), "{xs:?}");
+        let digits = || [span(80, 100, false, true, "12", 0.99, None)];
+        let mut with_number = line.clone();
+        with_number.extend([(78.0, ' '), (85.0, '1'), (95.0, '2')]);
+        let moved_alone: Vec<(f32, char)> = with_number.iter().map(|&(x, ch)| (if ch == ' ' { x } else { owner_x(x, &[(0, 70), (80, 100)]) }, ch)).collect();
+        assert_eq!(splice(&moved_alone, &digits(), &|_| 0.99).unwrap().raw, "12 لاتاريخ", "the slip as it was");
+        let r = splice(&owned_chars(with_number.into_iter(), &[(0, 70), (80, 100)]), &digits(), &|_| 0.99).unwrap();
+        assert_eq!(r.raw, "12 التاريخ");
+        assert_eq!(splice(&owned_chars(line.into_iter(), &words), &whole, &|_| 0.99).unwrap().raw, "التاريخ");
+        // Before the first word: "1" at x = 2 goes to the word's first column (10.5), and "2",
+        // emitted after it at 10.2 inside the word, stays after it: "123", never "213".
+        let words = [(10, 60)];
+        let line = vec![(2.0, '1'), (10.2, '2'), (30.0, '3')];
+        let r = splice(&owned_chars(line.into_iter(), &words), &[span(10, 60, false, true, "123", 0.99, None)], &|_| 0.99);
+        assert!(r.as_ref().is_none_or(|r| r.raw == "123"), "{r:?}");
+        let xs: Vec<f32> = owned_chars([(2.0, '1'), (10.2, '2'), (30.0, '3')].into_iter(), &words).iter().map(|c| c.0).collect();
+        assert_eq!(xs, vec![10.5, 10.5, 30.0]);
+        let text: String = {
+            let mut v = owned_chars([(2.0, '1'), (10.2, '2'), (30.0, '3')].into_iter(), &words);
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            v.into_iter().map(|c| c.1).collect()
+        };
+        assert_eq!(text, "123");
     }
 
     #[test]
