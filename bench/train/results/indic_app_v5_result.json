@@ -1,0 +1,1563 @@
+{
+ "pre_registration": "bench/train/INDIC_APP_V5.md",
+ "set_a_manifest_sha256": "bbb22e665cb11b4a266e5d355f8a1839ddda6a43624fd29cd517f1bad994b9d9",
+ "n": 8000,
+ "runs": {
+  "v1": {
+   "all": {
+    "all": {
+     "n": 8000,
+     "accepted": 249,
+     "silent": 43,
+     "auto": 206,
+     "flagged": 7751,
+     "false_alarm": 984,
+     "silent_empty_shown": 34,
+     "guard_flags": 1349,
+     "auto_rate": 0.02575,
+     "flag_rate": 0.96888
+    }
+   },
+   "family": {
+    "Microsoft Sans Serif": {
+     "n": 658,
+     "accepted": 16,
+     "silent": 3,
+     "auto": 13,
+     "flagged": 642,
+     "false_alarm": 112,
+     "silent_empty_shown": 0,
+     "guard_flags": 165,
+     "auto_rate": 0.01976,
+     "flag_rate": 0.97568
+    },
+    "Arabic Typesetting": {
+     "n": 649,
+     "accepted": 19,
+     "silent": 10,
+     "auto": 9,
+     "flagged": 630,
+     "false_alarm": 53,
+     "silent_empty_shown": 9,
+     "guard_flags": 99,
+     "auto_rate": 0.01387,
+     "flag_rate": 0.97072
+    },
+    "Sakkal Majalla": {
+     "n": 644,
+     "accepted": 16,
+     "silent": 2,
+     "auto": 14,
+     "flagged": 628,
+     "false_alarm": 48,
+     "silent_empty_shown": 1,
+     "guard_flags": 131,
+     "auto_rate": 0.02174,
+     "flag_rate": 0.97516
+    },
+    "Mikhak": {
+     "n": 640,
+     "accepted": 6,
+     "silent": 1,
+     "auto": 5,
+     "flagged": 634,
+     "false_alarm": 68,
+     "silent_empty_shown": 1,
+     "guard_flags": 81,
+     "auto_rate": 0.00781,
+     "flag_rate": 0.99062
+    },
+    "Andalus": {
+     "n": 212,
+     "accepted": 2,
+     "silent": 0,
+     "auto": 2,
+     "flagged": 210,
+     "false_alarm": 9,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.00943,
+     "flag_rate": 0.99057
+    },
+    "AwamiNastaliq": {
+     "n": 661,
+     "accepted": 10,
+     "silent": 0,
+     "auto": 10,
+     "flagged": 651,
+     "false_alarm": 82,
+     "silent_empty_shown": 0,
+     "guard_flags": 96,
+     "auto_rate": 0.01513,
+     "flag_rate": 0.98487
+    },
+    "Courier New": {
+     "n": 657,
+     "accepted": 23,
+     "silent": 2,
+     "auto": 21,
+     "flagged": 634,
+     "false_alarm": 93,
+     "silent_empty_shown": 1,
+     "guard_flags": 166,
+     "auto_rate": 0.03196,
+     "flag_rate": 0.96499
+    },
+    "Urdu Typesetting": {
+     "n": 598,
+     "accepted": 4,
+     "silent": 1,
+     "auto": 3,
+     "flagged": 594,
+     "false_alarm": 39,
+     "silent_empty_shown": 1,
+     "guard_flags": 61,
+     "auto_rate": 0.00502,
+     "flag_rate": 0.99331
+    },
+    "NotoNastaliqUrdu": {
+     "n": 597,
+     "accepted": 52,
+     "silent": 0,
+     "auto": 52,
+     "flagged": 545,
+     "false_alarm": 192,
+     "silent_empty_shown": 0,
+     "guard_flags": 149,
+     "auto_rate": 0.0871,
+     "flag_rate": 0.9129
+    },
+    "Souzanchi": {
+     "n": 606,
+     "accepted": 34,
+     "silent": 1,
+     "auto": 33,
+     "flagged": 572,
+     "false_alarm": 125,
+     "silent_empty_shown": 1,
+     "guard_flags": 67,
+     "auto_rate": 0.05446,
+     "flag_rate": 0.94389
+    },
+    "Calibri": {
+     "n": 613,
+     "accepted": 29,
+     "silent": 4,
+     "auto": 25,
+     "flagged": 584,
+     "false_alarm": 103,
+     "silent_empty_shown": 4,
+     "guard_flags": 187,
+     "auto_rate": 0.04078,
+     "flag_rate": 0.95269
+    },
+    "Microsoft Uighur": {
+     "n": 617,
+     "accepted": 23,
+     "silent": 9,
+     "auto": 14,
+     "flagged": 594,
+     "false_alarm": 50,
+     "silent_empty_shown": 7,
+     "guard_flags": 99,
+     "auto_rate": 0.02269,
+     "flag_rate": 0.96272
+    },
+    "Aldhabi": {
+     "n": 652,
+     "accepted": 11,
+     "silent": 10,
+     "auto": 1,
+     "flagged": 641,
+     "false_alarm": 8,
+     "silent_empty_shown": 9,
+     "guard_flags": 48,
+     "auto_rate": 0.00153,
+     "flag_rate": 0.98313
+    },
+    "Gulzar": {
+     "n": 196,
+     "accepted": 4,
+     "silent": 0,
+     "auto": 4,
+     "flagged": 192,
+     "false_alarm": 2,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.02041,
+     "flag_rate": 0.97959
+    }
+   },
+   "source": {
+    "windows": {
+     "n": 5300,
+     "accepted": 143,
+     "silent": 41,
+     "auto": 102,
+     "flagged": 5157,
+     "false_alarm": 515,
+     "silent_empty_shown": 32,
+     "guard_flags": 956,
+     "auto_rate": 0.01925,
+     "flag_rate": 0.97302
+    },
+    "ofl": {
+     "n": 2700,
+     "accepted": 106,
+     "silent": 2,
+     "auto": 104,
+     "flagged": 2594,
+     "false_alarm": 469,
+     "silent_empty_shown": 2,
+     "guard_flags": 393,
+     "auto_rate": 0.03852,
+     "flag_rate": 0.96074
+    }
+   },
+   "stratum": {
+    "hardpair": {
+     "n": 600,
+     "accepted": 8,
+     "silent": 4,
+     "auto": 4,
+     "flagged": 592,
+     "false_alarm": 104,
+     "silent_empty_shown": 3,
+     "guard_flags": 227,
+     "auto_rate": 0.00667,
+     "flag_rate": 0.98667
+    },
+    "grouped": {
+     "n": 3728,
+     "accepted": 62,
+     "silent": 26,
+     "auto": 36,
+     "flagged": 3666,
+     "false_alarm": 545,
+     "silent_empty_shown": 21,
+     "guard_flags": 779,
+     "auto_rate": 0.00966,
+     "flag_rate": 0.98337
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 144,
+     "silent": 6,
+     "auto": 138,
+     "flagged": 2481,
+     "false_alarm": 235,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.05257,
+     "flag_rate": 0.94514
+    },
+    "decimal": {
+     "n": 705,
+     "accepted": 6,
+     "silent": 6,
+     "auto": 0,
+     "flagged": 699,
+     "false_alarm": 82,
+     "silent_empty_shown": 4,
+     "guard_flags": 342,
+     "auto_rate": 0.0,
+     "flag_rate": 0.99149
+    },
+    "other": {
+     "n": 342,
+     "accepted": 29,
+     "silent": 1,
+     "auto": 28,
+     "flagged": 313,
+     "false_alarm": 18,
+     "silent_empty_shown": 1,
+     "guard_flags": 1,
+     "auto_rate": 0.08187,
+     "flag_rate": 0.9152
+    }
+   },
+   "kind": {
+    "amount": {
+     "n": 5216,
+     "accepted": 77,
+     "silent": 37,
+     "auto": 40,
+     "flagged": 5139,
+     "false_alarm": 735,
+     "silent_empty_shown": 29,
+     "guard_flags": 1349,
+     "auto_rate": 0.00767,
+     "flag_rate": 0.98524
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 144,
+     "silent": 6,
+     "auto": 138,
+     "flagged": 2481,
+     "false_alarm": 235,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.05257,
+     "flag_rate": 0.94514
+    },
+    "serial": {
+     "n": 159,
+     "accepted": 28,
+     "silent": 0,
+     "auto": 28,
+     "flagged": 131,
+     "false_alarm": 14,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.1761,
+     "flag_rate": 0.8239
+    }
+   },
+   "occluded": {
+    "False": {
+     "n": 6648,
+     "accepted": 236,
+     "silent": 35,
+     "auto": 201,
+     "flagged": 6412,
+     "false_alarm": 909,
+     "silent_empty_shown": 29,
+     "guard_flags": 1200,
+     "auto_rate": 0.03023,
+     "flag_rate": 0.9645
+    },
+    "True": {
+     "n": 1352,
+     "accepted": 13,
+     "silent": 8,
+     "auto": 5,
+     "flagged": 1339,
+     "false_alarm": 75,
+     "silent_empty_shown": 5,
+     "guard_flags": 149,
+     "auto_rate": 0.0037,
+     "flag_rate": 0.99038
+    }
+   },
+   "iou": {
+    "0.4-0.8": {
+     "n": 2763,
+     "accepted": 39,
+     "silent": 25,
+     "auto": 14,
+     "flagged": 2724,
+     "false_alarm": 294,
+     "silent_empty_shown": 18,
+     "guard_flags": 836,
+     "auto_rate": 0.00507,
+     "flag_rate": 0.98588
+    },
+    "lt0.4": {
+     "n": 2270,
+     "accepted": 37,
+     "silent": 11,
+     "auto": 26,
+     "flagged": 2233,
+     "false_alarm": 437,
+     "silent_empty_shown": 10,
+     "guard_flags": 512,
+     "auto_rate": 0.01145,
+     "flag_rate": 0.9837
+    }
+   }
+  },
+  "v4-all": {
+   "all": {
+    "all": {
+     "n": 8000,
+     "accepted": 692,
+     "silent": 38,
+     "auto": 654,
+     "flagged": 7308,
+     "false_alarm": 3844,
+     "silent_empty_shown": 24,
+     "guard_flags": 2875,
+     "auto_rate": 0.08175,
+     "flag_rate": 0.9135
+    }
+   },
+   "family": {
+    "Microsoft Sans Serif": {
+     "n": 658,
+     "accepted": 26,
+     "silent": 3,
+     "auto": 23,
+     "flagged": 632,
+     "false_alarm": 183,
+     "silent_empty_shown": 0,
+     "guard_flags": 284,
+     "auto_rate": 0.03495,
+     "flag_rate": 0.96049
+    },
+    "Arabic Typesetting": {
+     "n": 649,
+     "accepted": 40,
+     "silent": 7,
+     "auto": 33,
+     "flagged": 609,
+     "false_alarm": 230,
+     "silent_empty_shown": 6,
+     "guard_flags": 269,
+     "auto_rate": 0.05085,
+     "flag_rate": 0.93837
+    },
+    "Sakkal Majalla": {
+     "n": 644,
+     "accepted": 41,
+     "silent": 0,
+     "auto": 41,
+     "flagged": 603,
+     "false_alarm": 248,
+     "silent_empty_shown": 0,
+     "guard_flags": 296,
+     "auto_rate": 0.06366,
+     "flag_rate": 0.93634
+    },
+    "Mikhak": {
+     "n": 640,
+     "accepted": 22,
+     "silent": 4,
+     "auto": 18,
+     "flagged": 618,
+     "false_alarm": 461,
+     "silent_empty_shown": 1,
+     "guard_flags": 208,
+     "auto_rate": 0.02813,
+     "flag_rate": 0.96562
+    },
+    "Andalus": {
+     "n": 212,
+     "accepted": 18,
+     "silent": 0,
+     "auto": 18,
+     "flagged": 194,
+     "false_alarm": 145,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.08491,
+     "flag_rate": 0.91509
+    },
+    "AwamiNastaliq": {
+     "n": 661,
+     "accepted": 63,
+     "silent": 0,
+     "auto": 63,
+     "flagged": 598,
+     "false_alarm": 416,
+     "silent_empty_shown": 0,
+     "guard_flags": 210,
+     "auto_rate": 0.09531,
+     "flag_rate": 0.90469
+    },
+    "Courier New": {
+     "n": 657,
+     "accepted": 49,
+     "silent": 1,
+     "auto": 48,
+     "flagged": 608,
+     "false_alarm": 242,
+     "silent_empty_shown": 1,
+     "guard_flags": 243,
+     "auto_rate": 0.07306,
+     "flag_rate": 0.92542
+    },
+    "Urdu Typesetting": {
+     "n": 598,
+     "accepted": 69,
+     "silent": 0,
+     "auto": 69,
+     "flagged": 529,
+     "false_alarm": 270,
+     "silent_empty_shown": 0,
+     "guard_flags": 256,
+     "auto_rate": 0.11538,
+     "flag_rate": 0.88462
+    },
+    "NotoNastaliqUrdu": {
+     "n": 597,
+     "accepted": 73,
+     "silent": 0,
+     "auto": 73,
+     "flagged": 524,
+     "false_alarm": 417,
+     "silent_empty_shown": 0,
+     "guard_flags": 208,
+     "auto_rate": 0.12228,
+     "flag_rate": 0.87772
+    },
+    "Souzanchi": {
+     "n": 606,
+     "accepted": 88,
+     "silent": 1,
+     "auto": 87,
+     "flagged": 518,
+     "false_alarm": 410,
+     "silent_empty_shown": 1,
+     "guard_flags": 190,
+     "auto_rate": 0.14356,
+     "flag_rate": 0.85479
+    },
+    "Calibri": {
+     "n": 613,
+     "accepted": 47,
+     "silent": 7,
+     "auto": 40,
+     "flagged": 566,
+     "false_alarm": 197,
+     "silent_empty_shown": 4,
+     "guard_flags": 252,
+     "auto_rate": 0.06525,
+     "flag_rate": 0.92333
+    },
+    "Microsoft Uighur": {
+     "n": 617,
+     "accepted": 70,
+     "silent": 9,
+     "auto": 61,
+     "flagged": 547,
+     "false_alarm": 370,
+     "silent_empty_shown": 6,
+     "guard_flags": 201,
+     "auto_rate": 0.09887,
+     "flag_rate": 0.88655
+    },
+    "Aldhabi": {
+     "n": 652,
+     "accepted": 21,
+     "silent": 6,
+     "auto": 15,
+     "flagged": 631,
+     "false_alarm": 177,
+     "silent_empty_shown": 5,
+     "guard_flags": 258,
+     "auto_rate": 0.02301,
+     "flag_rate": 0.96779
+    },
+    "Gulzar": {
+     "n": 196,
+     "accepted": 65,
+     "silent": 0,
+     "auto": 65,
+     "flagged": 131,
+     "false_alarm": 78,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.33163,
+     "flag_rate": 0.66837
+    }
+   },
+   "source": {
+    "windows": {
+     "n": 5300,
+     "accepted": 381,
+     "silent": 33,
+     "auto": 348,
+     "flagged": 4919,
+     "false_alarm": 2062,
+     "silent_empty_shown": 22,
+     "guard_flags": 2059,
+     "auto_rate": 0.06566,
+     "flag_rate": 0.92811
+    },
+    "ofl": {
+     "n": 2700,
+     "accepted": 311,
+     "silent": 5,
+     "auto": 306,
+     "flagged": 2389,
+     "false_alarm": 1782,
+     "silent_empty_shown": 2,
+     "guard_flags": 816,
+     "auto_rate": 0.11333,
+     "flag_rate": 0.88481
+    }
+   },
+   "stratum": {
+    "hardpair": {
+     "n": 600,
+     "accepted": 9,
+     "silent": 2,
+     "auto": 7,
+     "flagged": 591,
+     "false_alarm": 257,
+     "silent_empty_shown": 2,
+     "guard_flags": 440,
+     "auto_rate": 0.01167,
+     "flag_rate": 0.985
+    },
+    "grouped": {
+     "n": 3728,
+     "accepted": 76,
+     "silent": 19,
+     "auto": 57,
+     "flagged": 3652,
+     "false_alarm": 1751,
+     "silent_empty_shown": 13,
+     "guard_flags": 1835,
+     "auto_rate": 0.01529,
+     "flag_rate": 0.97961
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 536,
+     "silent": 8,
+     "auto": 528,
+     "flagged": 2089,
+     "false_alarm": 1378,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.20114,
+     "flag_rate": 0.79581
+    },
+    "decimal": {
+     "n": 705,
+     "accepted": 5,
+     "silent": 4,
+     "auto": 1,
+     "flagged": 700,
+     "false_alarm": 385,
+     "silent_empty_shown": 3,
+     "guard_flags": 600,
+     "auto_rate": 0.00142,
+     "flag_rate": 0.99291
+    },
+    "other": {
+     "n": 342,
+     "accepted": 66,
+     "silent": 5,
+     "auto": 61,
+     "flagged": 276,
+     "false_alarm": 73,
+     "silent_empty_shown": 1,
+     "guard_flags": 0,
+     "auto_rate": 0.17836,
+     "flag_rate": 0.80702
+    }
+   },
+   "kind": {
+    "amount": {
+     "n": 5216,
+     "accepted": 92,
+     "silent": 27,
+     "auto": 65,
+     "flagged": 5124,
+     "false_alarm": 2411,
+     "silent_empty_shown": 19,
+     "guard_flags": 2875,
+     "auto_rate": 0.01246,
+     "flag_rate": 0.98236
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 536,
+     "silent": 8,
+     "auto": 528,
+     "flagged": 2089,
+     "false_alarm": 1378,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.20114,
+     "flag_rate": 0.79581
+    },
+    "serial": {
+     "n": 159,
+     "accepted": 64,
+     "silent": 3,
+     "auto": 61,
+     "flagged": 95,
+     "false_alarm": 55,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.38365,
+     "flag_rate": 0.59748
+    }
+   },
+   "occluded": {
+    "False": {
+     "n": 6648,
+     "accepted": 679,
+     "silent": 36,
+     "auto": 643,
+     "flagged": 5969,
+     "false_alarm": 3559,
+     "silent_empty_shown": 23,
+     "guard_flags": 2582,
+     "auto_rate": 0.09672,
+     "flag_rate": 0.89786
+    },
+    "True": {
+     "n": 1352,
+     "accepted": 13,
+     "silent": 2,
+     "auto": 11,
+     "flagged": 1339,
+     "false_alarm": 285,
+     "silent_empty_shown": 1,
+     "guard_flags": 293,
+     "auto_rate": 0.00814,
+     "flag_rate": 0.99038
+    }
+   },
+   "iou": {
+    "0.4-0.8": {
+     "n": 2763,
+     "accepted": 47,
+     "silent": 18,
+     "auto": 29,
+     "flagged": 2716,
+     "false_alarm": 906,
+     "silent_empty_shown": 11,
+     "guard_flags": 1676,
+     "auto_rate": 0.0105,
+     "flag_rate": 0.98299
+    },
+    "lt0.4": {
+     "n": 2270,
+     "accepted": 43,
+     "silent": 7,
+     "auto": 36,
+     "flagged": 2227,
+     "false_alarm": 1487,
+     "silent_empty_shown": 7,
+     "guard_flags": 1199,
+     "auto_rate": 0.01586,
+     "flag_rate": 0.98106
+    }
+   }
+  },
+  "v4-dates": {
+   "all": {
+    "all": {
+     "n": 8000,
+     "accepted": 641,
+     "silent": 45,
+     "auto": 596,
+     "flagged": 7359,
+     "false_alarm": 2127,
+     "silent_empty_shown": 34,
+     "guard_flags": 1349,
+     "auto_rate": 0.0745,
+     "flag_rate": 0.91987
+    }
+   },
+   "family": {
+    "Microsoft Sans Serif": {
+     "n": 658,
+     "accepted": 28,
+     "silent": 5,
+     "auto": 23,
+     "flagged": 630,
+     "false_alarm": 174,
+     "silent_empty_shown": 0,
+     "guard_flags": 165,
+     "auto_rate": 0.03495,
+     "flag_rate": 0.95745
+    },
+    "Arabic Typesetting": {
+     "n": 649,
+     "accepted": 38,
+     "silent": 10,
+     "auto": 28,
+     "flagged": 611,
+     "false_alarm": 138,
+     "silent_empty_shown": 8,
+     "guard_flags": 99,
+     "auto_rate": 0.04314,
+     "flag_rate": 0.94145
+    },
+    "Sakkal Majalla": {
+     "n": 644,
+     "accepted": 36,
+     "silent": 2,
+     "auto": 34,
+     "flagged": 608,
+     "false_alarm": 128,
+     "silent_empty_shown": 1,
+     "guard_flags": 131,
+     "auto_rate": 0.0528,
+     "flag_rate": 0.9441
+    },
+    "Mikhak": {
+     "n": 640,
+     "accepted": 14,
+     "silent": 1,
+     "auto": 13,
+     "flagged": 626,
+     "false_alarm": 195,
+     "silent_empty_shown": 1,
+     "guard_flags": 81,
+     "auto_rate": 0.02031,
+     "flag_rate": 0.97813
+    },
+    "Andalus": {
+     "n": 212,
+     "accepted": 18,
+     "silent": 0,
+     "auto": 18,
+     "flagged": 194,
+     "false_alarm": 139,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.08491,
+     "flag_rate": 0.91509
+    },
+    "AwamiNastaliq": {
+     "n": 661,
+     "accepted": 63,
+     "silent": 0,
+     "auto": 63,
+     "flagged": 598,
+     "false_alarm": 170,
+     "silent_empty_shown": 0,
+     "guard_flags": 96,
+     "auto_rate": 0.09531,
+     "flag_rate": 0.90469
+    },
+    "Courier New": {
+     "n": 657,
+     "accepted": 46,
+     "silent": 1,
+     "auto": 45,
+     "flagged": 611,
+     "false_alarm": 177,
+     "silent_empty_shown": 1,
+     "guard_flags": 166,
+     "auto_rate": 0.06849,
+     "flag_rate": 0.92998
+    },
+    "Urdu Typesetting": {
+     "n": 598,
+     "accepted": 61,
+     "silent": 1,
+     "auto": 60,
+     "flagged": 537,
+     "false_alarm": 110,
+     "silent_empty_shown": 1,
+     "guard_flags": 61,
+     "auto_rate": 0.10033,
+     "flag_rate": 0.89799
+    },
+    "NotoNastaliqUrdu": {
+     "n": 597,
+     "accepted": 71,
+     "silent": 0,
+     "auto": 71,
+     "flagged": 526,
+     "false_alarm": 242,
+     "silent_empty_shown": 0,
+     "guard_flags": 149,
+     "auto_rate": 0.11893,
+     "flag_rate": 0.88107
+    },
+    "Souzanchi": {
+     "n": 606,
+     "accepted": 81,
+     "silent": 1,
+     "auto": 80,
+     "flagged": 525,
+     "false_alarm": 199,
+     "silent_empty_shown": 1,
+     "guard_flags": 67,
+     "auto_rate": 0.13201,
+     "flag_rate": 0.86634
+    },
+    "Calibri": {
+     "n": 613,
+     "accepted": 45,
+     "silent": 5,
+     "auto": 40,
+     "flagged": 568,
+     "false_alarm": 164,
+     "silent_empty_shown": 5,
+     "guard_flags": 187,
+     "auto_rate": 0.06525,
+     "flag_rate": 0.92659
+    },
+    "Microsoft Uighur": {
+     "n": 617,
+     "accepted": 52,
+     "silent": 9,
+     "auto": 43,
+     "flagged": 565,
+     "false_alarm": 126,
+     "silent_empty_shown": 7,
+     "guard_flags": 99,
+     "auto_rate": 0.06969,
+     "flag_rate": 0.91572
+    },
+    "Aldhabi": {
+     "n": 652,
+     "accepted": 25,
+     "silent": 10,
+     "auto": 15,
+     "flagged": 627,
+     "false_alarm": 92,
+     "silent_empty_shown": 9,
+     "guard_flags": 48,
+     "auto_rate": 0.02301,
+     "flag_rate": 0.96166
+    },
+    "Gulzar": {
+     "n": 196,
+     "accepted": 63,
+     "silent": 0,
+     "auto": 63,
+     "flagged": 133,
+     "false_alarm": 73,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.32143,
+     "flag_rate": 0.67857
+    }
+   },
+   "source": {
+    "windows": {
+     "n": 5300,
+     "accepted": 349,
+     "silent": 43,
+     "auto": 306,
+     "flagged": 4951,
+     "false_alarm": 1248,
+     "silent_empty_shown": 32,
+     "guard_flags": 956,
+     "auto_rate": 0.05774,
+     "flag_rate": 0.93415
+    },
+    "ofl": {
+     "n": 2700,
+     "accepted": 292,
+     "silent": 2,
+     "auto": 290,
+     "flagged": 2408,
+     "false_alarm": 879,
+     "silent_empty_shown": 2,
+     "guard_flags": 393,
+     "auto_rate": 0.10741,
+     "flag_rate": 0.89185
+    }
+   },
+   "stratum": {
+    "hardpair": {
+     "n": 600,
+     "accepted": 8,
+     "silent": 4,
+     "auto": 4,
+     "flagged": 592,
+     "false_alarm": 104,
+     "silent_empty_shown": 3,
+     "guard_flags": 227,
+     "auto_rate": 0.00667,
+     "flag_rate": 0.98667
+    },
+    "grouped": {
+     "n": 3728,
+     "accepted": 62,
+     "silent": 26,
+     "auto": 36,
+     "flagged": 3666,
+     "false_alarm": 545,
+     "silent_empty_shown": 21,
+     "guard_flags": 779,
+     "auto_rate": 0.00966,
+     "flag_rate": 0.98337
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 536,
+     "silent": 8,
+     "auto": 528,
+     "flagged": 2089,
+     "false_alarm": 1378,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.20114,
+     "flag_rate": 0.79581
+    },
+    "decimal": {
+     "n": 705,
+     "accepted": 6,
+     "silent": 6,
+     "auto": 0,
+     "flagged": 699,
+     "false_alarm": 82,
+     "silent_empty_shown": 4,
+     "guard_flags": 342,
+     "auto_rate": 0.0,
+     "flag_rate": 0.99149
+    },
+    "other": {
+     "n": 342,
+     "accepted": 29,
+     "silent": 1,
+     "auto": 28,
+     "flagged": 313,
+     "false_alarm": 18,
+     "silent_empty_shown": 1,
+     "guard_flags": 1,
+     "auto_rate": 0.08187,
+     "flag_rate": 0.9152
+    }
+   },
+   "kind": {
+    "amount": {
+     "n": 5216,
+     "accepted": 77,
+     "silent": 37,
+     "auto": 40,
+     "flagged": 5139,
+     "false_alarm": 735,
+     "silent_empty_shown": 29,
+     "guard_flags": 1349,
+     "auto_rate": 0.00767,
+     "flag_rate": 0.98524
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 536,
+     "silent": 8,
+     "auto": 528,
+     "flagged": 2089,
+     "false_alarm": 1378,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.20114,
+     "flag_rate": 0.79581
+    },
+    "serial": {
+     "n": 159,
+     "accepted": 28,
+     "silent": 0,
+     "auto": 28,
+     "flagged": 131,
+     "false_alarm": 14,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.1761,
+     "flag_rate": 0.8239
+    }
+   },
+   "occluded": {
+    "False": {
+     "n": 6648,
+     "accepted": 625,
+     "silent": 38,
+     "auto": 587,
+     "flagged": 6023,
+     "false_alarm": 1962,
+     "silent_empty_shown": 30,
+     "guard_flags": 1200,
+     "auto_rate": 0.0883,
+     "flag_rate": 0.90599
+    },
+    "True": {
+     "n": 1352,
+     "accepted": 16,
+     "silent": 7,
+     "auto": 9,
+     "flagged": 1336,
+     "false_alarm": 165,
+     "silent_empty_shown": 4,
+     "guard_flags": 149,
+     "auto_rate": 0.00666,
+     "flag_rate": 0.98817
+    }
+   },
+   "iou": {
+    "0.4-0.8": {
+     "n": 2763,
+     "accepted": 39,
+     "silent": 25,
+     "auto": 14,
+     "flagged": 2724,
+     "false_alarm": 294,
+     "silent_empty_shown": 18,
+     "guard_flags": 836,
+     "auto_rate": 0.00507,
+     "flag_rate": 0.98588
+    },
+    "lt0.4": {
+     "n": 2270,
+     "accepted": 37,
+     "silent": 11,
+     "auto": 26,
+     "flagged": 2233,
+     "false_alarm": 437,
+     "silent_empty_shown": 10,
+     "guard_flags": 512,
+     "auto_rate": 0.01145,
+     "flag_rate": 0.9837
+    }
+   }
+  },
+  "v1-shipped-templates (report only)": {
+   "all": {
+    "all": {
+     "n": 8000,
+     "accepted": 426,
+     "silent": 57,
+     "auto": 369,
+     "flagged": 7574,
+     "false_alarm": 821,
+     "silent_empty_shown": 35,
+     "guard_flags": 1349,
+     "auto_rate": 0.04612,
+     "flag_rate": 0.94675
+    }
+   },
+   "family": {
+    "Microsoft Sans Serif": {
+     "n": 658,
+     "accepted": 49,
+     "silent": 3,
+     "auto": 46,
+     "flagged": 609,
+     "false_alarm": 79,
+     "silent_empty_shown": 1,
+     "guard_flags": 165,
+     "auto_rate": 0.06991,
+     "flag_rate": 0.92553
+    },
+    "Arabic Typesetting": {
+     "n": 649,
+     "accepted": 32,
+     "silent": 9,
+     "auto": 23,
+     "flagged": 617,
+     "false_alarm": 39,
+     "silent_empty_shown": 8,
+     "guard_flags": 99,
+     "auto_rate": 0.03544,
+     "flag_rate": 0.95069
+    },
+    "Sakkal Majalla": {
+     "n": 644,
+     "accepted": 31,
+     "silent": 1,
+     "auto": 30,
+     "flagged": 613,
+     "false_alarm": 32,
+     "silent_empty_shown": 1,
+     "guard_flags": 131,
+     "auto_rate": 0.04658,
+     "flag_rate": 0.95186
+    },
+    "Mikhak": {
+     "n": 640,
+     "accepted": 31,
+     "silent": 12,
+     "auto": 19,
+     "flagged": 609,
+     "false_alarm": 54,
+     "silent_empty_shown": 1,
+     "guard_flags": 81,
+     "auto_rate": 0.02969,
+     "flag_rate": 0.95156
+    },
+    "Andalus": {
+     "n": 212,
+     "accepted": 4,
+     "silent": 0,
+     "auto": 4,
+     "flagged": 208,
+     "false_alarm": 7,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.01887,
+     "flag_rate": 0.98113
+    },
+    "AwamiNastaliq": {
+     "n": 661,
+     "accepted": 29,
+     "silent": 0,
+     "auto": 29,
+     "flagged": 632,
+     "false_alarm": 63,
+     "silent_empty_shown": 0,
+     "guard_flags": 96,
+     "auto_rate": 0.04387,
+     "flag_rate": 0.95613
+    },
+    "Courier New": {
+     "n": 657,
+     "accepted": 58,
+     "silent": 1,
+     "auto": 57,
+     "flagged": 599,
+     "false_alarm": 57,
+     "silent_empty_shown": 1,
+     "guard_flags": 166,
+     "auto_rate": 0.08676,
+     "flag_rate": 0.91172
+    },
+    "Urdu Typesetting": {
+     "n": 598,
+     "accepted": 8,
+     "silent": 1,
+     "auto": 7,
+     "flagged": 590,
+     "false_alarm": 35,
+     "silent_empty_shown": 1,
+     "guard_flags": 61,
+     "auto_rate": 0.01171,
+     "flag_rate": 0.98662
+    },
+    "NotoNastaliqUrdu": {
+     "n": 597,
+     "accepted": 43,
+     "silent": 0,
+     "auto": 43,
+     "flagged": 554,
+     "false_alarm": 201,
+     "silent_empty_shown": 0,
+     "guard_flags": 149,
+     "auto_rate": 0.07203,
+     "flag_rate": 0.92797
+    },
+    "Souzanchi": {
+     "n": 606,
+     "accepted": 38,
+     "silent": 6,
+     "auto": 32,
+     "flagged": 568,
+     "false_alarm": 126,
+     "silent_empty_shown": 1,
+     "guard_flags": 67,
+     "auto_rate": 0.05281,
+     "flag_rate": 0.93729
+    },
+    "Calibri": {
+     "n": 613,
+     "accepted": 61,
+     "silent": 4,
+     "auto": 57,
+     "flagged": 552,
+     "false_alarm": 71,
+     "silent_empty_shown": 4,
+     "guard_flags": 187,
+     "auto_rate": 0.09299,
+     "flag_rate": 0.90049
+    },
+    "Microsoft Uighur": {
+     "n": 617,
+     "accepted": 27,
+     "silent": 10,
+     "auto": 17,
+     "flagged": 590,
+     "false_alarm": 47,
+     "silent_empty_shown": 8,
+     "guard_flags": 99,
+     "auto_rate": 0.02755,
+     "flag_rate": 0.95624
+    },
+    "Aldhabi": {
+     "n": 652,
+     "accepted": 13,
+     "silent": 10,
+     "auto": 3,
+     "flagged": 639,
+     "false_alarm": 6,
+     "silent_empty_shown": 9,
+     "guard_flags": 48,
+     "auto_rate": 0.0046,
+     "flag_rate": 0.98006
+    },
+    "Gulzar": {
+     "n": 196,
+     "accepted": 2,
+     "silent": 0,
+     "auto": 2,
+     "flagged": 194,
+     "false_alarm": 4,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.0102,
+     "flag_rate": 0.9898
+    }
+   },
+   "source": {
+    "windows": {
+     "n": 5300,
+     "accepted": 283,
+     "silent": 39,
+     "auto": 244,
+     "flagged": 5017,
+     "false_alarm": 373,
+     "silent_empty_shown": 33,
+     "guard_flags": 956,
+     "auto_rate": 0.04604,
+     "flag_rate": 0.9466
+    },
+    "ofl": {
+     "n": 2700,
+     "accepted": 143,
+     "silent": 18,
+     "auto": 125,
+     "flagged": 2557,
+     "false_alarm": 448,
+     "silent_empty_shown": 2,
+     "guard_flags": 393,
+     "auto_rate": 0.0463,
+     "flag_rate": 0.94704
+    }
+   },
+   "stratum": {
+    "hardpair": {
+     "n": 600,
+     "accepted": 33,
+     "silent": 7,
+     "auto": 26,
+     "flagged": 567,
+     "false_alarm": 82,
+     "silent_empty_shown": 3,
+     "guard_flags": 227,
+     "auto_rate": 0.04333,
+     "flag_rate": 0.945
+    },
+    "grouped": {
+     "n": 3728,
+     "accepted": 197,
+     "silent": 38,
+     "auto": 159,
+     "flagged": 3531,
+     "false_alarm": 422,
+     "silent_empty_shown": 22,
+     "guard_flags": 779,
+     "auto_rate": 0.04265,
+     "flag_rate": 0.94716
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 159,
+     "silent": 5,
+     "auto": 154,
+     "flagged": 2466,
+     "false_alarm": 219,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.05867,
+     "flag_rate": 0.93943
+    },
+    "decimal": {
+     "n": 705,
+     "accepted": 5,
+     "silent": 5,
+     "auto": 0,
+     "flagged": 700,
+     "false_alarm": 82,
+     "silent_empty_shown": 4,
+     "guard_flags": 342,
+     "auto_rate": 0.0,
+     "flag_rate": 0.99291
+    },
+    "other": {
+     "n": 342,
+     "accepted": 32,
+     "silent": 2,
+     "auto": 30,
+     "flagged": 310,
+     "false_alarm": 16,
+     "silent_empty_shown": 1,
+     "guard_flags": 1,
+     "auto_rate": 0.08772,
+     "flag_rate": 0.90643
+    }
+   },
+   "kind": {
+    "amount": {
+     "n": 5216,
+     "accepted": 237,
+     "silent": 51,
+     "auto": 186,
+     "flagged": 4979,
+     "false_alarm": 589,
+     "silent_empty_shown": 30,
+     "guard_flags": 1349,
+     "auto_rate": 0.03566,
+     "flag_rate": 0.95456
+    },
+    "date": {
+     "n": 2625,
+     "accepted": 159,
+     "silent": 5,
+     "auto": 154,
+     "flagged": 2466,
+     "false_alarm": 219,
+     "silent_empty_shown": 5,
+     "guard_flags": 0,
+     "auto_rate": 0.05867,
+     "flag_rate": 0.93943
+    },
+    "serial": {
+     "n": 159,
+     "accepted": 30,
+     "silent": 1,
+     "auto": 29,
+     "flagged": 129,
+     "false_alarm": 13,
+     "silent_empty_shown": 0,
+     "guard_flags": 0,
+     "auto_rate": 0.18239,
+     "flag_rate": 0.81132
+    }
+   },
+   "occluded": {
+    "False": {
+     "n": 6648,
+     "accepted": 408,
+     "silent": 49,
+     "auto": 359,
+     "flagged": 6240,
+     "false_alarm": 751,
+     "silent_empty_shown": 30,
+     "guard_flags": 1200,
+     "auto_rate": 0.054,
+     "flag_rate": 0.93863
+    },
+    "True": {
+     "n": 1352,
+     "accepted": 18,
+     "silent": 8,
+     "auto": 10,
+     "flagged": 1334,
+     "false_alarm": 70,
+     "silent_empty_shown": 5,
+     "guard_flags": 149,
+     "auto_rate": 0.0074,
+     "flag_rate": 0.98669
+    }
+   },
+   "iou": {
+    "0.4-0.8": {
+     "n": 2763,
+     "accepted": 102,
+     "silent": 25,
+     "auto": 77,
+     "flagged": 2661,
+     "false_alarm": 231,
+     "silent_empty_shown": 20,
+     "guard_flags": 836,
+     "auto_rate": 0.02787,
+     "flag_rate": 0.96308
+    },
+    "lt0.4": {
+     "n": 2270,
+     "accepted": 133,
+     "silent": 25,
+     "auto": 108,
+     "flagged": 2137,
+     "false_alarm": 355,
+     "silent_empty_shown": 9,
+     "guard_flags": 512,
+     "auto_rate": 0.04758,
+     "flag_rate": 0.94141
+    }
+   }
+  }
+ },
+ "reader_level": {
+  "v1": {
+   "separators_in_truth": 8292,
+   "indicA_swaps": 1118,
+   "joint_swaps_A_and_B": 486,
+   "years": 2625,
+   "indicA_year_lost_corrected": 145
+  },
+  "v4-all": {
+   "separators_in_truth": 8292,
+   "indicA_swaps": 1624,
+   "joint_swaps_A_and_B": 702,
+   "years": 2625,
+   "indicA_year_lost_corrected": 30
+  },
+  "v4-dates": {
+   "separators_in_truth": 8292,
+   "indicA_swaps": 1118,
+   "joint_swaps_A_and_B": 486,
+   "years": 2625,
+   "indicA_year_lost_corrected": 30
+  },
+  "v1-shipped-templates (report only)": {
+   "separators_in_truth": 8292,
+   "indicA_swaps": 1118,
+   "joint_swaps_A_and_B": 190,
+   "years": 2625,
+   "indicA_year_lost_corrected": 145
+  }
+ },
+ "bars": {
+  "v4-all": {
+   "1_zero_silent": {
+    "silent": 38,
+    "accepted": 692,
+    "hardpair_silent": 2,
+    "pass": false
+   },
+   "2_auto_correct_gain": {
+    "v1": 0.02575,
+    "cand": 0.08175,
+    "gain": 0.056,
+    "mcnemar_b_cand_only": 476,
+    "mcnemar_c_v1_only": 28,
+    "p": 2.8855124720599553e-106,
+    "pass": false
+   },
+   "3_no_stratum_lower": {
+    "lower": [],
+    "pass": true
+   },
+   "pass_all": false
+  },
+  "v4-dates": {
+   "1_zero_silent": {
+    "silent": 45,
+    "accepted": 641,
+    "hardpair_silent": 4,
+    "pass": false
+   },
+   "2_auto_correct_gain": {
+    "v1": 0.02575,
+    "cand": 0.0745,
+    "gain": 0.04875,
+    "mcnemar_b_cand_only": 397,
+    "mcnemar_c_v1_only": 7,
+    "p": 1.6298222609223043e-107,
+    "pass": false
+   },
+   "3_no_stratum_lower": {
+    "lower": [],
+    "pass": true
+   },
+   "pass_all": false
+  }
+ },
+ "verdict": "v1 stays",
+ "notes": {
+  "silent_breakdown_all_cells": {
+   "v1": {
+    "empty_shown": 34,
+    "both_readers_agree_on_a_wrong_value": 9
+   },
+   "v4-all": {
+    "empty_shown": 24,
+    "agree_wrong": 14
+   },
+   "v4-dates": {
+    "empty_shown": 34,
+    "agree_wrong": 11
+   },
+   "v1-shipped-templates": {
+    "empty_shown": 35,
+    "agree_wrong": 22
+   }
+  },
+  "empty_shown": "both readers return nothing (e.g. a heavily degraded or occluded crop): agreement 'empty' and no flag in a one-cell document, so the cell is accepted with value null. Counted silent as pre-registered; in the full pipeline another check may flag an empty cell (not mirrored).",
+  "agree_wrong_examples": "both readers return the same fragment ('0', '00', '-000') of a degraded amount; joint date misreads (2030->2020, 27->...); a joint separator swap that the guard did not flag: app5 crop with truth 558,549 IQD, shown '٠٥٥٨٫٥٤٩' (leading 0 from IndicA), value 558.549, accepted in v1 and v4 runs.",
+  "accepted_volume": "only 249 (v1), 692 (v4-all), 641 (v4-dates) of 8,000 cells are accepted (flag rate 91-97%) under the phone-capture degradations of render_line(hard=1.0) with --script indic; bar 1's >= 3,000 accepted is not reached by any candidate."
+ }
+}
