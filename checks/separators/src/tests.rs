@@ -252,9 +252,13 @@ fn hard_pair_quiet_when_the_column_settles_it() {
     // A fils column (3 decimals, from amounts that read one way only): «٫» is the decimal mark.
     let t = amounts(Some("KWD"), &["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "١٫٢٣٤", "٧٬٨٠٠٫٠٠٠"]);
     assert!(run_both(t).is_empty());
-    // Whole dinars, written without a mark (a swap cannot make one): «٬» groups thousands.
-    let t = amounts(Some("IQD"), &["١٢٥٠٠٠٠", "٣٥٠٠٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
+    // Whole dinars, short amounts written without a mark (a swap cannot make one, and with at
+    // most 3 digits a dropped decimal mark cannot either): «٬» groups thousands.
+    let t = amounts(Some("IQD"), &["٥٠٠", "٧٥٠", "١٢٬٥٠٠", "٢٠٠"]);
     assert!(hard_pairs(t).is_empty());
+    // Long unseparated integers are no evidence (B3): «١٢٥٠٠٠٠» may be «١٢٥٠٫٠٠٠» with its mark lost.
+    let t = amounts(Some("IQD"), &["١٢٥٠٠٠٠", "٣٥٠٠٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
+    assert_eq!(hard_pairs(t).len(), 1);
     // Grouped millions are hard pairs too («١٬٢٥٠٬٠٠٠» read for «١٬٢٥٠٫٠٠٠»): with no total or
     // balance, every cell of such a column asks (the price of no silent swap).
     let t = amounts(Some("IQD"), &["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
@@ -371,7 +375,7 @@ fn hard_pair_indic_regression_by_currency() {
         assert_eq!(got, want.map(|s| hp("r0", "amount", s)).into_iter().collect::<Vec<_>>(), "{cur} {raw}");
     }
     // With each column's own evidence: settled (quiet), or named once, by `column_forms` or here.
-    let iqd = ["١٢٥٠٠٠٠", "٣٥٠٠٠٠٠", "٢٧٥٠٠٠٠"];
+    let iqd = ["٥٠٠", "٧٥٠", "٢٥٠"];
     let usd = ["١٢٬٥٠٠٫٥٠", "٧٫٢٥", "٤٠٫٠٠"];
     let kwd = ["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "٧٬٨٠٠٫٠٠٠"];
     for (cur, col) in [("IQD", iqd), ("USD", usd), ("KWD", kwd)] {
@@ -478,6 +482,18 @@ fn hard_pair_swapped_alike_across_the_column_is_flagged() {
     // E: fils items «١٢٫٥٠٠, ٧٫٥٠٠» and total «٢٠٫٠٠٠», all swapped: the total adds up.
     let t = totals_table(&["١٢٬٥٠٠", "٧٬٥٠٠"], "٢٠٬٠٠٠");
     every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٥٠٠")]);
+    // L (round 3, B3): fils «١٢٫٥٠٠, ٧٫٢٥٠, ٣٫١٠٧, ٤٫٠٠٠»; two read «٬», two lose the mark
+    // alike («٣١٠٧», «٤٠٠٠»). Integers of 4+ digits are no whole-amount evidence, so the two
+    // swapped pairs stay flagged. (The two dropped-mark cells are a known follow-up.)
+    let t = amounts(None, &["١٢٬٥٠٠", "٧٬٢٥٠", "٣١٠٧", "٤٠٠٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠")]);
+}
+
+/// M (round 3): short unseparated integers still settle a whole-dinar column.
+#[test]
+fn hard_pair_short_integers_settle_a_whole_column() {
+    let t = amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٥٠٠", "٧٥٠"]);
+    assert!(hard_pairs(t).is_empty());
 }
 
 /// The text-layer skip follows the value's source, `reads[0]`, not the other reads.

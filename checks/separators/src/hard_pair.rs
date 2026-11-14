@@ -206,8 +206,11 @@ fn column_says(all: &[Entry<'_>], me: usize, col: &Column) -> Option<Mark> {
     }
     // Mostly whole amounts: independent ones are unseparated integers (a swap cannot make one)
     // or grouped amounts whose last-mark swap is malformed. At least two besides the cell.
+    // An unseparated integer votes only with at most 3 digits: a 3-decimal amount whose mark
+    // was dropped («٣٫١٠٧» read «٣١٠٧») always has at least 4, and is the same misread (B3).
     let n_plain = by_scale.get(&0).copied().unwrap_or(0);
-    if others(&|f| f.money.scale == 0) >= 2 && n_plain * 2 > n {
+    let whole_voter = |f: &Form| f.money.scale == 0 && (f.seps > 0 || f.digits.len() <= 3);
+    if others(&whole_voter) >= 2 && n_plain * 2 > n {
         return Some(Mark::Group);
     }
     // A unit price may have more decimals than its currency's money. Dormant while the pipeline
