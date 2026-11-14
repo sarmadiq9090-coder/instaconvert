@@ -1,0 +1,3273 @@
+{
+ "note": "Read-only diagnosis of INDIC_APP_V5 silent cells (bench/train/INDIC_APP_V5.md runs, app df03f78). Set A decision unchanged; no model trained or retuned. Degradations are replayed from each crop seed (identical PNG for every listed crop).",
+ "non_empty_silent": {
+  "v1": [
+   {
+    "id": "app5-0000368",
+    "truth": "8,751",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Microsoft Uighur",
+    "font": "msuighub.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0",
+     "p_min": 0.5958,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "0",
+     "p_min": 0.8,
+     "alts": [
+      "."
+     ]
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 11,
+     "px": 31,
+     "ink": [
+      64,
+      64,
+      64
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.86,
+      0.93
+     ],
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": true,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 10.8,
+     "salt": false,
+     "gray": false,
+     "jpeg": 82
+    }
+   },
+   {
+    "id": "app5-0001033",
+    "truth": "558,549",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0558.549",
+     "p_min": 0.5405,
+     "alts": [
+      "0558,549",
+      "-558.549",
+      "0551.549",
+      "0558.449"
+     ]
+    },
+    "indicB": {
+     "raw": "558.549",
+     "p_min": 0.8,
+     "alts": [
+      "558,549"
+     ]
+    },
+    "value": {
+     "minor": "558549",
+     "scale": 3,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "joint separator swap shown with a leading 0 (guard escape; with the guard author)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 12,
+     "px": 33,
+     "ink": [
+      100,
+      100,
+      100
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.93,
+      1.02
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.56,
+     "blur": null,
+     "noise": 8.8,
+     "salt": true,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0001040",
+    "truth": "233,787",
+    "kind": "amount",
+    "cur": "KWD",
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "2",
+     "p_min": 0.5625,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "2",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "2",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only a few zeros/digits of a degraded number (value 0 or tiny)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 12,
+     "px": 33,
+     "ink": [
+      77,
+      77,
+      77
+     ],
+     "paper": [
+      207,
+      202,
+      197
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": true,
+     "signature": false,
+     "occluded": true,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": 1.13,
+     "perspective": false,
+     "curl": 2.48,
+     "low_dpi": null,
+     "blur": "gauss 1.17",
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0001605",
+    "truth": "459.512",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Sakkal Majalla",
+    "font": "majallab.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "45512",
+     "p_min": 0.3329,
+     "alts": [
+      "44512"
+     ]
+    },
+    "indicB": {
+     "raw": "45,512",
+     "p_min": 0.8,
+     "alts": [
+      "45.512"
+     ]
+    },
+    "value": {
+     "minor": "45512",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "separator dropped or changed by both readers (decimal mark lost); passes format checks",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      38,
+      38,
+      38
+     ],
+     "paper": [
+      220,
+      214,
+      214
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": true,
+     "signature": false,
+     "occluded": true,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": -0.78,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.63,
+     "blur": "gauss 1.25",
+     "noise": 12.4,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0004794",
+    "truth": "945.828",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Arabic Typesetting",
+    "font": "arabtype.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "945828",
+     "p_min": 0.5496,
+     "alts": [
+      "94,828"
+     ]
+    },
+    "indicB": {
+     "raw": "945828",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "945828",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "separator dropped or changed by both readers (decimal mark lost); passes format checks",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 10,
+     "px": 28,
+     "ink": [
+      110,
+      110,
+      110
+     ],
+     "paper": [
+      234,
+      231,
+      222
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "bleed",
+     "rotate": 0.23,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 13.9,
+     "salt": false,
+     "gray": true,
+     "jpeg": 33
+    }
+   },
+   {
+    "id": "app5-0005432",
+    "truth": "15,000",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Aldhabi",
+    "font": "aldhabi.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0",
+     "p_min": 0.6101,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "-000",
+     "p_min": 0.8,
+     "alts": [
+      "-900",
+      "-090",
+      "-009"
+     ]
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 150,
+     "pt": 25,
+     "px": 52,
+     "ink": [
+      23,
+      31,
+      148
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.89,
+      0.96
+     ],
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": false,
+     "curl": 2.5,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0006406",
+    "truth": "2002/03/27",
+    "kind": "date",
+    "cur": null,
+    "family": "Courier New",
+    "font": "cour.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "2002/02/27",
+     "p_min": 0.5116,
+     "alts": [
+      "2,02/02/27",
+      "20,2/02/27",
+      "2002/03/27",
+      "2003/02/27"
+     ]
+    },
+    "indicB": {
+     "raw": "2002/02/27",
+     "p_min": 0.6,
+     "alts": [
+      "2052/02/27",
+      "2002/03/27",
+      "2002/52/27"
+     ]
+    },
+    "value": {
+     "cal": "gregorian",
+     "iso": "2002-02-27",
+     "t": "date"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 14,
+     "px": 39,
+     "ink": [
+      32,
+      32,
+      32
+     ],
+     "paper": [
+      211,
+      208,
+      190
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": 1.61,
+     "perspective": true,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 61
+    }
+   },
+   {
+    "id": "app5-0007090",
+    "truth": "1,959",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Uighur",
+    "font": "msuighur.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "-0",
+     "p_min": 0.3927,
+     "alts": [
+      "20"
+     ]
+    },
+    "indicB": {
+     "raw": "0-",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      87,
+      87,
+      87
+     ],
+     "paper": [
+      220,
+      211,
+      208
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": true,
+     "occluded": true,
+     "uneven_light": [
+      0.76,
+      1.02
+     ],
+     "ink_morph": "thin",
+     "rotate": -1.26,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.5,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0007540",
+    "truth": "492,310",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "492,210",
+     "p_min": 0.3175,
+     "alts": [
+      "492.210",
+      "-92,210",
+      "492,310"
+     ]
+    },
+    "indicB": {
+     "raw": "492,210",
+     "p_min": 0.8,
+     "alts": [
+      "492.210"
+     ]
+    },
+    "value": {
+     "minor": "492210",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 150,
+     "pt": 10,
+     "px": 21,
+     "ink": [
+      23,
+      23,
+      23
+     ],
+     "paper": [
+      245,
+      238,
+      242
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": -1.88,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 9.7,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   }
+  ],
+  "v1_shipped": [
+   {
+    "id": "app5-0000121",
+    "truth": "594,500",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Aldhabi",
+    "font": "aldhabi.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "-000",
+     "p_min": 0.4166,
+     "alts": [
+      "0000"
+     ]
+    },
+    "indicB": {
+     "raw": "-0000",
+     "p_min": 0.6,
+     "alts": [
+      "-,000",
+      "-0,00"
+     ]
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 8,
+     "px": 33,
+     "ink": [
+      25,
+      50,
+      158
+     ],
+     "paper": [
+      216,
+      213,
+      207
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [
+      "top",
+      "bottom"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.8,
+      1.05
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": true,
+     "curl": 2.01,
+     "low_dpi": 0.51,
+     "blur": "gauss 0.79",
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 65
+    }
+   },
+   {
+    "id": "app5-0000930",
+    "truth": "325,649",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "32549",
+     "p_min": 0.6882,
+     "alts": [
+      "33549",
+      "32546"
+     ]
+    },
+    "indicB": {
+     "raw": "32549",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "32549",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 14,
+     "px": 58,
+     "ink": [
+      25,
+      25,
+      25
+     ],
+     "paper": [
+      231,
+      230,
+      226
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": true,
+     "signature": false,
+     "occluded": true,
+     "uneven_light": [
+      0.79,
+      1.01
+     ],
+     "ink_morph": "bleed",
+     "rotate": 0.16,
+     "perspective": false,
+     "curl": 1.55,
+     "low_dpi": null,
+     "blur": "gauss 0.91",
+     "noise": null,
+     "salt": false,
+     "gray": true,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0001040",
+    "truth": "233,787",
+    "kind": "amount",
+    "cur": "KWD",
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "2",
+     "p_min": 0.5625,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "2",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "2",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only a few zeros/digits of a degraded number (value 0 or tiny)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 12,
+     "px": 33,
+     "ink": [
+      77,
+      77,
+      77
+     ],
+     "paper": [
+      207,
+      202,
+      197
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": true,
+     "signature": false,
+     "occluded": true,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": 1.13,
+     "perspective": false,
+     "curl": 2.48,
+     "low_dpi": null,
+     "blur": "gauss 1.17",
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0001168",
+    "truth": "5,656,107",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "5,656,157",
+     "p_min": 0.8194,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "5,656,157",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "5656157",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      0,
+      0,
+      0
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "bottom",
+      "left"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 66
+    }
+   },
+   {
+    "id": "app5-0001284",
+    "truth": "2,034,124",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Souzanchi",
+    "font": "Shahab-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "3034134",
+     "p_min": 0.486,
+     "alts": [
+      "3,34134"
+     ]
+    },
+    "indicB": {
+     "raw": "3,034,134",
+     "p_min": 0.6,
+     "alts": [
+      "3.034,134"
+     ]
+    },
+    "value": {
+     "minor": "3034134",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 27,
+     "px": 112,
+     "ink": [
+      1,
+      1,
+      1
+     ],
+     "paper": [
+      245,
+      241,
+      226
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "bleed",
+     "rotate": -0.99,
+     "perspective": true,
+     "curl": false,
+     "low_dpi": 0.61,
+     "blur": "box 5",
+     "noise": 10.2,
+     "salt": true,
+     "gray": false,
+     "jpeg": 32
+    }
+   },
+   {
+    "id": "app5-0002464",
+    "truth": "422,571,394",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "433,571,394",
+     "p_min": 0.4773,
+     "alts": [
+      "432,571,394",
+      "423,571,394",
+      "433,471,394"
+     ]
+    },
+    "indicB": {
+     "raw": "433,571,394",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "433571394",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 16,
+     "px": 44,
+     "ink": [
+      33,
+      33,
+      33
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.88,
+      0.91
+     ],
+     "ink_morph": null,
+     "rotate": -0.22,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0002791",
+    "truth": "315,880",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "35880",
+     "p_min": 0.6616,
+     "alts": [
+      "3588,"
+     ]
+    },
+    "indicB": {
+     "raw": "35,880",
+     "p_min": 0.8,
+     "alts": [
+      "-5,880"
+     ]
+    },
+    "value": {
+     "minor": "35880",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 28,
+     "px": 78,
+     "ink": [
+      51,
+      51,
+      51
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "bottom"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": 2.18,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": "gauss 1.01",
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0002815",
+    "truth": "904,299,649",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Souzanchi",
+    "font": "Shahab-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "904399649",
+     "p_min": 0.7147,
+     "alts": [
+      "904369649",
+      "904399646",
+      "904396649",
+      "9,4399649"
+     ]
+    },
+    "indicB": {
+     "raw": "904,399,649",
+     "p_min": 0.6,
+     "alts": [
+      "9044399,649",
+      "904,3991649"
+     ]
+    },
+    "value": {
+     "minor": "904399649",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 26,
+     "px": 72,
+     "ink": [
+      26,
+      26,
+      26
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.51,
+     "blur": "box 5",
+     "noise": 10.6,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0003209",
+    "truth": "1,342",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Souzanchi",
+    "font": "Shahab-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "1343",
+     "p_min": 0.6253,
+     "alts": [
+      "1342"
+     ]
+    },
+    "indicB": {
+     "raw": "1,343",
+     "p_min": 0.6,
+     "alts": [
+      "1,34.",
+      "1,-43"
+     ]
+    },
+    "value": {
+     "minor": "1343",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 10,
+     "px": 28,
+     "ink": [
+      1,
+      1,
+      1
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": -1.91,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": "gauss 0.91",
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0003581",
+    "truth": "94,256",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "94356",
+     "p_min": 0.5843,
+     "alts": [
+      "94346",
+      "54356"
+     ]
+    },
+    "indicB": {
+     "raw": "94,356",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "94356",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 28,
+     "px": 78,
+     "ink": [
+      19,
+      34,
+      114
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.93,
+      1.02
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 37
+    }
+   },
+   {
+    "id": "app5-0003731",
+    "truth": "864,627",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "864,637",
+     "p_min": 0.7133,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "864,637",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "864637",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 18,
+     "px": 75,
+     "ink": [
+      33,
+      33,
+      33
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.8,
+      0.99
+     ],
+     "ink_morph": null,
+     "rotate": -1.9,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.7,
+     "blur": null,
+     "noise": 6.8,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0004080",
+    "truth": "542,250",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Microsoft Uighur",
+    "font": "msuighur.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0542.250",
+     "p_min": 0.2512,
+     "alts": [
+      "-542.250",
+      "0542,250",
+      "0442.250",
+      "0543.250"
+     ]
+    },
+    "indicB": {
+     "raw": "542.250",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "542250",
+     "scale": 3,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "joint separator swap shown with a leading 0 (guard escape; with the guard author)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 28,
+     "px": 78,
+     "ink": [
+      19,
+      19,
+      19
+     ],
+     "paper": [
+      222,
+      214,
+      221
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": true,
+     "gray": false,
+     "jpeg": 79
+    }
+   },
+   {
+    "id": "app5-0004665",
+    "truth": "5,282,484",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "5,383,484",
+     "p_min": 0.4506,
+     "alts": [
+      "5,283,484",
+      "5,382,484",
+      "4,383,484",
+      "50383,484"
+     ]
+    },
+    "indicB": {
+     "raw": "5,383,484",
+     "p_min": 0.8,
+     "alts": [
+      "5,783,484"
+     ]
+    },
+    "value": {
+     "minor": "5383484",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 9,
+     "px": 38,
+     "ink": [
+      10,
+      50,
+      115
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.95,
+      0.97
+     ],
+     "ink_morph": null,
+     "rotate": -1.21,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": true,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0004794",
+    "truth": "945.828",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Arabic Typesetting",
+    "font": "arabtype.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "945828",
+     "p_min": 0.5496,
+     "alts": [
+      "94,828"
+     ]
+    },
+    "indicB": {
+     "raw": "945828",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "945828",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "separator dropped or changed by both readers (decimal mark lost); passes format checks",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 10,
+     "px": 28,
+     "ink": [
+      110,
+      110,
+      110
+     ],
+     "paper": [
+      234,
+      231,
+      222
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "bleed",
+     "rotate": 0.23,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 13.9,
+     "salt": false,
+     "gray": true,
+     "jpeg": 33
+    }
+   },
+   {
+    "id": "app5-0005427",
+    "truth": "43,957,751.82",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "4395775783",
+     "p_min": 0.3931,
+     "alts": [
+      "4395774783",
+      "4394775783"
+     ]
+    },
+    "indicB": {
+     "raw": "43957,75783",
+     "p_min": 0.6,
+     "alts": [
+      "43957,75782",
+      "43957275783"
+     ]
+    },
+    "value": {
+     "minor": "4395775783",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "separator dropped or changed by both readers (decimal mark lost); passes format checks",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 150,
+     "pt": 11,
+     "px": 23,
+     "ink": [
+      39,
+      22,
+      148
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.92,
+      1.02
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0005818",
+    "truth": "7855268",
+    "kind": "serial",
+    "cur": null,
+    "family": "Souzanchi",
+    "font": "Shahab-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "7855368",
+     "p_min": 0.6033,
+     "alts": [
+      "7855268"
+     ]
+    },
+    "indicB": {
+     "raw": "7855368",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "t": "int",
+     "v": "7855368"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 16,
+     "px": 44,
+     "ink": [
+      28,
+      22,
+      152
+     ],
+     "paper": [
+      218,
+      213,
+      198
+     ],
+     "stroke": 1,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": true,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0005905",
+    "truth": "1,805,317",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "1,855,317",
+     "p_min": 0.2977,
+     "alts": [
+      "1,845,317",
+      "1,85,,317",
+      "1,8550317"
+     ]
+    },
+    "indicB": {
+     "raw": "1,855,317",
+     "p_min": 0.8,
+     "alts": [
+      "0,855,317",
+      "1,805,317",
+      "1,855,307"
+     ]
+    },
+    "value": {
+     "minor": "1855317",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 150,
+     "pt": 9,
+     "px": 19,
+     "ink": [
+      19,
+      19,
+      19
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "top",
+      "bottom",
+      "left"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": 2.1,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 41
+    }
+   },
+   {
+    "id": "app5-0006733",
+    "truth": "1,352",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "1353",
+     "p_min": 0.5506,
+     "alts": [
+      "1352",
+      "7353"
+     ]
+    },
+    "indicB": {
+     "raw": "1,353",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "1353",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 16,
+     "px": 67,
+     "ink": [
+      15,
+      54,
+      135
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.78,
+      1.01
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": "gauss 0.44",
+     "noise": null,
+     "salt": true,
+     "gray": false,
+     "jpeg": 81
+    }
+   },
+   {
+    "id": "app5-0007090",
+    "truth": "1,959",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Uighur",
+    "font": "msuighur.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "-0",
+     "p_min": 0.3927,
+     "alts": [
+      "20"
+     ]
+    },
+    "indicB": {
+     "raw": "0-",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      87,
+      87,
+      87
+     ],
+     "paper": [
+      220,
+      211,
+      208
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": true,
+     "occluded": true,
+     "uneven_light": [
+      0.76,
+      1.02
+     ],
+     "ink_morph": "thin",
+     "rotate": -1.26,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.5,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0007182",
+    "truth": "7,528",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "7538",
+     "p_min": 0.7801,
+     "alts": [
+      "1538"
+     ]
+    },
+    "indicB": {
+     "raw": "7,538",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "7538",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 11,
+     "px": 46,
+     "ink": [
+      9,
+      9,
+      9
+     ],
+     "paper": [
+      237,
+      232,
+      223
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.92,
+      1.0
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 52
+    }
+   },
+   {
+    "id": "app5-0007448",
+    "truth": "912,389,673",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "913,389,673",
+     "p_min": 0.6332,
+     "alts": [
+      "973,389,673",
+      "912,389,673"
+     ]
+    },
+    "indicB": {
+     "raw": "913,389,673",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "913389673",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 11,
+     "px": 31,
+     "ink": [
+      4,
+      4,
+      4
+     ],
+     "paper": [
+      217,
+      214,
+      215
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "top"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.99,
+      1.0
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 4.3,
+     "salt": false,
+     "gray": true,
+     "jpeg": 32
+    }
+   },
+   {
+    "id": "app5-0007840",
+    "truth": "329,090",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Souzanchi",
+    "font": "Shahab-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "339090",
+     "p_min": 0.7,
+     "alts": [
+      "339060",
+      "329090",
+      "339,90"
+     ]
+    },
+    "indicB": {
+     "raw": "339,090",
+     "p_min": 0.6,
+     "alts": [
+      "3392090"
+     ]
+    },
+    "value": {
+     "minor": "339090",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      84,
+      84,
+      84
+     ],
+     "paper": [
+      226,
+      223,
+      218
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 10.5,
+     "salt": false,
+     "gray": false,
+     "jpeg": 64
+    }
+   }
+  ],
+  "v4": [
+   {
+    "id": "app5-0000336",
+    "truth": "9,217",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Calibri",
+    "font": "calibri.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "00",
+     "p_min": 0.8328,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "-00",
+     "p_min": 0.6,
+     "alts": [
+      "--0"
+     ]
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 10,
+     "px": 28,
+     "ink": [
+      87,
+      87,
+      87
+     ],
+     "paper": [
+      226,
+      219,
+      209
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "thin",
+     "rotate": -2.12,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 42
+    }
+   },
+   {
+    "id": "app5-0000950",
+    "truth": "4405757",
+    "kind": "serial",
+    "cur": null,
+    "family": "Mikhak",
+    "font": "Mikhak-Black.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "4455757",
+     "p_min": 0.8956,
+     "alts": [
+      "44,5757"
+     ]
+    },
+    "indicB": {
+     "raw": "4455757",
+     "p_min": 0.6,
+     "alts": [
+      "4405757"
+     ]
+    },
+    "value": {
+     "t": "int",
+     "v": "4455757"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 11,
+     "px": 31,
+     "ink": [
+      15,
+      15,
+      15
+     ],
+     "paper": [
+      226,
+      217,
+      206
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": true,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0000959",
+    "truth": "12,178",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Calibri",
+    "font": "calibri.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0",
+     "p_min": 0.9515,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "00",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 150,
+     "pt": 12,
+     "px": 25,
+     "ink": [
+      10,
+      34,
+      132
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "bottom"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": false,
+     "curl": 1.37,
+     "low_dpi": null,
+     "blur": "gauss 0.70",
+     "noise": 3.2,
+     "salt": false,
+     "gray": true,
+     "jpeg": 88
+    }
+   },
+   {
+    "id": "app5-0001033",
+    "truth": "558,549",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0558.549",
+     "p_min": 0.5743,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "558.549",
+     "p_min": 0.8,
+     "alts": [
+      "558,549"
+     ]
+    },
+    "value": {
+     "minor": "558549",
+     "scale": 3,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "joint separator swap shown with a leading 0 (guard escape; with the guard author)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 12,
+     "px": 33,
+     "ink": [
+      100,
+      100,
+      100
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.93,
+      1.02
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.56,
+     "blur": null,
+     "noise": 8.8,
+     "salt": true,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0001648",
+    "truth": "747.917",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Calibri",
+    "font": "calibril.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "00",
+     "p_min": 0.917,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "000",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 11,
+     "px": 31,
+     "ink": [
+      54,
+      54,
+      54
+     ],
+     "paper": [
+      240,
+      233,
+      234
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.63,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0002266",
+    "truth": "-814428484",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Uighur",
+    "font": "msuighub.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0",
+     "p_min": 0.9694,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "000,000",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 10,
+     "px": 28,
+     "ink": [
+      99,
+      99,
+      99
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "right"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "thin",
+     "rotate": -0.75,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.62,
+     "blur": null,
+     "noise": 7.8,
+     "salt": false,
+     "gray": false,
+     "jpeg": 54
+    }
+   },
+   {
+    "id": "app5-0002423",
+    "truth": "21/02/2030",
+    "kind": "date",
+    "cur": null,
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "21/02/2020",
+     "p_min": 0.9782,
+     "alts": [
+      "21/02/2030",
+      "21/02/3020"
+     ]
+    },
+    "indicB": {
+     "raw": "21/02/2020",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "cal": "gregorian",
+     "iso": "2020-02-21",
+     "t": "date"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 11,
+     "px": 46,
+     "ink": [
+      27,
+      27,
+      27
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [
+      "top",
+      "bottom"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": true,
+     "curl": 0.73,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 9.6,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0003688",
+    "truth": "2030/06/19",
+    "kind": "date",
+    "cur": null,
+    "family": "Arabic Typesetting",
+    "font": "arabtype.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "2030/06/10",
+     "p_min": 0.5445,
+     "alts": [
+      "2030/06/19"
+     ]
+    },
+    "indicB": {
+     "raw": "203006/10",
+     "p_min": 0.6,
+     "alts": [
+      "203009/10",
+      "203006/15"
+     ]
+    },
+    "value": {
+     "cal": "gregorian",
+     "iso": "2030-06-10",
+     "t": "date"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 10,
+     "px": 28,
+     "ink": [
+      59,
+      59,
+      59
+     ],
+     "paper": [
+      246,
+      242,
+      233
+     ],
+     "stroke": 1,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 67
+    }
+   },
+   {
+    "id": "app5-0005432",
+    "truth": "15,000",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Aldhabi",
+    "font": "aldhabi.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0000",
+     "p_min": 0.2836,
+     "alts": [
+      "4000"
+     ]
+    },
+    "indicB": {
+     "raw": "-000",
+     "p_min": 0.8,
+     "alts": [
+      "-900",
+      "-090",
+      "-009"
+     ]
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 150,
+     "pt": 25,
+     "px": 52,
+     "ink": [
+      23,
+      31,
+      148
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.89,
+      0.96
+     ],
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": false,
+     "curl": 2.5,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   },
+   {
+    "id": "app5-0005805",
+    "truth": "22/1/2013",
+    "kind": "date",
+    "cur": null,
+    "family": "Microsoft Sans Serif",
+    "font": "micross.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "22/1/2012",
+     "p_min": 0.8615,
+     "alts": [
+      "22/1/2013",
+      "22/1/3012",
+      "32/1/2012"
+     ]
+    },
+    "indicB": {
+     "raw": "22/1/2012",
+     "p_min": 0.8,
+     "alts": [
+      "22/1/2512"
+     ]
+    },
+    "value": {
+     "cal": "gregorian",
+     "iso": "2012-01-22",
+     "t": "date"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      3,
+      3,
+      3
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.89,
+      0.93
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 40
+    }
+   },
+   {
+    "id": "app5-0006456",
+    "truth": "2575009380",
+    "kind": "serial",
+    "cur": null,
+    "family": "Mikhak",
+    "font": "Mikhak-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "2575559385",
+     "p_min": 0.8923,
+     "alts": [
+      "2575,59385",
+      "2575599385"
+     ]
+    },
+    "indicB": {
+     "raw": "2575559385",
+     "p_min": 0.8,
+     "alts": [
+      "2576559385"
+     ]
+    },
+    "value": {
+     "t": "int",
+     "v": "2575559385"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 12,
+     "px": 33,
+     "ink": [
+      22,
+      43,
+      140
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": [
+      0.78,
+      0.98
+     ],
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": true,
+     "curl": false,
+     "low_dpi": null,
+     "blur": null,
+     "noise": 13.8,
+     "salt": false,
+     "gray": false,
+     "jpeg": 40
+    }
+   },
+   {
+    "id": "app5-0006737",
+    "truth": "220993341402",
+    "kind": "serial",
+    "cur": null,
+    "family": "Mikhak",
+    "font": "Mikhak-Regular.ttf",
+    "source": "ofl",
+    "indicA": {
+     "raw": "225993341452",
+     "p_min": 0.9726,
+     "alts": [
+      "235993341452",
+      "225993341453",
+      "325993341452"
+     ]
+    },
+    "indicB": {
+     "raw": "225993341452",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "t": "int",
+     "v": "225993341452"
+    },
+    "flags": [],
+    "cause": "both readers misread the same digit(s); passes every one-cell check (needs row/column context or a confidence rule)",
+    "fragment": false,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      21,
+      21,
+      21
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": true,
+     "rules": [
+      "left"
+     ],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": null,
+     "rotate": null,
+     "perspective": true,
+     "curl": false,
+     "low_dpi": null,
+     "blur": "box 5",
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": 30
+    }
+   },
+   {
+    "id": "app5-0006999",
+    "truth": "768,039",
+    "kind": "amount",
+    "cur": "USD",
+    "family": "Microsoft Uighur",
+    "font": "msuighur.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0",
+     "p_min": 0.5695,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "0-",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 200,
+     "pt": 12,
+     "px": 33,
+     "ink": [
+      6,
+      6,
+      6
+     ],
+     "paper": [
+      255,
+      255,
+      255
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": false,
+     "occluded": false,
+     "uneven_light": false,
+     "ink_morph": "thin",
+     "rotate": null,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.69,
+     "blur": null,
+     "noise": 2.8,
+     "salt": false,
+     "gray": false,
+     "jpeg": 70
+    }
+   },
+   {
+    "id": "app5-0007090",
+    "truth": "1,959",
+    "kind": "amount",
+    "cur": "IQD",
+    "family": "Microsoft Uighur",
+    "font": "msuighur.ttf",
+    "source": "windows",
+    "indicA": {
+     "raw": "0",
+     "p_min": 0.9582,
+     "alts": []
+    },
+    "indicB": {
+     "raw": "0-",
+     "p_min": 1.0,
+     "alts": []
+    },
+    "value": {
+     "minor": "0",
+     "scale": 0,
+     "t": "money"
+    },
+    "flags": [],
+    "cause": "fragment: both readers read only zeros or a fragment of a degraded number (value 0)",
+    "fragment": true,
+    "replay_identical": true,
+    "degradations": {
+     "dpi": 300,
+     "pt": 10,
+     "px": 42,
+     "ink": [
+      87,
+      87,
+      87
+     ],
+     "paper": [
+      220,
+      211,
+      208
+     ],
+     "stroke": 0,
+     "neighbour_line": false,
+     "rules": [],
+     "stamp": false,
+     "signature": true,
+     "occluded": true,
+     "uneven_light": [
+      0.76,
+      1.02
+     ],
+     "ink_morph": "thin",
+     "rotate": -1.26,
+     "perspective": false,
+     "curl": false,
+     "low_dpi": 0.5,
+     "blur": null,
+     "noise": null,
+     "salt": false,
+     "gray": false,
+     "jpeg": null
+    }
+   }
+  ]
+ },
+ "counts": {
+  "v1_pinned": {
+   "non_empty": 9,
+   "empty": 34
+  },
+  "v1_shipped_templates": {
+   "non_empty": 22,
+   "empty": 35
+  },
+  "v4_all": {
+   "non_empty": 14,
+   "empty": 24
+  }
+ },
+ "real_app_code_paths": {
+  "empty_read_not_flagged_by_agreement": "checks/agreement/src/lib.rs:85-86 (all reads empty -> continue)",
+  "num_empty_only_required_roles": "checks/numbers/src/lib.rs:416-429 (empty money cell flagged only for Balance, or Amount in a non-balance table, or text-layer ink; Debit/Credit in balance tables are not)",
+  "ink_known_only_for_text_layer": "crates/pipeline/src/assemble.rs:209-238 (tight_ink box -> OCR job; reads with empty raw carry no ink marker) vs assemble.rs:224-230 and 830-851 (text-layer-ink, pipe_cell_no_layer, text layers only)",
+  "row_context_backstops_not_in_harness": [
+   "checks/balance/src/lib.rs:29 bal_row (running balance)",
+   "checks/totals/src/lib.rs:16 tot_mismatch",
+   "checks/dates/src/lib.rs:43-45 date_back, date_outlier",
+   "checks/serials/src/lib.rs:23-26 ser_gap, ser_dup, ser_back",
+   "checks/separators sep_total_*/sep_balance_*"
+  ],
+  "tesseract_not_usable_for_indic": "crates/models/src/lib.rs:121-122 (ara traineddata prints only U+0660 and U+0661)"
+ },
+ "fix_estimates": {
+  "set_a (report only; thresholds not fitted here)": {
+   "v1": {
+    "base": {
+     "accepted": 249,
+     "silent": 43,
+     "silent_empty": 34,
+     "auto": 206
+    },
+    "rules": {
+     "A_pmin_floor_0.90": {
+      "silent_caught": 9,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 167,
+      "silent_left": 34,
+      "autocorrect_kept": 39
+     },
+     "B_crnn_alts_present": {
+      "silent_caught": 6,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 167,
+      "silent_left": 37,
+      "autocorrect_kept": 39
+     },
+     "C_ink_but_empty": {
+      "silent_caught": 34,
+      "silent_caught_empty": 34,
+      "autocorrect_lost": 0,
+      "silent_left": 9,
+      "autocorrect_kept": 206
+     },
+     "D_ocr_zero_amount": {
+      "silent_caught": 3,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 0,
+      "silent_left": 40,
+      "autocorrect_kept": 206
+     },
+     "A+C": {
+      "silent_caught": 43,
+      "silent_caught_empty": 34,
+      "autocorrect_lost": 167,
+      "silent_left": 0,
+      "autocorrect_kept": 39
+     },
+     "A+C+D": {
+      "silent_caught": 43,
+      "silent_caught_empty": 34,
+      "autocorrect_lost": 167,
+      "silent_left": 0,
+      "autocorrect_kept": 39
+     },
+     "B+C": {
+      "silent_caught": 40,
+      "silent_caught_empty": 34,
+      "autocorrect_lost": 167,
+      "silent_left": 3,
+      "autocorrect_kept": 39
+     }
+    }
+   },
+   "v1_shipped": {
+    "base": {
+     "accepted": 426,
+     "silent": 57,
+     "silent_empty": 35,
+     "auto": 369
+    },
+    "rules": {
+     "A_pmin_floor_0.90": {
+      "silent_caught": 22,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 333,
+      "silent_left": 35,
+      "autocorrect_kept": 36
+     },
+     "B_crnn_alts_present": {
+      "silent_caught": 19,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 318,
+      "silent_left": 38,
+      "autocorrect_kept": 51
+     },
+     "C_ink_but_empty": {
+      "silent_caught": 35,
+      "silent_caught_empty": 35,
+      "autocorrect_lost": 0,
+      "silent_left": 22,
+      "autocorrect_kept": 369
+     },
+     "D_ocr_zero_amount": {
+      "silent_caught": 2,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 0,
+      "silent_left": 55,
+      "autocorrect_kept": 369
+     },
+     "A+C": {
+      "silent_caught": 57,
+      "silent_caught_empty": 35,
+      "autocorrect_lost": 333,
+      "silent_left": 0,
+      "autocorrect_kept": 36
+     },
+     "A+C+D": {
+      "silent_caught": 57,
+      "silent_caught_empty": 35,
+      "autocorrect_lost": 333,
+      "silent_left": 0,
+      "autocorrect_kept": 36
+     },
+     "B+C": {
+      "silent_caught": 54,
+      "silent_caught_empty": 35,
+      "autocorrect_lost": 318,
+      "silent_left": 3,
+      "autocorrect_kept": 51
+     }
+    }
+   },
+   "v4": {
+    "base": {
+     "accepted": 692,
+     "silent": 38,
+     "silent_empty": 24,
+     "auto": 654
+    },
+    "rules": {
+     "A_pmin_floor_0.90": {
+      "silent_caught": 8,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 42,
+      "silent_left": 30,
+      "autocorrect_kept": 612
+     },
+     "B_crnn_alts_present": {
+      "silent_caught": 7,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 91,
+      "silent_left": 31,
+      "autocorrect_kept": 563
+     },
+     "C_ink_but_empty": {
+      "silent_caught": 24,
+      "silent_caught_empty": 24,
+      "autocorrect_lost": 0,
+      "silent_left": 14,
+      "autocorrect_kept": 654
+     },
+     "D_ocr_zero_amount": {
+      "silent_caught": 7,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 0,
+      "silent_left": 31,
+      "autocorrect_kept": 654
+     },
+     "A+C": {
+      "silent_caught": 32,
+      "silent_caught_empty": 24,
+      "autocorrect_lost": 42,
+      "silent_left": 6,
+      "autocorrect_kept": 612
+     },
+     "A+C+D": {
+      "silent_caught": 36,
+      "silent_caught_empty": 24,
+      "autocorrect_lost": 42,
+      "silent_left": 2,
+      "autocorrect_kept": 612
+     },
+     "B+C": {
+      "silent_caught": 31,
+      "silent_caught_empty": 24,
+      "autocorrect_lost": 91,
+      "silent_left": 7,
+      "autocorrect_kept": 563
+     }
+    }
+   }
+  },
+  "indic_sel4 (selection set, cost estimate)": {
+   "v1": {
+    "base": {
+     "accepted": 230,
+     "silent": 10,
+     "silent_empty": 3,
+     "auto": 220
+    },
+    "rules": {
+     "A_pmin_floor_0.90": {
+      "silent_caught": 7,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 140,
+      "silent_left": 3,
+      "autocorrect_kept": 80
+     },
+     "B_crnn_alts_present": {
+      "silent_caught": 7,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 166,
+      "silent_left": 3,
+      "autocorrect_kept": 54
+     },
+     "C_ink_but_empty": {
+      "silent_caught": 3,
+      "silent_caught_empty": 3,
+      "autocorrect_lost": 0,
+      "silent_left": 7,
+      "autocorrect_kept": 220
+     },
+     "D_ocr_zero_amount": {
+      "silent_caught": 0,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 0,
+      "silent_left": 10,
+      "autocorrect_kept": 220
+     },
+     "A+C": {
+      "silent_caught": 10,
+      "silent_caught_empty": 3,
+      "autocorrect_lost": 140,
+      "silent_left": 0,
+      "autocorrect_kept": 80
+     },
+     "A+C+D": {
+      "silent_caught": 10,
+      "silent_caught_empty": 3,
+      "autocorrect_lost": 140,
+      "silent_left": 0,
+      "autocorrect_kept": 80
+     },
+     "B+C": {
+      "silent_caught": 10,
+      "silent_caught_empty": 3,
+      "autocorrect_lost": 166,
+      "silent_left": 0,
+      "autocorrect_kept": 54
+     }
+    }
+   },
+   "v4": {
+    "base": {
+     "accepted": 476,
+     "silent": 1,
+     "silent_empty": 0,
+     "auto": 475
+    },
+    "rules": {
+     "A_pmin_floor_0.90": {
+      "silent_caught": 1,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 14,
+      "silent_left": 0,
+      "autocorrect_kept": 461
+     },
+     "B_crnn_alts_present": {
+      "silent_caught": 1,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 42,
+      "silent_left": 0,
+      "autocorrect_kept": 433
+     },
+     "C_ink_but_empty": {
+      "silent_caught": 0,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 0,
+      "silent_left": 1,
+      "autocorrect_kept": 475
+     },
+     "D_ocr_zero_amount": {
+      "silent_caught": 0,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 0,
+      "silent_left": 1,
+      "autocorrect_kept": 475
+     },
+     "A+C": {
+      "silent_caught": 1,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 14,
+      "silent_left": 0,
+      "autocorrect_kept": 461
+     },
+     "A+C+D": {
+      "silent_caught": 1,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 14,
+      "silent_left": 0,
+      "autocorrect_kept": 461
+     },
+     "B+C": {
+      "silent_caught": 1,
+      "silent_caught_empty": 0,
+      "autocorrect_lost": 42,
+      "silent_left": 0,
+      "autocorrect_kept": 433
+     }
+    }
+   }
+  }
+ }
+}
