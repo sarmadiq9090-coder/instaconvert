@@ -7,6 +7,9 @@
 //! - `sep_group_for_decimal`: a group mark then exactly 3 digits in a column of 3-decimal amounts
 //!   (IQD fils, KWD, BHD…), with no decimal mark of its own.
 //! - `sep_decimal_for_group`: the reverse, in a column that groups and has no decimals.
+//! - `sep_group_for_decimal_ask` / `sep_decimal_for_group_ask`: the same, worded as a question,
+//!   when the column's evidence for it is only other Arabic-Indic hard pairs, whose marks the same
+//!   font can swap alike (see [`hard_pair`]).
 //! - `sep_dot_as_zero`: a '0' where the column's decimal mark would be, and the value with a
 //!   point there fits the other amounts of the same row type better.
 //! - `sep_missing_decimal`: no decimal mark, about ×10/×100/×1000 the same row type's median.
@@ -42,6 +45,16 @@ static REASONS: &[Reason] = &[
         key: "sep_decimal_for_group",
         ar: "«{raw}» قُرئ {read} بفاصلة عشرية، لكن مبالغ هذا العمود بلا كسور وبفواصل آلاف: الأرجح أنها فاصلة آلاف ({alt})",
         en: "“{raw}” was read as {read} with a decimal mark, but this column's amounts have no decimals and use thousands separators: it is probably a thousands separator ({alt})",
+    },
+    Reason {
+        key: "sep_group_for_decimal_ask",
+        ar: "«{raw}» قُرئ {read} بفاصلة آلاف، ومبالغ هذا العمود بثلاث مراتب عشرية، لكن فواصلها قد تكون قُرئت خطأً هي أيضًا: هل هي فاصلة عشرية ({alt})؟",
+        en: "“{raw}” was read as {read} with a thousands separator, and this column's amounts have 3 decimals, but their marks may be misread too: is it the decimal mark ({alt})?",
+    },
+    Reason {
+        key: "sep_decimal_for_group_ask",
+        ar: "«{raw}» قُرئ {read} بفاصلة عشرية، ومبالغ هذا العمود بلا كسور وبفواصل آلاف، لكن فواصلها قد تكون قُرئت خطأً هي أيضًا: هل هي فاصلة آلاف ({alt})؟",
+        en: "“{raw}” was read as {read} with a decimal mark, and this column's amounts have no decimals and use thousands separators, but their marks may be misread too: is it a thousands separator ({alt})?",
     },
     Reason {
         key: "sep_dot_as_zero",
@@ -270,6 +283,9 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
     let scales: Vec<u8> = es.iter().map(|e| e.form.money.scale).collect();
     let three = CurrencyRules { decimals: 3 }.minor_in_use(&scales) || (cur_decimals == Some(3) && !whole && n_d >= 1 && d == 3);
     let grouped = es.iter().filter(|e| e.form.money.scale == 0 && e.form.group.is_some()).count();
+    // "Probably" for an Arabic-Indic cell only when evidence that is not a hard pair itself says
+    // that mark («٫» when `decimal`); else the flag asks.
+    let sure = |i: usize, decimal: bool| es[i].form.script == DigitScript::Western || hard_pair::column_settles(&es, i, col) == Some(decimal);
     for (i, e) in es.iter().enumerate() {
         let f = &e.form;
         let dec_here = dec.unwrap_or_else(|| dec_glyph_for(f.script));
@@ -280,7 +296,8 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
             if let Some(idx) = idx
                 && let Some((alt, text)) = point_at(e.raw, idx, dec_here, col.role)
             {
-                out.push(suggest(flag("sep_group_for_decimal", t, e, col).arg("read", f.money).arg("alt", &text), f.money, alt, Some(text)));
+                let key = if sure(i, true) { "sep_group_for_decimal" } else { "sep_group_for_decimal_ask" };
+                out.push(suggest(flag(key, t, e, col).arg("read", f.money).arg("alt", &text), f.money, alt, Some(text)));
                 continue;
             }
         }
@@ -290,15 +307,11 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
             let g = es.iter().find_map(|x| x.form.group).unwrap_or(',');
             let chars: Vec<char> = e.raw.chars().collect();
             if let Some(idx) = (0..chars.len()).rev().find(|j| Some(chars[*j]) == f.dec) {
+                let key = if sure(i, false) { "sep_decimal_for_group" } else { "sep_decimal_for_group_ask" };
                 // Same digits, no fraction: ×1000.
                 let alt = Money::new(f.money.minor, 0);
                 let text = checked(swap_char(e.raw, idx, g), alt, col.role);
-                out.push(suggest(
-                    flag("sep_decimal_for_group", t, e, col).arg("read", f.money).arg("alt", numparse::show_like_in(e.raw, alt, col.role)),
-                    f.money,
-                    alt,
-                    text,
-                ));
+                out.push(suggest(flag(key, t, e, col).arg("read", f.money).arg("alt", numparse::show_like_in(e.raw, alt, col.role)), f.money, alt, text));
                 continue;
             }
         }

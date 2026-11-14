@@ -59,8 +59,9 @@ fn one(reason: &str, row: &str, col: &str, sugg: &str) -> Vec<(String, String, O
 #[test]
 fn group_mark_for_the_arabic_decimal() {
     // ٣٫١٠٧ read ٣٬١٠٧ among 3-decimal amounts (KWD, IQD fils).
+    // Its evidence is other hard pairs only, which the same font can swap: the flag asks.
     let t = amounts(None, &["١٢٫٥٠٠", "٧٫٢٥٠", "٣٬١٠٧", "٤٫٠٠٠"]);
-    assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "٣٫١٠٧"));
+    assert_eq!(run(t), one("sep_group_for_decimal_ask", "r2", "amount", "٣٫١٠٧"));
     let t = amounts(Some("KWD"), &["12.500", "7.250", "3,107", "4.000"]);
     assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "3.107"));
     // A 2-decimal column: ",107" cannot be its decimals; the numbers check owns that.
@@ -70,7 +71,7 @@ fn group_mark_for_the_arabic_decimal() {
 #[test]
 fn decimal_mark_for_the_group() {
     let t = amounts(None, &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٫١٠٧", "٤٠٬٠٠٠"]);
-    assert_eq!(run(t), one("sep_decimal_for_group", "r2", "amount", "٣٬١٠٧"));
+    assert_eq!(run(t), one("sep_decimal_for_group_ask", "r2", "amount", "٣٬١٠٧"));
     let t = amounts(None, &["12,500", "7,250", "3.107", "40,000"]);
     assert_eq!(run(t), one("sep_decimal_for_group", "r2", "amount", "3,107"));
 }
@@ -251,9 +252,13 @@ fn hard_pair_quiet_when_the_column_settles_it() {
     // A fils column (3 decimals, from amounts that read one way only): «٫» is the decimal mark.
     let t = amounts(Some("KWD"), &["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "١٫٢٣٤", "٧٬٨٠٠٫٠٠٠"]);
     assert!(run_both(t).is_empty());
-    // Whole grouped dinars: «٬» groups thousands.
-    let t = amounts(Some("IQD"), &["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
+    // Whole dinars, written without a mark (a swap cannot make one): «٬» groups thousands.
+    let t = amounts(Some("IQD"), &["١٢٥٠٠٠٠", "٣٥٠٠٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
     assert!(hard_pairs(t).is_empty());
+    // Grouped millions are hard pairs too («١٬٢٥٠٬٠٠٠» read for «١٬٢٥٠٫٠٠٠»): with no total or
+    // balance, every cell of such a column asks (the price of no silent swap).
+    let t = amounts(Some("IQD"), &["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
+    assert_eq!(hard_pairs(t).len(), 3);
     // Two decimals: three cannot be its fraction.
     let t = amounts(None, &["١٬٢٣٤٫٥٠", "٧٫٢٥", "٢٬٥٠٠", "٤٠٫٠٠"]);
     assert!(hard_pairs(t).is_empty());
@@ -302,10 +307,14 @@ fn hard_pair_quiet_when_the_total_or_balance_settles_it() {
 }
 
 #[test]
-fn hard_pair_is_only_one_mark_before_three_arabic_indic_digits() {
-    // Two separators, 4 digits before «٫», 2 after, none: each reads one way only.
-    for v in ["١٬٢٣٤٫٥٠٠", "١٢٣٤٫٥٦٧", "١٫٢٣", "١٢٣٤"] {
+fn hard_pair_is_a_last_mark_before_three_arabic_indic_digits() {
+    // 4 digits before «٫», a lone «٠» before it, 2 decimals, no mark: each reads one way only.
+    for v in ["١٢٣٤٫٥٦٧", "٠٫٥٠٠", "١٫٢٣", "١٬٢٣٤٫٥٠", "١٢٣٤"] {
         assert!(hard_pairs(amounts(Some("KWD"), &[v])).is_empty(), "{v}");
+    }
+    // The last mark of a longer amount, and «٠٬٥٠٠» (malformed as read), read two ways.
+    for (v, other) in [("١٬٢٣٤٫٥٠٠", "١٬٢٣٤٬٥٠٠"), ("١٬٢٥٠٬٠٠٠", "١٬٢٥٠٫٠٠٠"), ("٠٬٥٠٠", "٠٫٥٠٠")] {
+        assert_eq!(hard_pairs(amounts(Some("KWD"), &[v])), vec![hp("r0", "amount", other)], "{v}");
     }
     // Western digits: the numbers check's question ("1,234" by the column's convention).
     for v in ["1,234", "1.234"] {
@@ -362,7 +371,7 @@ fn hard_pair_indic_regression_by_currency() {
         assert_eq!(got, want.map(|s| hp("r0", "amount", s)).into_iter().collect::<Vec<_>>(), "{cur} {raw}");
     }
     // With each column's own evidence: settled (quiet), or named once, by `column_forms` or here.
-    let iqd = ["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "٢٬٧٥٠٬٠٠٠"];
+    let iqd = ["١٢٥٠٠٠٠", "٣٥٠٠٠٠٠", "٢٧٥٠٠٠٠"];
     let usd = ["١٢٬٥٠٠٫٥٠", "٧٫٢٥", "٤٠٫٠٠"];
     let kwd = ["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "٧٬٨٠٠٫٠٠٠"];
     for (cur, col) in [("IQD", iqd), ("USD", usd), ("KWD", kwd)] {
@@ -435,6 +444,22 @@ fn every_wrong_cell_flagged(t: Table, col: &str, wrong: &[(&str, &str)]) {
 /// settled by the swapped cells themselves.
 #[test]
 fn hard_pair_swapped_alike_across_the_column_is_flagged() {
+    // Round 2 (B2): the last mark of amounts with two separators swaps alike.
+    // H: KWD fils «١٢٫٥٠٠, ٧٫٢٥٠, ١٬٢٣٤٫٥٠٠», every «٫» read «٬».
+    let t = amounts(Some("KWD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "١٬٢٣٤٬٥٠٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠"), ("r2", "١٬٢٣٤٫٥٠٠")]);
+    // H2: the same with five rows.
+    let t = amounts(Some("KWD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "١٬٢٣٤٬٥٠٠", "٣٬١٠٧", "٢٬٠٠٠٬٢٥٠"]);
+    let truth = [("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠"), ("r2", "١٬٢٣٤٫٥٠٠"), ("r3", "٣٫١٠٧"), ("r4", "٢٬٠٠٠٫٢٥٠")];
+    every_wrong_cell_flagged(t, "amount", &truth);
+    // J: whole IQD «١٢٬٥٠٠, ٧٬٢٥٠, ١٬٢٥٠٬٠٠٠», the pairs read «٫» and the last mark of the
+    // two-separator amount swapped.
+    let t = amounts(Some("IQD"), &["١٢٫٥٠٠", "٧٫٢٥٠", "١٬٢٥٠٫٠٠٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٬٥٠٠"), ("r1", "٧٬٢٥٠"), ("r2", "١٬٢٥٠٬٠٠٠")]);
+    // I: right pairs, one wrong two-separator amount.
+    let t = amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "١٬٢٥٠٫٠٠٠"]);
+    every_wrong_cell_flagged(t, "amount", &[("r2", "١٬٢٥٠٬٠٠٠")]);
+
     // A: fils «١٢٫٥٠٠, ٧٫٢٥٠, ٣٫١٠٧», all read «٬».
     let t = amounts(None, &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧"]);
     every_wrong_cell_flagged(t, "amount", &[("r0", "١٢٫٥٠٠"), ("r1", "٧٫٢٥٠"), ("r2", "٣٫١٠٧")]);

@@ -3,22 +3,25 @@
 //! one-cell document (the INDIC_APP_V5 adoption harness) and is told apart from `separators`.
 //!
 //! «١٬٢٣٤» (1234) and «١٫٢٣٤» (1.234) differ by one small mark, and both Arabic-Indic readers
-//! can see the same wrong one: they then agree, and the `agreement` check is silent. Such a cell
-//! is a hard pair: Arabic-Indic digits, one separator («٬» or «٫»), 1–3 digits before it (the
-//! first not «٠») and exactly 3 after, so that both readings are well-formed amounts. With 4 or
-//! more digits before it, or a leading «٠» («٠٬٥٠٠»), «٬» would be malformed grouping, so the
-//! amount reads one way only.
+//! can see the same wrong one: they then agree, and the `agreement` check is silent. The same
+//! holds for the last mark of any amount: «١٬٢٣٤٫٥٠٠» (1234.5) read «١٬٢٣٤٬٥٠٠» (1234500).
+//! Such a cell is a hard pair ([`tail_swap`]): Arabic-Indic digits, the last separator «٬» or
+//! «٫» with exactly 3 digits after it, and the text with that one mark swapped is a well-formed
+//! amount of another value. The single-separator «N٬NNN» / «N٫NNN» is its simplest case. With
+//! the swap «١٢٣٤٬٥٦٧» (4 digits before a group mark) or «٠٬٥٠٠» (a group mark after a lone
+//! leading «٠»), the grouping is malformed, so «١٢٣٤٫٥٦٧» and «٠٫٥٠٠» read one way only.
 //!
 //! The swap is driven by the font, so the hard pairs of one document are wrong together, not
 //! one by one: no hard pair is ever evidence for another. A hard pair is settled, and stays
 //! quiet, only when an independent source agrees with the mark as read and none says the other:
 //! - the column, read as `column_forms` reads it but over the cell and the column's amounts
-//!   that are not hard pairs: mostly 3 decimals (a fils column) say «٫»; mostly 1–2 decimals,
-//!   or whole grouped amounts, say «٬». The cell's own form counts in the majority but never
-//!   settles alone: at least one independent amount must agree. Failing those, a currency of
-//!   0–2 minor digits (USD, JPY; not for a unit price) says «٬»: 3 decimals are not its money.
-//!   That rule is dormant while the pipeline sets `Column.cur` to `None`, and it may only ever
-//!   use a currency read from the document itself;
+//!   that are not hard pairs (amounts with 1–2 decimals, unseparated integers, and amounts
+//!   whose last-mark swap is malformed): mostly 3 decimals (a fils column) say «٫»; mostly 1–2
+//!   decimals, or mostly whole amounts (at least two unseparated integers besides the cell), say
+//!   «٬». The cell's own form counts in the majority but never settles alone. Failing those, a
+//!   currency of 0–2 minor digits (USD, JPY; not for a unit price) says «٬»: 3 decimals are not
+//!   its money. That rule is dormant while the pipeline sets `Column.cur` to `None`, and it may
+//!   only ever use a currency read from the document itself;
 //! - the printed total adds up with the cell as read and not with the other reading, or the
 //!   reverse, and the printed total is not a hard pair itself;
 //! - the running balance steps through the cell as read and not with the other reading, or the
@@ -42,8 +45,8 @@
 //! (and sometimes when it does not: more evidence, never less). Using it needs no change to the
 //! cell-read data or to `instaconvert/doc@1`.
 //!
-//! Not covered: Extended Arabic-Indic digits (۰–۹, Persian and Kurdish), and amounts with two
-//! separators where only the last mark is swapped («١٬٢٣٤٫٥٦٧» read «١٬٢٣٤٬٥٦٧»).
+//! Not covered: Extended Arabic-Indic digits (۰–۹, Persian and Kurdish), and a swap of any mark
+//! but the last one.
 //!
 //! Inputs read, per table: each money `Column`'s `key`, `role` (Amount, Debit, Credit, Balance,
 //! UnitPrice, Tax) and `cur`; the cell of each data row (`RowKind::Data`) in it: `raw`, `fix` (a
@@ -72,8 +75,8 @@ pub const ID: &str = "sep_hard_pair";
 
 static REASONS: &[Reason] = &[Reason {
     key: "sep_hard_pair",
-    ar: "«{raw}» فيه فاصلة واحدة بعدها ثلاث مراتب، فقد تكون فاصلة آلاف أو فاصلة عشرية، ولا يحسم العمود ولا المجموع ولا الرصيد أيّهما: قُرئ {read}، والقراءة الأخرى {alt}",
-    en: "“{raw}” has one separator followed by 3 digits, so it may be a thousands separator or a decimal mark, and neither the column, the total nor the balance settles which: read as {read}, the other reading is {alt}",
+    ar: "في «{raw}» بعد آخر فاصلة ثلاث مراتب، فقد تكون فاصلة آلاف أو فاصلة عشرية، ولا يحسم العمود ولا المجموع ولا الرصيد أيّهما: قُرئ {read}، والقراءة الأخرى {alt}",
+    en: "In “{raw}” the last separator is followed by 3 digits, so it may be a thousands separator or a decimal mark, and neither the column, the total nor the balance settles which: read as {read}, the other reading is {alt}",
 }];
 
 impl Check for SepHardPair {
@@ -110,7 +113,7 @@ const GROUP: char = '\u{066C}';
 const DECIMAL: char = '\u{066B}';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mark {
+pub(crate) enum Mark {
     Group,
     Decimal,
 }
@@ -124,44 +127,59 @@ impl Mark {
     }
 }
 
-/// A hard pair: the mark as read, the other reading's value and its text.
-struct Pair {
+/// A hard pair: the last mark as read, the other reading's value and its text.
+pub(crate) struct Pair {
     mark: Mark,
     alt: Money,
     text: String,
 }
 
-fn pair_of(raw: &str, f: &Form, role: Role) -> Option<Pair> {
-    if f.script != DigitScript::ArabicIndic || f.seps != 1 || f.last_group != 3 || !(4..=6).contains(&f.digits.len()) {
+/// The swap of a hard pair: Arabic-Indic digits, the last separator «٬» or «٫» with exactly 3
+/// digits after it, and the text with that one mark swapped reads (as [`read_form`] reads, so
+/// with no bad grouping) as another value. «٠٬٥٠٠» (a group mark after a lone leading «٠») is
+/// malformed grouping, so «٠٫٥٠٠» has no swap.
+pub(crate) fn tail_swap(raw: &str, f: &Form, role: Role) -> Option<Pair> {
+    if f.script != DigitScript::ArabicIndic || f.seps == 0 || f.last_group != 3 {
         return None;
     }
     let chars: Vec<char> = raw.chars().collect();
-    // «٠٬٥٠٠» is malformed grouping: «٠٫٥٠٠» reads one way only.
-    if digit_value(chars[f.digits[0]]).is_some_and(|d| d.0 == 0) {
-        return None;
-    }
-    let idx = (f.digits[0]..*f.digits.last()?).find(|i| digit_value(chars[*i]).is_none())?;
-    let (mark, other, alt) = match (chars[idx], f.money.scale) {
-        (GROUP, 0) => (Mark::Group, DECIMAL, Money::new(f.money.minor, 3)),
-        (DECIMAL, 3) => (Mark::Decimal, GROUP, Money::new(f.money.minor, 0)),
+    let idx = (f.digits[0]..*f.digits.last()?).rev().find(|i| digit_value(chars[*i]).is_none())?;
+    let (mark, other) = match chars[idx] {
+        GROUP => (Mark::Group, DECIMAL),
+        DECIMAL => (Mark::Decimal, GROUP),
         _ => return None,
     };
     let text = swap_char(raw, idx, other);
-    let back = parse_amount_in(&text, CurrencyRules { decimals: MAX_SCALE }, Sides::column(role, true)).ok()?;
-    back.money.same_value(alt).then_some(Pair { mark, alt, text })
+    if lone_zero_group(&text) {
+        return None;
+    }
+    let g = read_form(&text, role)?;
+    (!g.money.same_value(f.money)).then_some(Pair { mark, alt: g.money, text })
+}
+
+/// «٠٬…»: a group mark right after a lone leading «٠».
+fn lone_zero_group(text: &str) -> bool {
+    let cs: Vec<char> = text.chars().collect();
+    cs.iter().position(|c| digit_value(*c).is_some()).is_some_and(|i| digit_value(cs[i]).is_some_and(|d| d.0 == 0) && cs.get(i + 1) == Some(&GROUP))
 }
 
 fn pair(e: &Entry<'_>, role: Role) -> Option<Pair> {
-    pair_of(e.raw, &e.form, role)
+    tail_swap(e.raw, &e.form, role)
 }
 
 /// Whether a printed amount is a hard pair (and so no anchor for another).
 fn pair_shaped(raw: &str, role: Role) -> bool {
-    read_form(raw.trim(), role).is_some_and(|f| pair_of(raw.trim(), &f, role).is_some())
+    read_form(raw.trim(), role).is_some_and(|f| tail_swap(raw.trim(), &f, role).is_some())
+}
+
+/// What the independent evidence of the column says of the mark of cell `me` (see
+/// [`column_says`]): `Some(true)` for «٫», `Some(false)` for «٬». For `column_forms` wording.
+pub(crate) fn column_settles(es: &[Entry<'_>], me: usize, col: &Column) -> Option<bool> {
+    column_says(es, me, col).map(|m| m == Mark::Decimal)
 }
 
 /// What the column says of the mark, read as `column_forms` reads a column but only over the
-/// cell and the amounts that are not hard pairs (the cell's own form counts in the majority but
+/// cell and the amounts that are not hard pairs ([`tail_swap`]) (the cell's own form counts in the majority but
 /// never settles alone: at least one independent amount must agree), then what its currency says.
 fn column_says(all: &[Entry<'_>], me: usize, col: &Column) -> Option<Mark> {
     // The cell itself first, then the independent amounts.
@@ -186,10 +204,10 @@ fn column_says(all: &[Entry<'_>], me: usize, col: &Column) -> Option<Mark> {
     if (1..=2).contains(&d) && n_d >= 2 && n_d * 2 > n {
         return Some(Mark::Group);
     }
-    // Mostly whole amounts, grouped.
-    let grouped = |f: &Form| f.money.scale == 0 && f.group.is_some();
+    // Mostly whole amounts: independent ones are unseparated integers (a swap cannot make one)
+    // or grouped amounts whose last-mark swap is malformed. At least two besides the cell.
     let n_plain = by_scale.get(&0).copied().unwrap_or(0);
-    if es.iter().filter(|e| grouped(&e.form)).count() >= 2 && others(&grouped) >= 1 && n_plain * 2 > n {
+    if others(&|f| f.money.scale == 0) >= 2 && n_plain * 2 > n {
         return Some(Mark::Group);
     }
     // A unit price may have more decimals than its currency's money. Dormant while the pipeline
