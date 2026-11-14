@@ -17,18 +17,19 @@
 //! - `trow_total_decimals` on a cell: a money cell of a total or balance row with another number
 //!   of decimal places than its column's amounts («1,000.000» among whole amounts).
 //! - `trow_cell_mismatch`: a money cell of the table's last total row that does not agree with its
-//!   column: an amount column's sum (of the whole table, or of the rows since the previous total
-//!   row), or the closing balance.
+//!   column: the closing balance in a balance column, or the column's sum (of the whole table, or
+//!   of the rows since the previous total row) in a tax or price column. Amount, debit and credit
+//!   totals are the subtotals check's `sub_total_mismatch`: one wrong total, one error.
 //!
 //! Flags only, on the table (the table's total is what is in question); nothing is suggested,
 //! since the repair is the table's structure, not a value. The two cell rules flag the cell, so
 //! Review and every export mark the very figure in doubt: a total is never wrong in silence.
 
-use check_common::{cell_money, fold};
+use check_common::{Settled, cell_money, column_marks, fold};
 use linkme::distributed_slice;
 use model::walk::{display_text, header};
 use model::{CHECKS, Cell, CellRef, Check, Column, Document, Flag, Lang, Money, Reason, Role, Row, RowKind, Shape, Table, newest_first};
-use numparse::{CurrencyRules, Sides, parse_amount_in};
+use numparse::{CurrencyRules, parse_amount_in};
 
 pub struct TotalRow;
 
@@ -91,7 +92,7 @@ impl Check for TotalRow {
                 out.extend(total_as_data(t));
             }
             out.extend(total_decimals(t));
-            out.extend(total_cells(t));
+            out.extend(total_cells(doc, t));
         }
         out
     }
@@ -243,14 +244,18 @@ fn column_scale(t: &Table, c: &Column) -> Option<u8> {
     (scales.len() >= MIN_ABOVE && n as f64 >= MOST * scales.len() as f64).then_some(d)
 }
 
-/// A cell's money only when its text reads cleanly for its column (a fix is the user's own).
-fn clean(cell: &Cell, c: &Column) -> Option<Money> {
+/// A cell's money only when its text reads cleanly for its column (a fix is the user's own), by
+/// the numbers check's rules for data cells: Dr/Cr letters the column confirms («1,000,000 C»), a
+/// European form in a European column, the locale's own direction marks (the Arabic minus).
+fn clean(doc: &Document, t: &Table, cell: &Cell, c: &Column) -> Option<Money> {
     let v = cell.effective().and_then(|v| v.money())?;
     if cell.fix.is_some() {
         return Some(v);
     }
-    let a = parse_amount_in(display_text(cell).trim(), CurrencyRules::for_code(c.cur.as_deref()), Sides::column(c.role, false)).ok()?;
-    (a.issues.is_empty() && a.money.same_value(v)).then_some(v)
+    let raw = display_text(cell).trim();
+    let a = parse_amount_in(raw, CurrencyRules::for_code(c.cur.as_deref()), column_marks(t, c).sides(c.role, raw)).ok()?;
+    let settled = Settled::of(doc, t, c, raw);
+    (a.issues.iter().all(|i| settled.skips(i)) && a.money.same_value(v)).then_some(v)
 }
 
 /// What the last total row must print in column `c`, from the rows above it (`rows`): an amount
@@ -281,8 +286,8 @@ fn expected(t: &Table, rows: &[Row], c: &Column) -> Option<Vec<Money>> {
 }
 
 /// The money cells of total and balance rows: each must read cleanly, and the last row's must
-/// agree with its column.
-fn total_cells(t: &Table) -> Vec<Flag> {
+/// agree with its column (but in the columns the subtotals check reconciles).
+fn total_cells(doc: &Document, t: &Table) -> Vec<Flag> {
     let mut out = Vec::new();
     let last = t.rows.len().saturating_sub(1);
     for (ri, r) in t.rows.iter().enumerate().filter(|(_, r)| r.kind == RowKind::Subtotal) {
@@ -299,7 +304,7 @@ fn total_cells(t: &Table) -> Vec<Flag> {
                     .arg("raw", text)
                     .arg("column", header(c, Lang::Ar))
             };
-            let Some(v) = clean(cell, c) else {
+            let Some(v) = clean(doc, t, cell, c) else {
                 out.push(flag("trow_cell_unreadable"));
                 continue;
             };
@@ -313,7 +318,8 @@ fn total_cells(t: &Table) -> Vec<Flag> {
                 out.push(flag("trow_total_decimals").arg("got", v.scale).arg("expected", d));
                 continue;
             }
-            if ri != last {
+            // An amount, debit or credit total that does not add up is `sub_total_mismatch`.
+            if ri != last || matches!(c.role, Role::Amount | Role::Debit | Role::Credit) {
                 continue;
             }
             if let Some(want) = expected(t, &t.rows[..ri], c)

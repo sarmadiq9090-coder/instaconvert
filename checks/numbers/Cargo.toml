@@ -10,6 +10,7 @@ publish.workspace = true
 model.workspace = true
 numparse.workspace = true
 linkme.workspace = true
+check-common = { path = "../common" }
 
 [lints]
 workspace = true

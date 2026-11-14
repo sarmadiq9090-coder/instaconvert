@@ -471,6 +471,7 @@ dependencies = [
 name = "check-numbers"
 version = "0.1.0"
 dependencies = [
+ "check-common",
  "linkme",
  "model",
  "numparse",
@@ -562,6 +563,7 @@ name = "check-total-row"
 version = "0.1.0"
 dependencies = [
  "check-common",
+ "check-subtotals",
  "linkme",
  "model",
  "numparse",
