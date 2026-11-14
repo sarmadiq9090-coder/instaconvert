@@ -39,6 +39,7 @@ extern crate check_balance;
 extern crate check_completeness;
 extern crate check_dates;
 extern crate check_numbers;
+extern crate check_separators;
 extern crate check_serials;
 extern crate check_text_spans;
 extern crate check_total_row;
