@@ -1,0 +1,1088 @@
+{
+ "note": "INDIC_CRNN_V4 fonts (bench/train/INDIC_CRNN_V4.md). dir = folder under $IC_FONTS. devf_v4 = the NEW sealed set's fonts (families never in any train, selection or indic_devf split, nor in fonts.json); sel = V4 selection; train = added to V3's train3 pool. seps_ok = the font may render separator crops (has U+066B/C and their IoU < 0.8). heavy = weight >= 700 or a heavy display face.",
+ "google_fonts_commit": "29b4ec6df2522a8aee279414b78a07910b065874",
+ "fonts": [
+  {
+   "file": "AlanSans-400.ttf",
+   "dir": "indic_v4",
+   "family": "AlanSans",
+   "weight": "400",
+   "variation": {
+    "wght": 400
+   },
+   "split": "sel",
+   "heavy": false,
+   "sha256": "adc119bd1ae8ad1b207ad8dba8acb3a5069bf953e8551b61d2fb55dbb401be7e",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alansans/AlanSans[wght].ttf",
+   "source_sha256": "96e93ac16fd488698a88489e297a5de00b2c5dbd8f20c298ebd4d3acc4421b2a",
+   "licence_file": "ofl/alansans/OFL.txt",
+   "licence_sha256": "06f10277275c9263ab3de42df06607bc983332fd6f8a67130ed7058151b8f512",
+   "has_separators": true,
+   "seps_ok": false,
+   "iou_066C_066B": 0.802,
+   "u066C_top_bottom": [
+    0.73,
+    1.16
+   ],
+   "u066B_top_bottom": [
+    0.77,
+    1.18
+   ],
+   "u0661_lean": -0.033,
+   "u0661_stroke_rel": 0.133
+  },
+  {
+   "file": "AlanSans-700.ttf",
+   "dir": "indic_v4",
+   "family": "AlanSans",
+   "weight": "700",
+   "variation": {
+    "wght": 700
+   },
+   "split": "sel",
+   "heavy": true,
+   "sha256": "39000b8e9b33a88cefdbc7b312cc1f7bfcfa905c1593813cc7405c4c93217f4b",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alansans/AlanSans[wght].ttf",
+   "source_sha256": "96e93ac16fd488698a88489e297a5de00b2c5dbd8f20c298ebd4d3acc4421b2a",
+   "licence_file": "ofl/alansans/OFL.txt",
+   "licence_sha256": "06f10277275c9263ab3de42df06607bc983332fd6f8a67130ed7058151b8f512",
+   "has_separators": true,
+   "seps_ok": false,
+   "iou_066C_066B": 0.829,
+   "u066C_top_bottom": [
+    0.66,
+    1.16
+   ],
+   "u066B_top_bottom": [
+    0.7,
+    1.18
+   ],
+   "u0661_lean": -0.029,
+   "u0661_stroke_rel": 0.213
+  },
+  {
+   "file": "AlanSans-900.ttf",
+   "dir": "indic_v4",
+   "family": "AlanSans",
+   "weight": "900",
+   "variation": {
+    "wght": 900
+   },
+   "split": "sel",
+   "heavy": true,
+   "sha256": "afef07c290e90d6485bf2dfb9aac0635ba57ced3ff1d78c18545b4e745cdb2ed",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alansans/AlanSans[wght].ttf",
+   "source_sha256": "96e93ac16fd488698a88489e297a5de00b2c5dbd8f20c298ebd4d3acc4421b2a",
+   "licence_file": "ofl/alansans/OFL.txt",
+   "licence_sha256": "06f10277275c9263ab3de42df06607bc983332fd6f8a67130ed7058151b8f512",
+   "has_separators": true,
+   "seps_ok": false,
+   "iou_066C_066B": 0.815,
+   "u066C_top_bottom": [
+    0.59,
+    1.16
+   ],
+   "u066B_top_bottom": [
+    0.64,
+    1.2
+   ],
+   "u0661_lean": -0.03,
+   "u0661_stroke_rel": 0.3
+  },
+  {
+   "file": "Alyamama-400.ttf",
+   "dir": "indic_v4",
+   "family": "Alyamama",
+   "weight": "400",
+   "variation": {
+    "wght": 400
+   },
+   "split": "devf_v4",
+   "heavy": false,
+   "sha256": "d95e7066e208920352b883a67fa7a7a318fb4a6550d263d3791ffe55790ad3cd",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alyamama/Alyamama[wght].ttf",
+   "source_sha256": "f09eb4ad2eaf1b0a7c990cb9b3b7658414405804d74775269fdddc25efdb1883",
+   "licence_file": "ofl/alyamama/OFL.txt",
+   "licence_sha256": "9034b97c728d88af36129932cc8d6a544f225941a2640e860686fa2f44239294",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.515,
+   "u066C_top_bottom": [
+    0.88,
+    1.23
+   ],
+   "u066B_top_bottom": [
+    0.88,
+    1.02
+   ],
+   "u0661_lean": -0.128,
+   "u0661_stroke_rel": 0.103
+  },
+  {
+   "file": "Alyamama-700.ttf",
+   "dir": "indic_v4",
+   "family": "Alyamama",
+   "weight": "700",
+   "variation": {
+    "wght": 700
+   },
+   "split": "devf_v4",
+   "heavy": true,
+   "sha256": "62b90a64b6dc750f30bd2acfd9e331c25aa17260c7fd0f53dd677920fb084cb0",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alyamama/Alyamama[wght].ttf",
+   "source_sha256": "f09eb4ad2eaf1b0a7c990cb9b3b7658414405804d74775269fdddc25efdb1883",
+   "licence_file": "ofl/alyamama/OFL.txt",
+   "licence_sha256": "9034b97c728d88af36129932cc8d6a544f225941a2640e860686fa2f44239294",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.559,
+   "u066C_top_bottom": [
+    0.83,
+    1.24
+   ],
+   "u066B_top_bottom": [
+    0.83,
+    1.02
+   ],
+   "u0661_lean": -0.104,
+   "u0661_stroke_rel": 0.142
+  },
+  {
+   "file": "Alyamama-900.ttf",
+   "dir": "indic_v4",
+   "family": "Alyamama",
+   "weight": "900",
+   "variation": {
+    "wght": 900
+   },
+   "split": "devf_v4",
+   "heavy": true,
+   "sha256": "d045110a8ae3d1a3887a84a83f759c39bd76dd3fbe0f1e374cb5139ffade64b5",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alyamama/Alyamama[wght].ttf",
+   "source_sha256": "f09eb4ad2eaf1b0a7c990cb9b3b7658414405804d74775269fdddc25efdb1883",
+   "licence_file": "ofl/alyamama/OFL.txt",
+   "licence_sha256": "9034b97c728d88af36129932cc8d6a544f225941a2640e860686fa2f44239294",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.611,
+   "u066C_top_bottom": [
+    0.79,
+    1.23
+   ],
+   "u066B_top_bottom": [
+    0.79,
+    1.02
+   ],
+   "u0661_lean": -0.074,
+   "u0661_stroke_rel": 0.172
+  },
+  {
+   "file": "BalooBhaijaan2-800.ttf",
+   "dir": "indic_v4",
+   "family": "BalooBhaijaan2",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "e43d0ae9f1cca00bd3cd19c9558101fdc79a241b238d6ddca06834bad0b50a00",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/baloobhaijaan2/BalooBhaijaan2[wght].ttf",
+   "source_sha256": "3e9f07fbc796c0ddcb3e6e0aa26f9c86741d9f5b7f5cb72f4ed3c06e55a19336",
+   "licence_file": "ofl/baloobhaijaan2/OFL.txt",
+   "licence_sha256": "ad09b05dc8bc678c9daf7c4c5f7ef1f55e5726127f4330b2e98e40b9dffcb860",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.625,
+   "u066C_top_bottom": [
+    0.76,
+    1.09
+   ],
+   "u066B_top_bottom": [
+    0.73,
+    1.13
+   ],
+   "u0661_lean": -0.066,
+   "u0661_stroke_rel": 0.246
+  },
+  {
+   "file": "Beiruti-800.ttf",
+   "dir": "indic_v4",
+   "family": "Beiruti",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "7ccc3c007fdb96f8f3dec39287a7d90288adc4c4d8765176189c807db90a5308",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/beiruti/Beiruti[wght].ttf",
+   "source_sha256": "c31f26b93e90ac916757de63c060370c5382457f85d50f64f930b96e5477f222",
+   "licence_file": "ofl/beiruti/OFL.txt",
+   "licence_sha256": "3f45003d401898d732000102b547b92508fc804a6f613fe11bcae755f27d534f",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.301,
+   "u066C_top_bottom": [
+    0.6,
+    0.97
+   ],
+   "u066B_top_bottom": [
+    0.75,
+    1.12
+   ],
+   "u0661_lean": 0.0,
+   "u0661_stroke_rel": 0.193
+  },
+  {
+   "file": "Beiruti-900.ttf",
+   "dir": "indic_v4",
+   "family": "Beiruti",
+   "weight": "900",
+   "variation": {
+    "wght": 900
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "c873a3e373ef60e3356eb78c4fbbe9dfee9794c94c0786b838bb1c71fef97121",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/beiruti/Beiruti[wght].ttf",
+   "source_sha256": "c31f26b93e90ac916757de63c060370c5382457f85d50f64f930b96e5477f222",
+   "licence_file": "ofl/beiruti/OFL.txt",
+   "licence_sha256": "3f45003d401898d732000102b547b92508fc804a6f613fe11bcae755f27d534f",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.282,
+   "u066C_top_bottom": [
+    0.57,
+    0.97
+   ],
+   "u066B_top_bottom": [
+    0.75,
+    1.15
+   ],
+   "u0661_lean": -0.0,
+   "u0661_stroke_rel": 0.215
+  },
+  {
+   "file": "Cairo-800.ttf",
+   "dir": "indic_v4",
+   "family": "Cairo",
+   "weight": "800",
+   "variation": {
+    "wght": 800,
+    "slnt": 0.0
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "8839ed84e0f91f8b60dbc85eaf12623b7a3b25ef615e35d586b83f11c94a2d2a",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairo/Cairo[slnt,wght].ttf",
+   "source_sha256": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964",
+   "licence_file": "ofl/cairo/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.562,
+   "u066C_top_bottom": [
+    0.86,
+    1.14
+   ],
+   "u066B_top_bottom": [
+    0.77,
+    1.14
+   ],
+   "u0661_lean": -0.0,
+   "u0661_stroke_rel": 0.233
+  },
+  {
+   "file": "Cairo-1000.ttf",
+   "dir": "indic_v4",
+   "family": "Cairo",
+   "weight": "1000",
+   "variation": {
+    "wght": 1000,
+    "slnt": 0.0
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "8e2d1fb6ae483816a6c40efcc0afb2e19f293c4767a4b7323c60e84fec29ffa1",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairo/Cairo[slnt,wght].ttf",
+   "source_sha256": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964",
+   "licence_file": "ofl/cairo/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.55,
+   "u066C_top_bottom": [
+    0.86,
+    1.16
+   ],
+   "u066B_top_bottom": [
+    0.74,
+    1.16
+   ],
+   "u0661_lean": 0.0,
+   "u0661_stroke_rel": 0.326
+  },
+  {
+   "file": "CairoSlantR-1000.ttf",
+   "dir": "indic_v4",
+   "family": "Cairo",
+   "weight": "1000",
+   "variation": {
+    "wght": 1000,
+    "slnt": -11.0
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "7b9a8c83c04b95269c0d1379820c66f98652d3f3bbf4db0e552c2bd07faa09a7",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairo/Cairo[slnt,wght].ttf",
+   "source_sha256": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964",
+   "licence_file": "ofl/cairo/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.549,
+   "u066C_top_bottom": [
+    0.86,
+    1.16
+   ],
+   "u066B_top_bottom": [
+    0.74,
+    1.16
+   ],
+   "u0661_lean": 0.195,
+   "u0661_stroke_rel": 0.334
+  },
+  {
+   "file": "CascadiaMono-400.ttf",
+   "dir": "indic_v4",
+   "family": "CascadiaMono",
+   "weight": "400",
+   "variation": {
+    "wght": 400
+   },
+   "split": "sel",
+   "heavy": false,
+   "sha256": "b3a48438112769af598ec694fdc838e697dbe35bbfe5c76b2307e0c771f41e87",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cascadiamono/CascadiaMono[wght].ttf",
+   "source_sha256": "78864a1b4d03767a44731454a6f24c6b7d6e93fb5f62932860eb02e409cd50cb",
+   "licence_file": "ofl/cascadiamono/OFL.txt",
+   "licence_sha256": "82c05d6c53dfa0c9025985c19e371810020b74ed2c61d51d370f2a8ab2506d52",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.64,
+   "u066C_top_bottom": [
+    0.8,
+    1.18
+   ],
+   "u066B_top_bottom": [
+    0.8,
+    1.2
+   ],
+   "u0661_lean": -0.18,
+   "u0661_stroke_rel": 0.158
+  },
+  {
+   "file": "CascadiaMono-700.ttf",
+   "dir": "indic_v4",
+   "family": "CascadiaMono",
+   "weight": "700",
+   "variation": {
+    "wght": 700
+   },
+   "split": "sel",
+   "heavy": true,
+   "sha256": "caf6ba1dc44d7cf2e4aa1dcdb37a8bf5f378c507f5a6ca74e803dcec994e98e0",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cascadiamono/CascadiaMono[wght].ttf",
+   "source_sha256": "78864a1b4d03767a44731454a6f24c6b7d6e93fb5f62932860eb02e409cd50cb",
+   "licence_file": "ofl/cascadiamono/OFL.txt",
+   "licence_sha256": "82c05d6c53dfa0c9025985c19e371810020b74ed2c61d51d370f2a8ab2506d52",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.702,
+   "u066C_top_bottom": [
+    0.8,
+    1.2
+   ],
+   "u066B_top_bottom": [
+    0.78,
+    1.18
+   ],
+   "u0661_lean": -0.177,
+   "u0661_stroke_rel": 0.196
+  },
+  {
+   "file": "Changa-800.ttf",
+   "dir": "indic_v4",
+   "family": "Changa",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "a9ea02f135c2152607eeded6cbc268ca295f341afda96c60af5badada383aa50",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/changa/Changa[wght].ttf",
+   "source_sha256": "7c4f7a14d4b70ac8816ea8df3a0b127aee4c5f5af7239aca2afecc84ddc7f4d3",
+   "licence_file": "ofl/changa/OFL.txt",
+   "licence_sha256": "6b12c8d417bb766fa017d1161c7ca050392817a7eecbf3110fc2a8616564b956",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.351,
+   "u066C_top_bottom": [
+    0.49,
+    1.02
+   ],
+   "u066B_top_bottom": [
+    0.68,
+    1.22
+   ],
+   "u0661_lean": -0.0,
+   "u0661_stroke_rel": 0.244
+  },
+  {
+   "file": "Firjar-400.ttf",
+   "dir": "indic_v4",
+   "family": "Firjar",
+   "weight": "400",
+   "variation": {
+    "wdth": 75.0,
+    "wght": 400
+   },
+   "split": "devf_v4",
+   "heavy": false,
+   "sha256": "3fb3ba8a30eb72c116c42a0c4e6ddb2860e16d0620c860796a28e5f43941a0e2",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/firjar/Firjar[wdth,wght].ttf",
+   "source_sha256": "77a23cca553d3d4f992ffe46dfb9687e54261cc82b5e7a4963ad026e64f561be",
+   "licence_file": "ofl/firjar/OFL.txt",
+   "licence_sha256": "e2a4888acd4f2b442eb692b754644d7600cda0eefe2fbab0118a9273cbc709c4",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.482,
+   "u066C_top_bottom": [
+    0.88,
+    1.15
+   ],
+   "u066B_top_bottom": [
+    0.88,
+    1.0
+   ],
+   "u0661_lean": -0.0,
+   "u0661_stroke_rel": 0.1
+  },
+  {
+   "file": "Firjar-700.ttf",
+   "dir": "indic_v4",
+   "family": "Firjar",
+   "weight": "700",
+   "variation": {
+    "wdth": 75.0,
+    "wght": 700
+   },
+   "split": "devf_v4",
+   "heavy": true,
+   "sha256": "035252e7dd3712156fc9236a64137f13d657d1cc0168653e3d3e373e49cb93e8",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/firjar/Firjar[wdth,wght].ttf",
+   "source_sha256": "77a23cca553d3d4f992ffe46dfb9687e54261cc82b5e7a4963ad026e64f561be",
+   "licence_file": "ofl/firjar/OFL.txt",
+   "licence_sha256": "e2a4888acd4f2b442eb692b754644d7600cda0eefe2fbab0118a9273cbc709c4",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.527,
+   "u066C_top_bottom": [
+    0.82,
+    1.18
+   ],
+   "u066B_top_bottom": [
+    0.82,
+    1.0
+   ],
+   "u0661_lean": 0.0,
+   "u0661_stroke_rel": 0.175
+  },
+  {
+   "file": "Firjar-800.ttf",
+   "dir": "indic_v4",
+   "family": "Firjar",
+   "weight": "800",
+   "variation": {
+    "wdth": 75.0,
+    "wght": 800
+   },
+   "split": "devf_v4",
+   "heavy": true,
+   "sha256": "af66e42d6c9054e23ffffcab7a82317a79e51b8bdddb96f0b40b9157a1e62c26",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/firjar/Firjar[wdth,wght].ttf",
+   "source_sha256": "77a23cca553d3d4f992ffe46dfb9687e54261cc82b5e7a4963ad026e64f561be",
+   "licence_file": "ofl/firjar/OFL.txt",
+   "licence_sha256": "e2a4888acd4f2b442eb692b754644d7600cda0eefe2fbab0118a9273cbc709c4",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.595,
+   "u066C_top_bottom": [
+    0.8,
+    1.18
+   ],
+   "u066B_top_bottom": [
+    0.8,
+    1.02
+   ],
+   "u0661_lean": -0.0,
+   "u0661_stroke_rel": 0.225
+  },
+  {
+   "file": "GoogleSans-400.ttf",
+   "dir": "indic_v4",
+   "family": "GoogleSans",
+   "weight": "400",
+   "variation": {
+    "opsz": 18.0,
+    "wght": 400,
+    "GRAD": 0.0
+   },
+   "split": "devf_v4",
+   "heavy": false,
+   "sha256": "dff8a55e29cf80ad87b2d8bbdb90eda0cbae5519c80fe599a8231f728672b9ee",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/googlesans/GoogleSans[GRAD,opsz,wght].ttf",
+   "source_sha256": "d0a87d835a944b8b40d0e82a5651bb59ab97b936a2aeed5946eb57e7b2a3a90a",
+   "licence_file": "ofl/googlesans/OFL.txt",
+   "licence_sha256": "2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.3,
+    0.75
+   ],
+   "u066B_top_bottom": [
+    0.82,
+    1.27
+   ],
+   "u0661_lean": -0.083,
+   "u0661_stroke_rel": 0.122
+  },
+  {
+   "file": "GoogleSans-700.ttf",
+   "dir": "indic_v4",
+   "family": "GoogleSans",
+   "weight": "700",
+   "variation": {
+    "opsz": 18.0,
+    "wght": 700,
+    "GRAD": 0.0
+   },
+   "split": "devf_v4",
+   "heavy": true,
+   "sha256": "6296479798fb0da7695a24dd33dfda128863d65acf6f4de5c6021ebbbc8f9bb1",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/googlesans/GoogleSans[GRAD,opsz,wght].ttf",
+   "source_sha256": "d0a87d835a944b8b40d0e82a5651bb59ab97b936a2aeed5946eb57e7b2a3a90a",
+   "licence_file": "ofl/googlesans/OFL.txt",
+   "licence_sha256": "2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.29,
+    0.78
+   ],
+   "u066B_top_bottom": [
+    0.84,
+    1.33
+   ],
+   "u0661_lean": -0.082,
+   "u0661_stroke_rel": 0.17
+  },
+  {
+   "file": "Kufam-800.ttf",
+   "dir": "indic_v4",
+   "family": "Kufam",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "f2265b108ec4e71271190cf5768d254f5cb119cb70e2f23f37e6d33336ccea24",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/kufam/Kufam[wght].ttf",
+   "source_sha256": "f17a89b518c833de289598d0662bb9a07d09cc7d75b7079a15f1305f624bbcda",
+   "licence_file": "ofl/kufam/OFL.txt",
+   "licence_sha256": "2b79a19d4c611849e232c3471fca0355e909526a2ed8e04acab933d5168a01f1",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.04,
+    0.39
+   ],
+   "u066B_top_bottom": [
+    0.78,
+    1.12
+   ],
+   "u0661_lean": 0.002,
+   "u0661_stroke_rel": 0.26
+  },
+  {
+   "file": "Kufam-900.ttf",
+   "dir": "indic_v4",
+   "family": "Kufam",
+   "weight": "900",
+   "variation": {
+    "wght": 900
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "e18ef4e60c92ffc085866f37cfe92e75a89a7aaab6442fabe1318b6bd1e116c4",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/kufam/Kufam[wght].ttf",
+   "source_sha256": "f17a89b518c833de289598d0662bb9a07d09cc7d75b7079a15f1305f624bbcda",
+   "licence_file": "ofl/kufam/OFL.txt",
+   "licence_sha256": "2b79a19d4c611849e232c3471fca0355e909526a2ed8e04acab933d5168a01f1",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.06,
+    0.41
+   ],
+   "u066B_top_bottom": [
+    0.8,
+    1.14
+   ],
+   "u0661_lean": 0.003,
+   "u0661_stroke_rel": 0.279
+  },
+  {
+   "file": "Mada-800.ttf",
+   "dir": "indic_v4",
+   "family": "Mada",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "c2a05b91363d409db6bbaf935bbe8b846f73b9ada785c7c8f790386382e55193",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/mada/Mada[wght].ttf",
+   "source_sha256": "bf4d193ee78cea2fd8bdc9e64e5cb7e8a19ff76ab74f97a9a4a0e80f8f4cefde",
+   "licence_file": "ofl/mada/OFL.txt",
+   "licence_sha256": "e15f74b13b1a30c878f162b2ce10aff4668d0e8ec8dae41dc61c1c12aa6d9eb9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    -0.05,
+    0.43
+   ],
+   "u066B_top_bottom": [
+    0.8,
+    1.25
+   ],
+   "u0661_lean": 0.0,
+   "u0661_stroke_rel": 0.227
+  },
+  {
+   "file": "Mada-900.ttf",
+   "dir": "indic_v4",
+   "family": "Mada",
+   "weight": "900",
+   "variation": {
+    "wght": 900
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "d997a997951c4459ad92cb88c9e9a2184a6be3c4fcb6a374e7d48965456dac5d",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/mada/Mada[wght].ttf",
+   "source_sha256": "bf4d193ee78cea2fd8bdc9e64e5cb7e8a19ff76ab74f97a9a4a0e80f8f4cefde",
+   "licence_file": "ofl/mada/OFL.txt",
+   "licence_sha256": "e15f74b13b1a30c878f162b2ce10aff4668d0e8ec8dae41dc61c1c12aa6d9eb9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    -0.05,
+    0.43
+   ],
+   "u066B_top_bottom": [
+    0.77,
+    1.25
+   ],
+   "u0661_lean": -0.0,
+   "u0661_stroke_rel": 0.25
+  },
+  {
+   "file": "NotoSansArabic-800.ttf",
+   "dir": "indic_v4",
+   "family": "NotoSansArabic",
+   "weight": "800",
+   "variation": {
+    "wght": 800,
+    "wdth": 100.0
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "ba5bee6c9e733144f3bc60dc8f72844cb8da3f30854fcda443c80976f145c50a",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/notosansarabic/NotoSansArabic[wdth,wght].ttf",
+   "source_sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e",
+   "licence_file": "ofl/notosansarabic/OFL.txt",
+   "licence_sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.02,
+    0.55
+   ],
+   "u066B_top_bottom": [
+    0.7,
+    1.2
+   ],
+   "u0661_lean": -0.119,
+   "u0661_stroke_rel": 0.233
+  },
+  {
+   "file": "NotoSansArabic-900.ttf",
+   "dir": "indic_v4",
+   "family": "NotoSansArabic",
+   "weight": "900",
+   "variation": {
+    "wght": 900,
+    "wdth": 100.0
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "e42b02b02e97102c78fe89b75f7ad2fb8400c127b8336d700af827a8c1ec4292",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/notosansarabic/NotoSansArabic[wdth,wght].ttf",
+   "source_sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e",
+   "licence_file": "ofl/notosansarabic/OFL.txt",
+   "licence_sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.04,
+    0.56
+   ],
+   "u066B_top_bottom": [
+    0.71,
+    1.22
+   ],
+   "u0661_lean": -0.115,
+   "u0661_stroke_rel": 0.255
+  },
+  {
+   "file": "Oi-400.ttf",
+   "dir": "indic_v4",
+   "family": "Oi",
+   "weight": "400",
+   "variation": null,
+   "split": "train",
+   "heavy": true,
+   "sha256": "a406eece17ef2416ffefd6f57e4d5272ab2fa226c001ccf6aee7838231175203",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/oi/Oi-Regular.ttf",
+   "source_sha256": "a406eece17ef2416ffefd6f57e4d5272ab2fa226c001ccf6aee7838231175203",
+   "licence_file": "ofl/oi/OFL.txt",
+   "licence_sha256": "053326baf9314c746e170e100766517d85ad78f5c9311123787e7d82b0ee7341",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.741,
+   "u066C_top_bottom": [
+    0.5,
+    0.98
+   ],
+   "u066B_top_bottom": [
+    0.5,
+    0.98
+   ],
+   "u0661_lean": -0.039,
+   "u0661_stroke_rel": 0.557
+  },
+  {
+   "file": "Parastoo-400.ttf",
+   "dir": "indic_v4",
+   "family": "Parastoo",
+   "weight": "400",
+   "variation": {
+    "wght": 400
+   },
+   "split": "devf_v4",
+   "heavy": false,
+   "sha256": "84806fa7cc296689f15a7ac020cfa072daec6f0a569376ec964b393823522738",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/parastoo/Parastoo[wght].ttf",
+   "source_sha256": "f29efde7fbdc1ec5d2e2d009371103c6a06ec4f85ed1703306b5fa11d261a8e4",
+   "licence_file": "ofl/parastoo/OFL.txt",
+   "licence_sha256": "2396b56e16a325bb2d47771f62340c12452d482ecd96e4d5ce9effdd367a15c9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.115,
+   "u066C_top_bottom": [
+    0.88,
+    1.21
+   ],
+   "u066B_top_bottom": [
+    0.61,
+    1.3
+   ],
+   "u0661_lean": -0.215,
+   "u0661_stroke_rel": 0.094
+  },
+  {
+   "file": "Parastoo-700.ttf",
+   "dir": "indic_v4",
+   "family": "Parastoo",
+   "weight": "700",
+   "variation": {
+    "wght": 700
+   },
+   "split": "devf_v4",
+   "heavy": true,
+   "sha256": "8aaf85d9a91c590fda657a913e245794487c84cd4fae2a8ab10d01191a8993a5",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/parastoo/Parastoo[wght].ttf",
+   "source_sha256": "f29efde7fbdc1ec5d2e2d009371103c6a06ec4f85ed1703306b5fa11d261a8e4",
+   "licence_file": "ofl/parastoo/OFL.txt",
+   "licence_sha256": "2396b56e16a325bb2d47771f62340c12452d482ecd96e4d5ce9effdd367a15c9",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.228,
+   "u066C_top_bottom": [
+    0.85,
+    1.24
+   ],
+   "u066B_top_bottom": [
+    0.62,
+    1.29
+   ],
+   "u0661_lean": -0.175,
+   "u0661_stroke_rel": 0.129
+  },
+  {
+   "file": "Vazirmatn-800.ttf",
+   "dir": "indic_v4",
+   "family": "Vazirmatn",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "f0eae3c723d4d0da255165bc86691b2e34ac77bb1a452012bca2f43cad207b67",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/vazirmatn/Vazirmatn[wght].ttf",
+   "source_sha256": "696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca",
+   "licence_file": "ofl/vazirmatn/OFL.txt",
+   "licence_sha256": "17e355067c8284f47743a1ee3b1ef7ff684ff0601eda357f9353b10b3016ab31",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.291,
+   "u066C_top_bottom": [
+    0.82,
+    1.23
+   ],
+   "u066B_top_bottom": [
+    0.43,
+    1.32
+   ],
+   "u0661_lean": -0.124,
+   "u0661_stroke_rel": 0.182
+  },
+  {
+   "file": "Vazirmatn-900.ttf",
+   "dir": "indic_v4",
+   "family": "Vazirmatn",
+   "weight": "900",
+   "variation": {
+    "wght": 900
+   },
+   "split": "train",
+   "heavy": true,
+   "sha256": "3bd659754aaa97536668039e51b476eae65185d2fcfc0a9fec1b8c902b146914",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/vazirmatn/Vazirmatn[wght].ttf",
+   "source_sha256": "696249a2c74b39ffdef55de4df2809c5b639d3ff80d618d8160a095d2fd49dca",
+   "licence_file": "ofl/vazirmatn/OFL.txt",
+   "licence_sha256": "17e355067c8284f47743a1ee3b1ef7ff684ff0601eda357f9353b10b3016ab31",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.328,
+   "u066C_top_bottom": [
+    0.82,
+    1.25
+   ],
+   "u066B_top_bottom": [
+    0.43,
+    1.32
+   ],
+   "u0661_lean": -0.128,
+   "u0661_stroke_rel": 0.198
+  },
+  {
+   "file": "Fustat-800.ttf",
+   "dir": "indic_v4",
+   "family": "Fustat",
+   "weight": "800",
+   "variation": {
+    "wght": 800
+   },
+   "split": "sel",
+   "heavy": true,
+   "sha256": "26388b6772180f43413a5aa9a4079b8147b8b6b3d21a678dce217c61ff9f4550",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "source_sha256": "ba09d90e6180e79334aadd42ea1ed0e97a405fadcd34412c1d02a6b8f679d402",
+   "licence_file": "ofl/fustat/OFL.txt",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.06,
+    0.45
+   ],
+   "u066B_top_bottom": [
+    0.84,
+    1.22
+   ],
+   "u0661_lean": -0.172,
+   "u0661_stroke_rel": 0.178
+  },
+  {
+   "file": "Blaka-400.ttf",
+   "dir": "indic_v3",
+   "family": "Blaka",
+   "weight": "400",
+   "split": "sel",
+   "heavy": false,
+   "sha256": "5cd0ff67dcfbc371c6450afffe10f6e7027ffada0c31f436beb8865e57b781a3",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/blaka/Blaka-Regular.ttf",
+   "licence_sha256": "94b5d5a52420a96f2b4f427bc6f56133f6ddbdfaffa17fdd29049811fc9fd64c",
+   "has_separators": false,
+   "seps_ok": false,
+   "iou_066C_066B": 1.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  },
+  {
+   "file": "BlakaHollow-400.ttf",
+   "dir": "indic_v3",
+   "family": "BlakaHollow",
+   "weight": "400",
+   "split": "sel",
+   "heavy": false,
+   "sha256": "59cb30824e6023d454b4b44038cf44cdc9a4ad67f9795171c646c98ceb2bd542",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/blakahollow/BlakaHollow-Regular.ttf",
+   "licence_sha256": "94b5d5a52420a96f2b4f427bc6f56133f6ddbdfaffa17fdd29049811fc9fd64c",
+   "has_separators": false,
+   "seps_ok": false,
+   "iou_066C_066B": 1.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  },
+  {
+   "file": "BlakaInk-400.ttf",
+   "dir": "indic_v3",
+   "family": "BlakaInk",
+   "weight": "400",
+   "split": "sel",
+   "heavy": false,
+   "sha256": "d745f0be7cf43f4e8998834ef730b3cab22a82db19d6a1737008b7b4a87112ea",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/blakaink/BlakaInk-Regular.ttf",
+   "licence_sha256": "94b5d5a52420a96f2b4f427bc6f56133f6ddbdfaffa17fdd29049811fc9fd64c",
+   "has_separators": false,
+   "seps_ok": false,
+   "iou_066C_066B": 1.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  },
+  {
+   "file": "Fustat-300.ttf",
+   "dir": "indic_v3",
+   "family": "Fustat",
+   "weight": "300",
+   "split": "sel",
+   "heavy": false,
+   "sha256": "8116e9f389763152d0fe63ad181060b2798da331f0e844bb54c634dbe8f25a05",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  },
+  {
+   "file": "Fustat-400.ttf",
+   "dir": "indic_v3",
+   "family": "Fustat",
+   "weight": "400",
+   "split": "sel",
+   "heavy": false,
+   "sha256": "c049cfeaeece2cbbb5325b56168094fa3ed9df1863cb6f5c6c5c40e11e15f80d",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  },
+  {
+   "file": "Fustat-700.ttf",
+   "dir": "indic_v3",
+   "family": "Fustat",
+   "weight": "700",
+   "split": "sel",
+   "heavy": true,
+   "sha256": "36f0ee23430eba9c703dae9a2bf8c9d9e3d67c6a68ef2399f7ff16a19d839d55",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  },
+  {
+   "file": "Jomhuria-400.ttf",
+   "dir": "indic_v3",
+   "family": "Jomhuria",
+   "weight": "400",
+   "split": "sel",
+   "heavy": true,
+   "sha256": "17b4b0453acdaafb940a8be8acccc968713e223e5d03942347f6562ca3b1dec3",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/jomhuria/Jomhuria-Regular.ttf",
+   "licence_sha256": "ca64dee162bf239c7b92d854d388bcd30552edc3ae1ef5e31714acda34c988db",
+   "has_separators": true,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "note": "from indic_v3_fonts.json (V3 sel)"
+  }
+ ]
+}

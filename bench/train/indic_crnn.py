@@ -24,7 +24,8 @@ BLANK = len(VOC)
 H, W = 32, 320
 INDIC = {str(d): chr(0x0660 + d) for d in range(10)} | {",": "٬", ".": "٫"}
 SEED_BASE = {"train": 20_000_000, "indic_devf": 21_000_000, "indic_sel": 22_000_000,  # fresh ranges (bench/train stops at 8.6e6)
-             "train3": 23_000_000, "indic_sel3": 24_000_000}                       # INDIC_CRNN_V3.md
+             "train3": 23_000_000, "indic_sel3": 24_000_000,                       # INDIC_CRNN_V3.md
+             "train4": 25_000_000, "indic_sel4": 26_000_000, "indic_devf_v4": 27_000_000}  # INDIC_CRNN_V4.md
 # indic_devf = criteria only (devf fonts); indic_sel = epoch selection (train fonts, fresh seeds); never calib or gate fonts
 FONT_SPLIT = {"train": "train", "indic_devf": "devf", "indic_sel": "train"}
 # V3 (INDIC_CRNN_V3.md): train3 = fonts.json train fonts + indic_v3_fonts.json "train"; indic_sel3 = indic_v3_fonts.json "sel"
@@ -44,6 +45,24 @@ def v3_pool(split):
                  for f in F.load("train") if f["indic"] and f["script"] == "ar"]
     pool += [{"file": f["file"], "path": str(F.FONT_DIR / "indic_v3" / f["file"]), "seps": f["has_separators"] and f["file"] not in same}
              for f in m["fonts"] if f["split"] == V3_SPLITS[split]]
+    return pool
+
+
+# V4 (INDIC_CRNN_V4.md): train4 = V3's train3 pool + indic_v4_fonts.json "train" (heavy weights, Oi); indic_sel4 = "sel";
+# indic_devf_v4 = "devf_v4" (the new sealed set, families never used before). Only train4 gets the style augmentation.
+V4_SPLITS = {"train4": "train", "indic_sel4": "sel", "indic_devf_v4": "devf_v4"}
+V4_MANIFEST = HERE / "indic_v4_fonts.json"
+HEAVY_DISPLAY = {"Oi-400.ttf", "Lalezar-400.ttf", "Rakkas-400.ttf", "Katibeh-400.ttf", "Jomhuria-400.ttf"}
+
+
+def v4_pool(split):
+    """[{file, path, seps, heavy}] (seps as in v3_pool; heavy = weight >= 700 or a heavy display face)."""
+    import fonts as F
+    m = json.loads(V4_MANIFEST.read_text(encoding="utf-8"))
+    heavy = lambda f: int(f.rsplit("-", 1)[1].split(".")[0]) >= 700 or f in HEAVY_DISPLAY
+    pool = [dict(p, heavy=heavy(p["file"])) for p in v3_pool("train3")] if split == "train4" else []
+    pool += [{"file": f["file"], "path": str(F.FONT_DIR / f["dir"] / f["file"]), "seps": f["seps_ok"], "heavy": f["heavy"]}
+             for f in m["fonts"] if f["split"] == V4_SPLITS[split]]
     return pool
 
 
@@ -178,6 +197,34 @@ def sample_text_v3(rng):
     return neg + "".join(rng.choice("0123456789") for _ in range(rng.randint(3, 12)))
 
 
+def sample_text_v4(rng):
+    """V4 mix: V3's with the hard pairs raised from 10% to 15% (grouped 25% -> 20%)."""
+    r = rng.random()
+    if r < 0.05:                                   # shift V3's grouped share into the hard pairs
+        a, b = rng.randint(1, 999), "".join(rng.choice("0123456789") for _ in range(3))
+        return f"{a},{b}" if rng.random() < 0.5 else f"{a}.{b}"
+    return sample_text_v3(rng)
+
+
+def style_aug_v4(img, rng, bg, heavy):
+    """V4 style augmentation (train4 only): V3's, with shear more often on heavy faces (p 0.6 vs 0.4), dilation more
+    often (p 0.4; 2/3 thicken) and a 5x5 thickening on tall crops."""
+    from PIL import Image, ImageFilter
+    def ink(im):
+        return int((np.asarray(im, np.int16) < bg - 40).sum())
+    ink0, img0 = ink(img), img
+    if rng.random() < (0.6 if heavy else 0.4):
+        s = rng.uniform(-0.35, 0.35); w, h = img.size; ext = int(abs(s) * h) + 1
+        img = img.transform((w + ext, h), Image.AFFINE, (1, s, -ext if s > 0 else 0, 0, 1, 0), Image.BICUBIC, fillcolor=bg)
+    if rng.random() < 0.4:
+        k = 5 if img.height >= 30 and rng.random() < 0.3 else 3
+        img = img.filter(ImageFilter.MinFilter(k) if rng.random() < 2 / 3 else ImageFilter.MaxFilter(3))
+    if rng.random() < 0.3:
+        img = img.rotate(rng.uniform(-2, 2), Image.BICUBIC, expand=True, fillcolor=bg)
+        img = img.resize((img.width, max(4, int(img.height * rng.uniform(0.9, 1.1)))), Image.BICUBIC)
+    return img if ink(img) >= 0.5 * ink0 else img0
+
+
 def style_aug(img, rng, bg):
     """V3 style augmentation (train3 only): horizontal shear (italic both ways), erode/dilate, small affine."""
     from PIL import Image, ImageFilter
@@ -208,7 +255,9 @@ def render(text, font_path, rng, style=False):
     fg, bg = rng.randint(0, 90), rng.randint(200, 255)
     img = Image.new("L", (r - l + padx[0] + padx[1], b - t + pady[0] + pady[1]), bg)
     ImageDraw.Draw(img).text((padx[0] - l, pady[0] - t), s, font=f, fill=fg, direction="ltr")
-    if style:  # V3 train3 only; off = V2's draws unchanged
+    if style in ("v4", "v4heavy"):  # V4 train4 only
+        img = style_aug_v4(img, rng, bg, style == "v4heavy")
+    elif style:  # V3 train3 only; off = V2's draws unchanged
         img = style_aug(img, rng, bg)
     if rng.random() < 0.15:  # 1-3 px tight cut at an edge (the lost leading digit)
         c = rng.randint(1, 3); w_, h_ = img.size
@@ -228,18 +277,29 @@ def render(text, font_path, rng, style=False):
 def make(out, split, n, start=0):
     import fonts as F
     from PIL import Image
-    v3 = split in V3_SPLITS
-    pool = v3_pool(split) if v3 else [f for f in F.load(FONT_SPLIT[split]) if f["indic"] and f["script"] == "ar"]
+    v3, v4 = split in V3_SPLITS, split in V4_SPLITS
+    pool = v3_pool(split) if v3 else v4_pool(split) if v4 else [f for f in F.load(FONT_SPLIT[split]) if f["indic"] and f["script"] == "ar"]
     root = pathlib.Path(out) / split; (root / "img").mkdir(parents=True, exist_ok=True)
     with open(root / "labels.jsonl", "a" if start else "w", encoding="utf-8", newline="\n") as fo:
         for i in range(start, start + n):
             rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
+            style = split == "train3"
             if v3:  # separator crops only in fonts that draw U+066C and U+066B distinctly
                 text = sample_text_v3(rng)
                 fo_ = rng.choice([f for f in pool if f["seps"]] if ("," in text or "." in text) else pool)
+            elif split == "train4":  # half the crops from heavy faces (bold separators, sheared heavy digits)
+                text = sample_text_v4(rng)
+                cand = [f for f in pool if f["seps"]] if ("," in text or "." in text) else pool
+                if rng.random() < 0.5:
+                    cand = [f for f in cand if f["heavy"]]
+                fo_ = rng.choice(cand)
+                style = "v4heavy" if fo_["heavy"] else "v4"
+            elif v4:  # indic_sel4 / indic_devf_v4: V2's text mix, rendered like indic_devf
+                text = sample_text(rng)
+                fo_ = rng.choice([f for f in pool if f["seps"]] if ("," in text or "." in text) else pool)
             else:
                 text = sample_text(rng); fo_ = rng.choice(pool)
-            a = render(text, fo_["path"], rng, style=split == "train3")
+            a = render(text, fo_["path"], rng, style=style)
             sid = f"{split}-{i:07d}"
             Image.fromarray(a).save(root / "img" / f"{sid}.png", compress_level=3)
             fo.write(json.dumps({"id": sid, "text": text, "font": fo_["file"]}) + "\n")
