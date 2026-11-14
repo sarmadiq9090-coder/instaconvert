@@ -122,6 +122,29 @@ Composition: grouped 3,728, date 2,625, decimal 705, hard pair 600 (KWD 232, USD
 5,216, date 2,625, serial 159; Windows 5,300 / OFL 2,700; separator crops lt0.4 2,270, 0.4-0.8 2,763; 196-661 crops per
 family group (Gulzar 196 and Andalus 212: dates and serials only); occluded (stamp or signature) 1,352.
 
+## Pin (2026-11-14, before any model read set A)
+- **App commit: instaconvert df03f78** (`claude/indic-sep-hard-pair`, PR #16, council MERGE), based on main 20fa271.
+  Built in a separate worktree `E:\fast kiwi pro neq\ic-v5score` (detached at df03f78), own CARGO_TARGET_DIR
+  `ic-data/v5score-target`, `cargo build --release --offline`.
+- **Harness:** bench/train/deployed-harness as committed in cb03435, copied to `tools/deployed-harness`, **no compile
+  fix needed**; only the environment-specific `[patch]` URL set to `file:///E:/fast kiwi pro neq/ic-v5score/crates/models`.
+- **Guard:** check id `sep_hard_pair` (`check_separators::hard_pair::ID`, crate `check-separators`, already linked).
+  Command: `deployed-harness --labels set_a/labels.jsonl --out <run>.jsonl --indic-crnn <candidate> --script indic
+  --checks agreement,numbers,dates,serials,separators,sep_hard_pair --models-dir ic-data/v5score/models (empty)
+  --data-dir ic-data/v5score/data --threads 4`.
+- **Templates:** `INSTACONVERT_TEMPLATE_FONTS` = the 8 knn_v5 files (`;`-separated). Report-only run: variable unset
+  (shipped Windows default list).
+- **ONNX Runtime (deviation, same for every candidate):** the pinned `onnxruntime.dll` 1.23.2 (sha256 462ea8e8…) is not on
+  this PC, and no binary is downloaded under the rules of this work. `ORT_DYLIB_PATH` (the app's own first lookup,
+  engines/ocr-common) points to the ONNX Runtime 1.31.1 DLL already in ic-train's `.venv-train`
+  (`onnxruntime/capi/onnxruntime.dll`, sha256 e45f61e50d86…). Operator kernels may differ in the last float bits.
+- **Scorer:** `indic_app_v5.py score` (this commit), implementing the definitions above; the v4-dates candidate is the
+  per-kind merge of the v1 and v4-all runs. A harness and scorer check ran on the discarded 120-crop scratch set from the
+  generator check (not set A).
+- Note for reading the result (seen on that scratch set, definitions unchanged): a cell whose readers both return
+  nothing gets agreement `empty` and no flag in a one-cell document, so it counts as accepted and not correct (silent).
+  The scorer also reports such cells separately (`silent_empty_shown`), report-only.
+
 ## Disclosure
 Before this file: font coverage and separator geometry were measured; a 120-crop generator check rendered into a
 scratch folder (discarded, no model run). No model has read any set-A crop or any set-A font.

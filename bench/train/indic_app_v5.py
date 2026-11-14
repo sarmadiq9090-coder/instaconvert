@@ -85,12 +85,148 @@ def make(out, n):
     print("set_a", n, "crops in", root, "families", len(fams))
 
 
+# ---------------------------------------------------------------- scoring (definitions of INDIC_APP_V5.md)
+IND = "٠١٢٣٤٥٦٧٨٩"
+
+
+def correct(v, truth, kind):
+    """The typed value equals the truth: amounts numerically, dates by ISO, serials as integers."""
+    if not v:
+        return False
+    try:
+        if kind == "amount":
+            return v.get("t") == "money" and Decimal(v["minor"]) / (Decimal(10) ** int(v["scale"])) == Decimal(truth)
+        if kind == "date":
+            return v.get("iso") == truth
+        return int(v.get("v")) == int(truth)
+    except Exception:
+        return False
+
+
+def to_west(s):
+    return "".join(str(IND.index(c)) if c in IND else {"٬": ",", "٫": "."}.get(c, c) for c in (s or ""))
+
+
+def seps_swapped(gt, raw):
+    """Positions where the read has the other separator at the same place (same length, digits aside)."""
+    g, r = to_west(gt), to_west(raw)
+    if len(g) != len(r):
+        return []
+    return [i for i, (a, b) in enumerate(zip(g, r)) if a in ",." and b in ",." and a != b]
+
+
+def year_lost(gt, raw):
+    """V3's corrected rule on one date cell: 4-digit years absent from the read whose 3-digit one-deletion is present."""
+    g, r = to_west(gt), to_west(raw)
+    toks = re.split(r"[/-]", r)
+    n = 0
+    for y in [x for x in re.split(r"[/-]", g) if len(x) == 4]:
+        if y not in toks and any(y[:i] + y[i + 1:] in toks for i in range(4)):
+            n += 1
+    return n
+
+
+def mcnemar(b, c):
+    """Exact two-sided McNemar p (binomial on the discordant pairs)."""
+    from scipy.stats import binom
+    n = b + c
+    return 1.0 if n == 0 else min(1.0, 2 * binom.cdf(min(b, c), n, 0.5))
+
+
+def outcomes(labels, run):
+    out = {}
+    for l in labels:
+        h = run[l["id"]]
+        ok = correct(h.get("value"), l["truth"], l["kind"])
+        acc = bool(h.get("accepted"))
+        out[l["id"]] = {"accepted": acc, "correct": ok, "silent": acc and not ok, "auto": acc and ok, "flagged": not acc,
+                        "false_alarm": (not acc) and ok, "empty_shown": not (h.get("shown") or "").strip(),
+                        "guard": any(f.get("reason") == "sep_hard_pair" for f in h.get("flags", [])),
+                        "ia": (h.get("indic_a") or {}).get("raw", ""), "ib": (h.get("indic_b") or {}).get("raw", "")}
+    return out
+
+
+def strata(l):
+    s = {"all": "all", "family": l["family"], "source": l["source"], "stratum": l["stratum"], "kind": l["kind"],
+         "occluded": str(l["occluded"])}
+    if l["iou_stratum"]:
+        s["iou"] = l["iou_stratum"]
+    return s
+
+
+def summary(labels, O):
+    S = {}
+    for l in labels:
+        o = O[l["id"]]
+        for dim, key in strata(l).items():
+            d = S.setdefault(dim, {}).setdefault(key, {"n": 0, "accepted": 0, "silent": 0, "auto": 0, "flagged": 0, "false_alarm": 0,
+                                                        "silent_empty_shown": 0, "guard_flags": 0})
+            d["n"] += 1
+            for k in ("accepted", "silent", "auto", "flagged", "false_alarm"):
+                d[k] += o[k]
+            d["silent_empty_shown"] += o["silent"] and o["empty_shown"]; d["guard_flags"] += o["guard"]
+    for dim in S.values():
+        for d in dim.values():
+            d["auto_rate"] = round(d["auto"] / d["n"], 5); d["flag_rate"] = round(d["flagged"] / d["n"], 5)
+    return S
+
+
+def reader_level(labels, O):
+    sw = jsw = yl = yn = 0
+    for l in labels:
+        o = O[l["id"]]
+        a, b = seps_swapped(l["text"], o["ia"]), seps_swapped(l["text"], o["ib"])
+        sw += len(a); jsw += len(set(a) & set(b))
+        if l["kind"] == "date":
+            yn += sum(1 for x in re.split(r"[/-]", l["western"]) if len(x) == 4); yl += year_lost(l["text"], o["ia"])
+    nsep = sum(to_west(l["text"]).count(",") + to_west(l["text"]).count(".") for l in labels)
+    return {"separators_in_truth": nsep, "indicA_swaps": sw, "joint_swaps_A_and_B": jsw, "years": yn, "indicA_year_lost_corrected": yl}
+
+
+def score(a):
+    labels = [json.loads(x) for x in open(pathlib.Path(a.set) / "labels.jsonl", encoding="utf-8")]
+    load = lambda p: {j["id"]: j for j in (json.loads(x) for x in open(p, encoding="utf-8"))}
+    v1, v4 = load(a.v1), load(a.v4)
+    assert len(v1) == len(v4) == len(labels) and not any("error" in j for j in list(v1.values()) + list(v4.values()))
+    runs = {"v1": v1, "v4-all": v4, "v4-dates": {l["id"]: (v4 if l["kind"] == "date" else v1)[l["id"]] for l in labels}}
+    if a.v1_shipped:
+        runs["v1-shipped-templates (report only)"] = load(a.v1_shipped)
+    O = {k: outcomes(labels, r) for k, r in runs.items()}
+    res = {"pre_registration": "bench/train/INDIC_APP_V5.md", "set_a_manifest_sha256": a.set_sha, "n": len(labels),
+           "runs": {k: summary(labels, o) for k, o in O.items()}, "reader_level": {k: reader_level(labels, o) for k, o in O.items()},
+           "bars": {}}
+    base = O["v1"]; S1 = res["runs"]["v1"]
+    for c in ("v4-all", "v4-dates"):
+        o, S = O[c], res["runs"][c]
+        allc = S["all"]["all"]
+        b1 = allc["silent"] == 0 and allc["accepted"] >= 3000 and S["stratum"].get("hardpair", {}).get("silent", 0) == 0
+        bb = sum(o[i]["auto"] and not base[i]["auto"] for i in o); cc = sum(base[i]["auto"] and not o[i]["auto"] for i in o)
+        p = mcnemar(bb, cc); gain = allc["auto_rate"] - S1["all"]["all"]["auto_rate"]
+        b2 = gain >= 0.10 and p < 0.01 and bb > cc
+        lower = [f"{dim}:{k}" for dim in ("family", "source", "iou") for k, d in S[dim].items() if d["auto_rate"] < S1[dim][k]["auto_rate"]]
+        if S["stratum"]["hardpair"]["auto_rate"] < S1["stratum"]["hardpair"]["auto_rate"]:
+            lower.append("stratum:hardpair")
+        res["bars"][c] = {"1_zero_silent": {"silent": allc["silent"], "accepted": allc["accepted"], "hardpair_silent": S["stratum"]["hardpair"]["silent"], "pass": b1},
+                          "2_auto_correct_gain": {"v1": S1["all"]["all"]["auto_rate"], "cand": allc["auto_rate"], "gain": round(gain, 5),
+                                                  "mcnemar_b_cand_only": bb, "mcnemar_c_v1_only": cc, "p": p, "pass": b2},
+                          "3_no_stratum_lower": {"lower": lower, "pass": not lower},
+                          "pass_all": b1 and b2 and not lower}
+    res["verdict"] = "v4-all" if res["bars"]["v4-all"]["pass_all"] else "v4-dates" if res["bars"]["v4-dates"]["pass_all"] else "v1 stays"
+    json.dump(res, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(json.dumps({"verdict": res["verdict"], "bars": res["bars"],
+                      "all": {k: r["all"]["all"] for k, r in res["runs"].items()}, "reader_level": res["reader_level"]}, ensure_ascii=False, indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser(); sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("make"); p.add_argument("out"); p.add_argument("--n", type=int, default=8000)
+    p = sp.add_parser("score"); p.add_argument("set"); p.add_argument("set_sha"); p.add_argument("v1"); p.add_argument("v4"); p.add_argument("out")
+    p.add_argument("--v1-shipped")
     a = ap.parse_args()
     if a.cmd == "make":
         make(a.out, a.n)
+    else:
+        score(a)
 
 
 if __name__ == "__main__":
