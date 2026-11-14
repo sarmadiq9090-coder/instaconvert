@@ -11,6 +11,7 @@ usage:
   python bench/train/indic_crnn.py parity V1.onnx                      # torch rebuild == v1 ONNX
   python bench/train/indic_crnn.py data OUT SPLIT N [--start S]        # synthetic crops (train / indic_sel / indic_devf)
   python bench/train/indic_crnn.py train DATA OUT.onnx --init V1.onnx [--epochs 8] [--bs 128] [--lr 1e-3] [--seed 1]
+                                    [--train-split train3 --sel indic_sel3]   # V3 (INDIC_CRNN_V3.md)
   python bench/train/indic_crnn.py eval MODEL.onnx DATA SPLIT [--out OUT.json]
 """
 import argparse, json, math, pathlib, random, sys, time
@@ -22,9 +23,28 @@ VOC = "0123456789,./-"
 BLANK = len(VOC)
 H, W = 32, 320
 INDIC = {str(d): chr(0x0660 + d) for d in range(10)} | {",": "٬", ".": "٫"}
-SEED_BASE = {"train": 20_000_000, "indic_devf": 21_000_000, "indic_sel": 22_000_000}  # fresh ranges (bench/train stops at 8.6e6)
+SEED_BASE = {"train": 20_000_000, "indic_devf": 21_000_000, "indic_sel": 22_000_000,  # fresh ranges (bench/train stops at 8.6e6)
+             "train3": 23_000_000, "indic_sel3": 24_000_000}                       # INDIC_CRNN_V3.md
 # indic_devf = criteria only (devf fonts); indic_sel = epoch selection (train fonts, fresh seeds); never calib or gate fonts
 FONT_SPLIT = {"train": "train", "indic_devf": "devf", "indic_sel": "train"}
+# V3 (INDIC_CRNN_V3.md): train3 = fonts.json train fonts + indic_v3_fonts.json "train"; indic_sel3 = indic_v3_fonts.json "sel"
+# (held-out design families, never devf); train3 crops get the style augmentation, indic_sel3 crops are rendered as indic_devf.
+V3_SPLITS = {"train3": "train", "indic_sel3": "sel"}
+V3_MANIFEST = HERE / "indic_v3_fonts.json"
+
+
+def v3_pool(split):
+    """[{file, path, seps}]: seps = the font has U+066B/U+066C and they are not (near) identical (IoU < 0.8)."""
+    import fonts as F
+    m = json.loads(V3_MANIFEST.read_text(encoding="utf-8"))
+    same = set(m["separator_identical_fonts_iou_ge_0.8"])
+    pool = []
+    if split == "train3":
+        pool += [{"file": f["file"], "path": f["path"], "seps": f["file"] not in same}
+                 for f in F.load("train") if f["indic"] and f["script"] == "ar"]
+    pool += [{"file": f["file"], "path": str(F.FONT_DIR / "indic_v3" / f["file"]), "seps": f["has_separators"] and f["file"] not in same}
+             for f in m["fonts"] if f["split"] == V3_SPLITS[split]]
+    return pool
 
 
 def to_indic(s):
@@ -130,7 +150,52 @@ def sample_text(rng):
     return neg + "".join(rng.choice("0123456789") for _ in range(rng.randint(3, 12)))
 
 
-def render(text, font_path, rng):
+def sample_text_v3(rng):
+    """V3 mix (INDIC_CRNN_V3.md): V2's forms plus hard pairs: a one-group thousand vs the IQD-fils twin with the same
+    digits, and dates whose day, month or year put U+0661 next to '/'."""
+    r = rng.random()
+    if r < 0.25:                                   # grouped amount
+        return f"{rng.randint(1_000, 10 ** rng.choice([4, 5, 6, 7, 9]) - 1):,}"
+    if r < 0.40:                                   # grouped + decimal (2 or 3 digits)
+        d = rng.choice([2, 3])
+        return f"{rng.randint(1_000, 99_999_999):,}." + "".join(rng.choice("0123456789") for _ in range(d))
+    if r < 0.50:                                   # ungrouped, 3-digit decimal (IQD fils)
+        return f"{rng.randint(0, 999)}." + "".join(rng.choice("0123456789") for _ in range(3))
+    if r < 0.60:                                   # hard pair: N,NNN vs N.NNN with the same digits
+        a, b = rng.randint(1, 999), "".join(rng.choice("0123456789") for _ in range(3))
+        return f"{a},{b}" if rng.random() < 0.5 else f"{a}.{b}"
+    if r < 0.90:                                   # dd/mm/yyyy; half the years 1990-1999, half the days/months hold a 1
+        ones = rng.random() < 0.5
+        dd = rng.choice([1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21]) if ones else rng.randint(1, 28)
+        mm = rng.choice([1, 10, 11, 12]) if ones and rng.random() < 0.5 else rng.randint(1, 12)
+        yy = rng.randint(1990, 1999) if rng.random() < 0.5 else rng.randint(2000, 2035)
+        sep = rng.choice("//////-")
+        z = rng.random() < 0.7
+        return f"{dd:02d}{sep}{mm:02d}{sep}{yy}" if z else f"{dd}{sep}{mm}{sep}{yy}"
+    if r < 0.95:                                   # yyyy/mm/dd
+        return f"{rng.randint(1990, 2035)}/{rng.randint(1, 12):02d}/{rng.randint(1, 28):02d}"
+    neg = "-" if rng.random() < 0.5 else ""        # other
+    return neg + "".join(rng.choice("0123456789") for _ in range(rng.randint(3, 12)))
+
+
+def style_aug(img, rng, bg):
+    """V3 style augmentation (train3 only): horizontal shear (italic both ways), erode/dilate, small affine."""
+    from PIL import Image, ImageFilter
+    def ink(im):
+        return int((np.asarray(im, np.int16) < bg - 40).sum())
+    ink0, img0 = ink(img), img
+    if rng.random() < 0.4:                         # shear |s| <= 0.35 (s > 0 leans the top right, like Lemonada's U+0661)
+        s = rng.uniform(-0.35, 0.35); w, h = img.size; ext = int(abs(s) * h) + 1
+        img = img.transform((w + ext, h), Image.AFFINE, (1, s, -ext if s > 0 else 0, 0, 1, 0), Image.BICUBIC, fillcolor=bg)
+    if rng.random() < 0.3:                         # dark ink on light: MinFilter thickens, MaxFilter thins
+        img = img.filter(ImageFilter.MinFilter(3) if rng.random() < 0.5 else ImageFilter.MaxFilter(3))
+    if rng.random() < 0.3:                         # rotation +-2 deg and vertical scale 0.9-1.1
+        img = img.rotate(rng.uniform(-2, 2), Image.BICUBIC, expand=True, fillcolor=bg)
+        img = img.resize((img.width, max(4, int(img.height * rng.uniform(0.9, 1.1)))), Image.BICUBIC)
+    return img if ink(img) >= 0.5 * ink0 else img0  # never let thinning erase the label's ink
+
+
+def render(text, font_path, rng, style=False):
     """A statement cell: the Indic string at 11-28 px text height, tight or loose padding, mild degradations."""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
     import io
@@ -143,6 +208,8 @@ def render(text, font_path, rng):
     fg, bg = rng.randint(0, 90), rng.randint(200, 255)
     img = Image.new("L", (r - l + padx[0] + padx[1], b - t + pady[0] + pady[1]), bg)
     ImageDraw.Draw(img).text((padx[0] - l, pady[0] - t), s, font=f, fill=fg, direction="ltr")
+    if style:  # V3 train3 only; off = V2's draws unchanged
+        img = style_aug(img, rng, bg)
     if rng.random() < 0.15:  # 1-3 px tight cut at an edge (the lost leading digit)
         c = rng.randint(1, 3); w_, h_ = img.size
         img = img.crop((c, 0, w_, h_)) if rng.random() < 0.5 else img.crop((0, 0, w_ - c, h_))
@@ -161,13 +228,18 @@ def render(text, font_path, rng):
 def make(out, split, n, start=0):
     import fonts as F
     from PIL import Image
-    pool = [f for f in F.load(FONT_SPLIT[split]) if f["indic"] and f["script"] == "ar"]
+    v3 = split in V3_SPLITS
+    pool = v3_pool(split) if v3 else [f for f in F.load(FONT_SPLIT[split]) if f["indic"] and f["script"] == "ar"]
     root = pathlib.Path(out) / split; (root / "img").mkdir(parents=True, exist_ok=True)
     with open(root / "labels.jsonl", "a" if start else "w", encoding="utf-8", newline="\n") as fo:
         for i in range(start, start + n):
             rng = random.Random(SEED_BASE[split] * 7 + i * 7919 + 17)
-            text = sample_text(rng); fo_ = rng.choice(pool)
-            a = render(text, fo_["path"], rng)
+            if v3:  # separator crops only in fonts that draw U+066C and U+066B distinctly
+                text = sample_text_v3(rng)
+                fo_ = rng.choice([f for f in pool if f["seps"]] if ("," in text or "." in text) else pool)
+            else:
+                text = sample_text(rng); fo_ = rng.choice(pool)
+            a = render(text, fo_["path"], rng, style=split == "train3")
             sid = f"{split}-{i:07d}"
             Image.fromarray(a).save(root / "img" / f"{sid}.png", compress_level=3)
             fo.write(json.dumps({"id": sid, "text": text, "font": fo_["file"]}) + "\n")
@@ -197,7 +269,7 @@ def greedy(logits):
 
 def scores(rows, preds):
     """criteria of INDIC_CRNN_V2.md: separator confusion, 4-digit-year digit loss, exact per family."""
-    sep_n = sep_bad = yr_n = yr_bad = 0
+    sep_n = sep_bad = yr_n = yr_bad = yr_bad3 = yr_first = 0
     fam = {}
     for r, p in zip(rows, preds):
         t = r["text"]
@@ -214,8 +286,15 @@ def scores(rows, preds):
             yr_n += len(yrs)
             pp = p.replace("-", "/").split("/")
             yr_bad += sum(1 for y in yrs if y not in pp and any(len(x) == 3 and y.endswith(x) or y.startswith(x) for x in pp))
+            # V3 corrected rule (INDIC_CRNN_V3.md): the year is lost one digit iff it is absent and some read token is the
+            # year with exactly one digit deleted (the old rule above also matches any prefix token, even an empty one)
+            for y in yrs:
+                if y not in pp:
+                    dels = {y[:i] + y[i + 1:] for i in range(4)}
+                    yr_bad3 += any(x in dels for x in pp); yr_first += y[1:] in pp
     return {"n": len(rows), "exact": round(sum(p == r["text"] for r, p in zip(rows, preds)) / max(1, len(rows)), 5),
             "sep_n": sep_n, "sep_swapped": sep_bad, "year_n": yr_n, "year_digit_lost": yr_bad,
+            "year_digit_lost_v3": yr_bad3, "year_first_digit_dropped": yr_first,
             "families": {k: {"n": v[0], "exact": round(v[1] / v[0], 5)} for k, v in sorted(fam.items())}}
 
 
@@ -229,9 +308,9 @@ def train(a):
     import torch
     torch.manual_seed(a.seed); random.seed(a.seed); np.random.seed(a.seed)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    rows, X = load_split(a.data, "train")
+    rows, X = load_split(a.data, a.train_split)
     Y = [[VOC.index(c) for c in r["text"]] for r in rows]
-    vrows, VX = load_split(a.data, "indic_sel") if (pathlib.Path(a.data) / "indic_sel").exists() else (None, None)
+    vrows, VX = load_split(a.data, a.sel) if (pathlib.Path(a.data) / a.sel).exists() else (None, None)
     net = build()
     if a.init:
         load_onnx_weights(net, a.init)
@@ -273,6 +352,7 @@ def main():
     p = sp.add_parser("data"); p.add_argument("out"); p.add_argument("split", choices=list(SEED_BASE)); p.add_argument("n", type=int); p.add_argument("--start", type=int, default=0)
     p = sp.add_parser("train"); p.add_argument("data"); p.add_argument("out"); p.add_argument("--init"); p.add_argument("--epochs", type=int, default=8)
     p.add_argument("--bs", type=int, default=128); p.add_argument("--lr", type=float, default=1e-3); p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--train-split", default="train"); p.add_argument("--sel", default="indic_sel", help="epoch-selection split (V3: indic_sel3)")
     p = sp.add_parser("eval"); p.add_argument("model"); p.add_argument("data"); p.add_argument("split"); p.add_argument("--out")
     a = ap.parse_args()
     if a.cmd == "parity":

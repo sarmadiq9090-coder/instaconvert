@@ -1,0 +1,1061 @@
+{
+ "note": "INDIC_CRNN_V3 fonts (bench/train/INDIC_CRNN_V3.md). Files live in $IC_FONTS/indic_v3/ (raw downloads with OFL.txt in indic_v3/raw/<dir>/); variable fonts instantiated with fontTools.varLib.instancer at the listed axis values. Splits are by design group; devf fonts (Lemonada, Ruwudu) are never in train or sel; calib/gate fonts are not used. Geometry: U+066C top/bottom relative to the Arabic-Indic digit band (0 = digit top, 1 = digit baseline) at 64 px; U+0661 lean > 0 = top to the right ('/'-like); IoU of the two separators drawn at the same origin.",
+ "google_fonts_commit": "29b4ec6df2522a8aee279414b78a07910b065874",
+ "separator_identical_fonts_iou_ge_0.8": [
+  "Alexandria-400.ttf",
+  "Lalezar-400.ttf",
+  "PlaypenSansArabic-400.ttf",
+  "Rakkas-400.ttf",
+  "Rubik-400.ttf"
+ ],
+ "existing_measures": [
+  {
+   "file": "Alexandria-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 1.0,
+   "thousands_066C_top_bottom": [
+    0.87,
+    1.15
+   ],
+   "one_slant_dxdy": 0.0,
+   "iou_one_slash": 0.201
+  },
+  {
+   "file": "Amiri-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    -0.05,
+    0.52
+   ],
+   "one_slant_dxdy": -0.199,
+   "iou_one_slash": 0.036
+  },
+  {
+   "file": "Amiri-700.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    -0.05,
+    0.55
+   ],
+   "one_slant_dxdy": -0.186,
+   "iou_one_slash": 0.106
+  },
+  {
+   "file": "BalooBhaijaan2-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.488,
+   "thousands_066C_top_bottom": [
+    0.83,
+    1.1
+   ],
+   "one_slant_dxdy": -0.068,
+   "iou_one_slash": 0.197
+  },
+  {
+   "file": "Beiruti-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.197,
+   "thousands_066C_top_bottom": [
+    0.7,
+    0.98
+   ],
+   "one_slant_dxdy": -0.0,
+   "iou_one_slash": 0.222
+  },
+  {
+   "file": "Cairo-300.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.605,
+   "thousands_066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "one_slant_dxdy": 0.0,
+   "iou_one_slash": 0.097
+  },
+  {
+   "file": "Cairo-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.556,
+   "thousands_066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "one_slant_dxdy": 0.0,
+   "iou_one_slash": 0.171
+  },
+  {
+   "file": "Cairo-700.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.565,
+   "thousands_066C_top_bottom": [
+    0.88,
+    1.14
+   ],
+   "one_slant_dxdy": 0.0,
+   "iou_one_slash": 0.302
+  },
+  {
+   "file": "Changa-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.031,
+   "thousands_066C_top_bottom": [
+    0.49,
+    0.83
+   ],
+   "one_slant_dxdy": 0.0,
+   "iou_one_slash": 0.128
+  },
+  {
+   "file": "ElMessiri-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.314,
+   "thousands_066C_top_bottom": [
+    0.85,
+    1.0
+   ],
+   "one_slant_dxdy": -0.005,
+   "iou_one_slash": 0.148
+  },
+  {
+   "file": "Katibeh-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.01,
+   "thousands_066C_top_bottom": [
+    0.84,
+    1.14
+   ],
+   "one_slant_dxdy": -0.167,
+   "iou_one_slash": 0.087
+  },
+  {
+   "file": "Kufam-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.04,
+    0.29
+   ],
+   "one_slant_dxdy": 0.003,
+   "iou_one_slash": 0.127
+  },
+  {
+   "file": "Lalezar-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.862,
+   "thousands_066C_top_bottom": [
+    0.7,
+    1.19
+   ],
+   "one_slant_dxdy": -0.062,
+   "iou_one_slash": 0.194
+  },
+  {
+   "file": "Lemonada-400.ttf",
+   "split": "devf",
+   "iou_066C_066B": 0.186,
+   "thousands_066C_top_bottom": [
+    0.84,
+    1.04
+   ],
+   "one_slant_dxdy": 0.166,
+   "iou_one_slash": 0.297
+  },
+  {
+   "file": "Lemonada-700.ttf",
+   "split": "devf",
+   "iou_066C_066B": 0.343,
+   "thousands_066C_top_bottom": [
+    0.84,
+    1.08
+   ],
+   "one_slant_dxdy": 0.15,
+   "iou_one_slash": 0.546
+  },
+  {
+   "file": "Mada-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.02,
+    0.38
+   ],
+   "one_slant_dxdy": -0.0,
+   "iou_one_slash": 0.164
+  },
+  {
+   "file": "Marhey-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.487,
+   "thousands_066C_top_bottom": [
+    0.76,
+    1.24
+   ],
+   "one_slant_dxdy": -0.095,
+   "iou_one_slash": 0.131
+  },
+  {
+   "file": "Mirza-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.061,
+   "thousands_066C_top_bottom": [
+    0.84,
+    1.19
+   ],
+   "one_slant_dxdy": -0.167,
+   "iou_one_slash": 0.169
+  },
+  {
+   "file": "NotoNaskhArabic-500.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.05,
+    0.71
+   ],
+   "one_slant_dxdy": -0.205,
+   "iou_one_slash": 0.093
+  },
+  {
+   "file": "NotoNaskhArabic-700.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.009,
+   "thousands_066C_top_bottom": [
+    0.08,
+    0.72
+   ],
+   "one_slant_dxdy": -0.199,
+   "iou_one_slash": 0.11
+  },
+  {
+   "file": "NotoSansArabic-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.02,
+    0.48
+   ],
+   "one_slant_dxdy": -0.12,
+   "iou_one_slash": 0.112
+  },
+  {
+   "file": "NotoSansArabic-500.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.05,
+    0.5
+   ],
+   "one_slant_dxdy": -0.121,
+   "iou_one_slash": 0.133
+  },
+  {
+   "file": "NotoSansArabic-700.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.02,
+    0.52
+   ],
+   "one_slant_dxdy": -0.125,
+   "iou_one_slash": 0.196
+  },
+  {
+   "file": "PlaypenSansArabic-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 1.0,
+   "thousands_066C_top_bottom": [
+    0.83,
+    1.19
+   ],
+   "one_slant_dxdy": -0.098,
+   "iou_one_slash": 0.162
+  },
+  {
+   "file": "Rakkas-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.804,
+   "thousands_066C_top_bottom": [
+    0.86,
+    1.19
+   ],
+   "one_slant_dxdy": -0.15,
+   "iou_one_slash": 0.091
+  },
+  {
+   "file": "Rubik-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 1.0,
+   "thousands_066C_top_bottom": [
+    0.8,
+    1.1
+   ],
+   "one_slant_dxdy": 0.0,
+   "iou_one_slash": 0.142
+  },
+  {
+   "file": "Ruwudu-400.ttf",
+   "split": "devf",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.32,
+    0.7
+   ],
+   "one_slant_dxdy": -0.076,
+   "iou_one_slash": 0.101
+  },
+  {
+   "file": "Ruwudu-700.ttf",
+   "split": "devf",
+   "iou_066C_066B": 0.0,
+   "thousands_066C_top_bottom": [
+    0.27,
+    0.73
+   ],
+   "one_slant_dxdy": -0.084,
+   "iou_one_slash": 0.148
+  },
+  {
+   "file": "Vazirmatn-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.222,
+   "thousands_066C_top_bottom": [
+    0.86,
+    1.21
+   ],
+   "one_slant_dxdy": -0.109,
+   "iou_one_slash": 0.155
+  },
+  {
+   "file": "Zain-400.ttf",
+   "split": "train",
+   "iou_066C_066B": 0.197,
+   "thousands_066C_top_bottom": [
+    0.64,
+    0.96
+   ],
+   "one_slant_dxdy": -0.078,
+   "iou_one_slash": 0.187
+  }
+ ],
+ "fonts": [
+  {
+   "file": "Alkalami-400.ttf",
+   "family": "Alkalami",
+   "design_group": "Alkalami",
+   "weight": "400",
+   "variation": null,
+   "split": "train",
+   "style": "naskh (West African), mid-height U+066C",
+   "sha256": "4410dfc591b918dd4360b0252b079855a8a00250de363c8c0163b29ddfc56434",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/alkalami/Alkalami-Regular.ttf",
+   "source_sha256": "4410dfc591b918dd4360b0252b079855a8a00250de363c8c0163b29ddfc56434",
+   "licence_file": "ofl/alkalami/OFL.txt",
+   "licence_sha256": "ff805fd2cff5f5f7e8890323702f4cd461c179a76bb6016c93031338f49af3d4",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.26,
+    0.72
+   ],
+   "u0661_lean": -0.067,
+   "iou_0661_slash": 0.177
+  },
+  {
+   "file": "AmiriQuran-400.ttf",
+   "family": "AmiriQuran",
+   "design_group": "Amiri",
+   "weight": "400",
+   "variation": null,
+   "split": "train",
+   "style": "naskh",
+   "sha256": "e2a47644762d16bdfb6d33e0d8db8c6ff30beae84150ef5a705316bbd829455c",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/amiriquran/AmiriQuran-Regular.ttf",
+   "source_sha256": "e2a47644762d16bdfb6d33e0d8db8c6ff30beae84150ef5a705316bbd829455c",
+   "licence_file": "ofl/amiriquran/OFL.txt",
+   "licence_sha256": "b32e3b24e2a943b8acbf6ab8d5499bfed737d5176091b7341a8c1e7fbcdeb0fa",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.2,
+    0.85
+   ],
+   "u0661_lean": -0.199,
+   "iou_0661_slash": 0.036
+  },
+  {
+   "file": "ArefRuqaaInk-700.ttf",
+   "family": "ArefRuqaaInk",
+   "design_group": "ArefRuqaa",
+   "weight": "700",
+   "variation": null,
+   "split": "train",
+   "style": "ruqaa (colour)",
+   "sha256": "601b5c607e7e20e7957673b92947d35eb87620cd406214037a140695221c31b4",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/arefruqaaink/ArefRuqaaInk-Bold.ttf",
+   "source_sha256": "601b5c607e7e20e7957673b92947d35eb87620cd406214037a140695221c31b4",
+   "licence_file": "ofl/arefruqaaink/OFL.txt",
+   "licence_sha256": "c5211cc6a0eb32a23608076d74585942dc4d9a738357cfe40b7dddcee1442f33",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.32,
+    1.34
+   ],
+   "u0661_lean": -0.11,
+   "iou_0661_slash": 0.056
+  },
+  {
+   "file": "ArefRuqaaInk-400.ttf",
+   "family": "ArefRuqaaInk",
+   "design_group": "ArefRuqaa",
+   "weight": "400",
+   "variation": null,
+   "split": "train",
+   "style": "ruqaa (colour)",
+   "sha256": "0415c2410b1e453f5d0ea0db114fb95d01f65ba2e9e2dc4ae67c5fb73c33e863",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/arefruqaaink/ArefRuqaaInk-Regular.ttf",
+   "source_sha256": "0415c2410b1e453f5d0ea0db114fb95d01f65ba2e9e2dc4ae67c5fb73c33e863",
+   "licence_file": "ofl/arefruqaaink/OFL.txt",
+   "licence_sha256": "c5211cc6a0eb32a23608076d74585942dc4d9a738357cfe40b7dddcee1442f33",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.35,
+    1.35
+   ],
+   "u0661_lean": -0.115,
+   "iou_0661_slash": 0.085
+  },
+  {
+   "file": "BadeenDisplay-400.ttf",
+   "family": "BadeenDisplay",
+   "design_group": "BadeenDisplay",
+   "weight": "400",
+   "variation": null,
+   "split": "sel",
+   "style": "display",
+   "sha256": "274805b3ee44f9b45a99bdcecf25cd44944c0a81f6cf8086b5cf30d00e860537",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/badeendisplay/BadeenDisplay-Regular.ttf",
+   "source_sha256": "274805b3ee44f9b45a99bdcecf25cd44944c0a81f6cf8086b5cf30d00e860537",
+   "licence_file": "ofl/badeendisplay/OFL.txt",
+   "licence_sha256": "22951d88e181c46e5f365191c3ffbabed1fd44483a7be71e416903e8b7c20563",
+   "has_separators": true,
+   "iou_066C_066B": 0.634,
+   "u066C_top_bottom": [
+    0.59,
+    1.14
+   ],
+   "u0661_lean": -0.007,
+   "iou_0661_slash": 0.467
+  },
+  {
+   "file": "Blaka-400.ttf",
+   "family": "Blaka",
+   "design_group": "Blaka",
+   "weight": "400",
+   "variation": null,
+   "split": "sel",
+   "style": "display (blackletter-like)",
+   "sha256": "5cd0ff67dcfbc371c6450afffe10f6e7027ffada0c31f436beb8865e57b781a3",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/blaka/Blaka-Regular.ttf",
+   "source_sha256": "5cd0ff67dcfbc371c6450afffe10f6e7027ffada0c31f436beb8865e57b781a3",
+   "licence_file": "ofl/blaka/OFL.txt",
+   "licence_sha256": "94b5d5a52420a96f2b4f427bc6f56133f6ddbdfaffa17fdd29049811fc9fd64c",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.61,
+    1.67
+   ],
+   "u0661_lean": -0.026,
+   "iou_0661_slash": 0.237
+  },
+  {
+   "file": "BlakaHollow-400.ttf",
+   "family": "BlakaHollow",
+   "design_group": "Blaka",
+   "weight": "400",
+   "variation": null,
+   "split": "sel",
+   "style": "display (outline)",
+   "sha256": "59cb30824e6023d454b4b44038cf44cdc9a4ad67f9795171c646c98ceb2bd542",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/blakahollow/BlakaHollow-Regular.ttf",
+   "source_sha256": "59cb30824e6023d454b4b44038cf44cdc9a4ad67f9795171c646c98ceb2bd542",
+   "licence_file": "ofl/blakahollow/OFL.txt",
+   "licence_sha256": "94b5d5a52420a96f2b4f427bc6f56133f6ddbdfaffa17fdd29049811fc9fd64c",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.61,
+    1.67
+   ],
+   "u0661_lean": -0.027,
+   "iou_0661_slash": 0.204
+  },
+  {
+   "file": "BlakaInk-400.ttf",
+   "family": "BlakaInk",
+   "design_group": "Blaka",
+   "weight": "400",
+   "variation": null,
+   "split": "sel",
+   "style": "display (colour)",
+   "sha256": "d745f0be7cf43f4e8998834ef730b3cab22a82db19d6a1737008b7b4a87112ea",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/blakaink/BlakaInk-Regular.ttf",
+   "source_sha256": "d745f0be7cf43f4e8998834ef730b3cab22a82db19d6a1737008b7b4a87112ea",
+   "licence_file": "ofl/blakaink/OFL.txt",
+   "licence_sha256": "94b5d5a52420a96f2b4f427bc6f56133f6ddbdfaffa17fdd29049811fc9fd64c",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.61,
+    1.67
+   ],
+   "u0661_lean": -0.026,
+   "iou_0661_slash": 0.245
+  },
+  {
+   "file": "CairoPlay-300.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "300",
+   "variation": {
+    "wght": 300,
+    "slnt": 0.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "c11efe221e5b8284745a3152439e034721ddb3667eb02418e0b569d5d6e43c24",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.605,
+   "u066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "u0661_lean": 0.0,
+   "iou_0661_slash": 0.097
+  },
+  {
+   "file": "CairoPlaySlantR-300.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "300",
+   "variation": {
+    "wght": 300,
+    "slnt": -11.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "fe30d51b398d39e5170e9a15a1515d3ee28136ecc1cd012f5ee878ca37a25dfb",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.408,
+   "u066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "u0661_lean": 0.195,
+   "iou_0661_slash": 0.107
+  },
+  {
+   "file": "CairoPlaySlantL-300.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "300",
+   "variation": {
+    "wght": 300,
+    "slnt": 11.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "9368346921ac56b30a05b4a7e44ebd5dd8ed9f532a4a49c80a167ff116e47307",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.255,
+   "u066C_top_bottom": [
+    0.95,
+    1.16
+   ],
+   "u0661_lean": -0.195,
+   "iou_0661_slash": 0.109
+  },
+  {
+   "file": "CairoPlay-400.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "400",
+   "variation": {
+    "wght": 400,
+    "slnt": 0.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "4311714fdde1363e01c80279417f2f9ec212a7b6a40c208100e04becfd1f7d38",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.556,
+   "u066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "u0661_lean": 0.0,
+   "iou_0661_slash": 0.171
+  },
+  {
+   "file": "CairoPlaySlantR-400.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "400",
+   "variation": {
+    "wght": 400,
+    "slnt": -11.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "6291858156f2c899c91513d83abf888eb2f19fc9579717736556608071749159",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.506,
+   "u066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "u0661_lean": 0.195,
+   "iou_0661_slash": 0.173
+  },
+  {
+   "file": "CairoPlaySlantL-400.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "400",
+   "variation": {
+    "wght": 400,
+    "slnt": 11.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "0518f33b3c84ff3d3a195d56b495aec225c11d587897b904fa3b8da98b98b11d",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.261,
+   "u066C_top_bottom": [
+    0.93,
+    1.16
+   ],
+   "u0661_lean": -0.193,
+   "iou_0661_slash": 0.164
+  },
+  {
+   "file": "CairoPlay-700.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "700",
+   "variation": {
+    "wght": 700,
+    "slnt": 0.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "73bdcd63a9a9933d9d9fafe496aadf27b29855feaef6f48979398deeb5bdcc31",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.565,
+   "u066C_top_bottom": [
+    0.88,
+    1.14
+   ],
+   "u0661_lean": 0.0,
+   "iou_0661_slash": 0.302
+  },
+  {
+   "file": "CairoPlaySlantR-700.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "700",
+   "variation": {
+    "wght": 700,
+    "slnt": -11.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "82376a59d1aa2c03fadeab062f2ed8f2fa74d5ac9e3cf1f17b4ef78c182ae254",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.548,
+   "u066C_top_bottom": [
+    0.88,
+    1.14
+   ],
+   "u0661_lean": 0.195,
+   "iou_0661_slash": 0.288
+  },
+  {
+   "file": "CairoPlaySlantL-700.ttf",
+   "family": "CairoPlay",
+   "design_group": "Cairo",
+   "weight": "700",
+   "variation": {
+    "wght": 700,
+    "slnt": 11.0
+   },
+   "split": "train",
+   "style": "sans/rounded; SlantR = right-leaning (Lemonada-like U+0661), SlantL = left-leaning",
+   "sha256": "ad788e6e7142bae3bf20dc67074a51d9f2ff49626add232c1576a8a81b57e8cd",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/cairoplay/CairoPlay[slnt,wght].ttf",
+   "source_sha256": "2c275b43ace54233a0960c3aa1d05b4e9e0e396a501cd3f8d446b16cc3362745",
+   "licence_file": "ofl/cairoplay/OFL.txt",
+   "licence_sha256": "a4554e1799d42e1405924b61eb0e0722ae1623b1f1f07f995348f96c496362a9",
+   "has_separators": true,
+   "iou_066C_066B": 0.393,
+   "u066C_top_bottom": [
+    0.88,
+    1.14
+   ],
+   "u0661_lean": -0.195,
+   "iou_0661_slash": 0.272
+  },
+  {
+   "file": "Fustat-300.ttf",
+   "family": "Fustat",
+   "design_group": "Fustat",
+   "weight": "300",
+   "variation": {
+    "wght": 300
+   },
+   "split": "sel",
+   "style": "sans/kufi",
+   "sha256": "8116e9f389763152d0fe63ad181060b2798da331f0e844bb54c634dbe8f25a05",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "source_sha256": "ba09d90e6180e79334aadd42ea1ed0e97a405fadcd34412c1d02a6b8f679d402",
+   "licence_file": "ofl/fustat/OFL.txt",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.06,
+    0.36
+   ],
+   "u0661_lean": -0.155,
+   "iou_0661_slash": 0.072
+  },
+  {
+   "file": "Fustat-400.ttf",
+   "family": "Fustat",
+   "design_group": "Fustat",
+   "weight": "400",
+   "variation": {
+    "wght": 400
+   },
+   "split": "sel",
+   "style": "sans/kufi",
+   "sha256": "c049cfeaeece2cbbb5325b56168094fa3ed9df1863cb6f5c6c5c40e11e15f80d",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "source_sha256": "ba09d90e6180e79334aadd42ea1ed0e97a405fadcd34412c1d02a6b8f679d402",
+   "licence_file": "ofl/fustat/OFL.txt",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.02,
+    0.38
+   ],
+   "u0661_lean": -0.144,
+   "iou_0661_slash": 0.101
+  },
+  {
+   "file": "Fustat-700.ttf",
+   "family": "Fustat",
+   "design_group": "Fustat",
+   "weight": "700",
+   "variation": {
+    "wght": 700
+   },
+   "split": "sel",
+   "style": "sans/kufi",
+   "sha256": "36f0ee23430eba9c703dae9a2bf8c9d9e3d67c6a68ef2399f7ff16a19d839d55",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/fustat/Fustat[wght].ttf",
+   "source_sha256": "ba09d90e6180e79334aadd42ea1ed0e97a405fadcd34412c1d02a6b8f679d402",
+   "licence_file": "ofl/fustat/OFL.txt",
+   "licence_sha256": "197945947b2b8a0b9fc5622d9136d5f83c423f7f2e900c10bfb8b8cde8a45c47",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.06,
+    0.44
+   ],
+   "u0661_lean": -0.163,
+   "iou_0661_slash": 0.158
+  },
+  {
+   "file": "Handjet-300.ttf",
+   "family": "Handjet",
+   "design_group": "Handjet",
+   "weight": "300",
+   "variation": {
+    "wght": 300,
+    "ELGR": 1.0,
+    "ELSH": 2.0
+   },
+   "split": "train",
+   "style": "display (modular)",
+   "sha256": "1741f75094505c19b5d80610a31f748900550df9f41921409ce2fb6c812c1d7e",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/handjet/Handjet[ELGR,ELSH,wght].ttf",
+   "source_sha256": "9262749e8bb0b73ebcae0e20428689c3c59576eebeb6c4e1020300d2d41bdf4d",
+   "licence_file": "ofl/handjet/OFL.txt",
+   "licence_sha256": "934a45d3b43276e1f857301e9cb07e00b829cca3d0c13e8e6f8c6790dd6c8a2c",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.83,
+    1.22
+   ],
+   "u0661_lean": -0.0,
+   "iou_0661_slash": 0.066
+  },
+  {
+   "file": "Handjet-400.ttf",
+   "family": "Handjet",
+   "design_group": "Handjet",
+   "weight": "400",
+   "variation": {
+    "wght": 400,
+    "ELGR": 1.0,
+    "ELSH": 2.0
+   },
+   "split": "train",
+   "style": "display (modular)",
+   "sha256": "dc0fa6c3f840fdc9f56d9111a5023b3dfa43975fbdf780cdb64afa6a1dfbec47",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/handjet/Handjet[ELGR,ELSH,wght].ttf",
+   "source_sha256": "9262749e8bb0b73ebcae0e20428689c3c59576eebeb6c4e1020300d2d41bdf4d",
+   "licence_file": "ofl/handjet/OFL.txt",
+   "licence_sha256": "934a45d3b43276e1f857301e9cb07e00b829cca3d0c13e8e6f8c6790dd6c8a2c",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.81,
+    1.22
+   ],
+   "u0661_lean": 0.0,
+   "iou_0661_slash": 0.09
+  },
+  {
+   "file": "Handjet-700.ttf",
+   "family": "Handjet",
+   "design_group": "Handjet",
+   "weight": "700",
+   "variation": {
+    "wght": 700,
+    "ELGR": 1.0,
+    "ELSH": 2.0
+   },
+   "split": "train",
+   "style": "display (modular)",
+   "sha256": "156ef5dd5658e3afe19e3c943ca9390ebf4b5710e4a95d639aef4eb8b4efd2c1",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/handjet/Handjet[ELGR,ELSH,wght].ttf",
+   "source_sha256": "9262749e8bb0b73ebcae0e20428689c3c59576eebeb6c4e1020300d2d41bdf4d",
+   "licence_file": "ofl/handjet/OFL.txt",
+   "licence_sha256": "934a45d3b43276e1f857301e9cb07e00b829cca3d0c13e8e6f8c6790dd6c8a2c",
+   "has_separators": true,
+   "iou_066C_066B": 0.137,
+   "u066C_top_bottom": [
+    0.77,
+    1.21
+   ],
+   "u0661_lean": 0.0,
+   "iou_0661_slash": 0.139
+  },
+  {
+   "file": "Jomhuria-400.ttf",
+   "family": "Jomhuria",
+   "design_group": "Jomhuria",
+   "weight": "400",
+   "variation": null,
+   "split": "sel",
+   "style": "display (heavy), upper-mid U+066C",
+   "sha256": "17b4b0453acdaafb940a8be8acccc968713e223e5d03942347f6562ca3b1dec3",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/jomhuria/Jomhuria-Regular.ttf",
+   "source_sha256": "17b4b0453acdaafb940a8be8acccc968713e223e5d03942347f6562ca3b1dec3",
+   "licence_file": "ofl/jomhuria/OFL.txt",
+   "licence_sha256": "ca64dee162bf239c7b92d854d388bcd30552edc3ae1ef5e31714acda34c988db",
+   "has_separators": true,
+   "iou_066C_066B": 0.0,
+   "u066C_top_bottom": [
+    0.07,
+    0.68
+   ],
+   "u0661_lean": -0.085,
+   "iou_0661_slash": 0.371
+  },
+  {
+   "file": "Qahiri-400.ttf",
+   "family": "Qahiri",
+   "design_group": "Qahiri",
+   "weight": "400",
+   "variation": null,
+   "split": "train",
+   "style": "kufi",
+   "sha256": "9c4d8cfba7b663dad7eeeeb52a625749f3e1f5ec472a0a6333e1684a2f43dbdf",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/qahiri/Qahiri-Regular.ttf",
+   "source_sha256": "9c4d8cfba7b663dad7eeeeb52a625749f3e1f5ec472a0a6333e1684a2f43dbdf",
+   "licence_file": "ofl/qahiri/OFL.txt",
+   "licence_sha256": "b66fe46639756be3356e5e3c3c7a23c49425c6850f7e66dfdb71d7618e7401e0",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.28,
+    1.0
+   ],
+   "u0661_lean": -0.0,
+   "iou_0661_slash": 0.141
+  },
+  {
+   "file": "ReemKufiFun-400.ttf",
+   "family": "ReemKufiFun",
+   "design_group": "ReemKufi",
+   "weight": "400",
+   "variation": {
+    "wght": 400
+   },
+   "split": "train",
+   "style": "kufi",
+   "sha256": "1cd8f9dc673d91a76abe87a5637ce9a96ea97dbfa1c7e20d391a102862c2e11a",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/reemkufifun/ReemKufiFun[wght].ttf",
+   "source_sha256": "d1342cebd08afc04a51bf9a28e5ac6a8299c5716c47df9b7ea27f94653aaa40f",
+   "licence_file": "ofl/reemkufifun/OFL.txt",
+   "licence_sha256": "fedb204ccadda62524c5467136cef4968b6b67efdc6ca3e8752c1248d81e7f4e",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.77,
+    1.67
+   ],
+   "u0661_lean": 0.003,
+   "iou_0661_slash": 0.182
+  },
+  {
+   "file": "ReemKufiFun-700.ttf",
+   "family": "ReemKufiFun",
+   "design_group": "ReemKufi",
+   "weight": "700",
+   "variation": {
+    "wght": 700
+   },
+   "split": "train",
+   "style": "kufi",
+   "sha256": "7854e27c8819772fedee207aa83c40a7f5c591d3ed9f37f9c0c7991e51e22fbb",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/reemkufifun/ReemKufiFun[wght].ttf",
+   "source_sha256": "d1342cebd08afc04a51bf9a28e5ac6a8299c5716c47df9b7ea27f94653aaa40f",
+   "licence_file": "ofl/reemkufifun/OFL.txt",
+   "licence_sha256": "fedb204ccadda62524c5467136cef4968b6b67efdc6ca3e8752c1248d81e7f4e",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.73,
+    1.59
+   ],
+   "u0661_lean": 0.005,
+   "iou_0661_slash": 0.266
+  },
+  {
+   "file": "ReemKufiInk-400.ttf",
+   "family": "ReemKufiInk",
+   "design_group": "ReemKufi",
+   "weight": "400",
+   "variation": null,
+   "split": "train",
+   "style": "kufi (colour)",
+   "sha256": "45fecf59cff786a23357b61d282e5ad383438be9507f3aa9ea00eb0534d0a87e",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/reemkufiink/ReemKufiInk-Regular.ttf",
+   "source_sha256": "45fecf59cff786a23357b61d282e5ad383438be9507f3aa9ea00eb0534d0a87e",
+   "licence_file": "ofl/reemkufiink/OFL.txt",
+   "licence_sha256": "fedb204ccadda62524c5467136cef4968b6b67efdc6ca3e8752c1248d81e7f4e",
+   "has_separators": false,
+   "iou_066C_066B": 1.0,
+   "u066C_top_bottom": [
+    -0.77,
+    1.67
+   ],
+   "u0661_lean": 0.003,
+   "iou_0661_slash": 0.182
+  },
+  {
+   "file": "Vibes-400.ttf",
+   "family": "Vibes",
+   "design_group": "Vibes",
+   "weight": "400",
+   "variation": null,
+   "split": "sel",
+   "style": "display",
+   "sha256": "297d9c8499e7383ac7675932741625ab12d9bb3abd1c31d2659b385d965a7ab7",
+   "licence": "OFL-1.1",
+   "source": "https://github.com/google/fonts/blob/29b4ec6df2522a8aee279414b78a07910b065874/ofl/vibes/Vibes-Regular.ttf",
+   "source_sha256": "297d9c8499e7383ac7675932741625ab12d9bb3abd1c31d2659b385d965a7ab7",
+   "licence_file": "ofl/vibes/OFL.txt",
+   "licence_sha256": "34ef6e0045e0798577c79d0ff774efa624e362e7154faa3a5f8ebc93299fd0ab",
+   "has_separators": true,
+   "iou_066C_066B": 0.15,
+   "u066C_top_bottom": [
+    0.73,
+    0.83
+   ],
+   "u0661_lean": -0.022,
+   "iou_0661_slash": 0.131
+  }
+ ]
+}
