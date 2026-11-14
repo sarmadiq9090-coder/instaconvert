@@ -35,7 +35,7 @@ pub fn cell(col: &str, role: Role, raw: &str) -> Cell {
     } else {
         Some(Value::Text { s: raw.into() })
     };
-    Cell { col: col.into(), raw: raw.into(), value, crop_ref: None, reads: vec![], fix: None }
+    Cell { col: col.into(), raw: raw.into(), value, crop_ref: None, reads: vec![], fix: None, ink: None }
 }
 
 pub fn simple_money(raw: &str) -> Option<Money> {

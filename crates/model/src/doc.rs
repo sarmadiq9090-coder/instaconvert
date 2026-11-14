@@ -340,6 +340,13 @@ pub struct Cell {
     /// Written ONLY by `apply_decision`.
     #[serde(default)]
     pub fix: Option<Fix>,
+    /// OCR cells only: the tight box around the ink the readers were given (x, y, w, h in page
+    /// pixels, 3 px of original pixels around it; ruling-line remains and specks are not ink,
+    /// `layout::tight_ink`). `None` for a text-layer cell and for a cell with no ink. Lets a check
+    /// tell an inked cell that every reader returned empty from a blank one (added in doc@1,
+    /// optional).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<[u32; 4]>,
 }
 
 impl Cell {

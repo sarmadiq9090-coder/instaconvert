@@ -3,6 +3,10 @@
 //! read twice: misreads that cancel out in a total cannot hide then.
 //! An online reader is not one of the two: `checks/online` compares it and names it. An online
 //! reading that agrees still counts as the second read.
+//!
+//! `agr_ink_unread`: an OCR cell whose ink the pipeline recorded (`Cell::ink`), yet every reader
+//! returned nothing. Without this flag an inked debit, date or serial would be taken for a blank
+//! cell (INDIC_APP_V5 silent-cell diagnosis, D-064).
 
 use linkme::distributed_slice;
 use model::walk::cells_with;
@@ -27,7 +31,28 @@ static REASONS: &[Reason] = &[
     Reason { key: "agr_disagree", ar: "القارئان مختلفان: «{a}» و«{b}»", en: "The two readers disagree: “{a}” and “{b}”" },
     Reason { key: "agr_single", ar: "قرأ هذا الرقمَ قارئ واحد فقط", en: "Only one reader read this number" },
     Reason { key: "agr_low_conf", ar: "القراءة غير واضحة «{a}»", en: "Unclear reading “{a}”" },
+    Reason {
+        key: "agr_ink_unread",
+        ar: "في الخلية حبر، لكن لم يقرأ منها أيّ قارئ شيئًا؛ قد يكون فيها رقم، فقارنها بالأصل",
+        en: "The cell shows ink, but no reader read anything from it; it may hold a number, so compare it with the original",
+    },
 ];
+
+/// Roles whose cells hold a number, a date or a serial: ink there that no reader read is a question.
+const INKED_ROLES: [Role; 9] = [Role::Amount, Role::Debit, Role::Credit, Role::Balance, Role::UnitPrice, Role::Tax, Role::Quantity, Role::Serial, Role::Date];
+
+/// Padding `layout::tight_ink` puts around the ink on each side.
+const INK_PAD: u32 = 3;
+
+/// Below this ink height (pixels, padding off) the ink is a speck or a stroke, not a printed digit
+/// (a dot of dust, a dash "-", a rule fragment): `agr_ink_unread` does not ask about it. A 6 pt
+/// digit scanned at 150 dpi is about 9 px tall, Arabic-Indic «٠» about half that.
+const MIN_GLYPH_H: u32 = 5;
+
+/// Height of the ink with the padding off.
+fn ink_height(ink: [u32; 4]) -> u32 {
+    ink[3].saturating_sub(2 * INK_PAD)
+}
 
 /// Digits only, as ASCII (so "١٢٣" and "123" agree; separators are ignored).
 fn digits(s: &str) -> String {
@@ -104,6 +129,16 @@ impl Check for Agreement {
                 out.push(f("agr_low_conf").arg("a", &first.raw));
             }
         }
+        // Ink that no reader read: every OCR read empty, or no read at all (the readers failed).
+        for v in cells_with(&doc.tables, &INKED_ROLES) {
+            let c = v.cell;
+            let read = |r: &model::Read| is_text_layer(&r.reader) || !r.raw.trim().is_empty();
+            let inked = c.ink.is_some_and(|ink| ink_height(ink) >= MIN_GLYPH_H);
+            if !inked || c.fix.is_some() || !c.raw.trim().is_empty() || c.reads.iter().any(read) {
+                continue;
+            }
+            out.push(Flag::new("agreement", "agr_ink_unread").at(&v.cref()).crop(c.crop_ref.as_ref()).warn());
+        }
         out
     }
 }
@@ -129,5 +164,51 @@ mod tests {
         let got: Vec<_> = f.iter().map(|f| (f.cell.clone().unwrap(), f.reason.clone())).collect();
         assert_eq!(got, vec![("t0/r1/a".into(), "agr_disagree".into()), ("t0/r2/a".into(), "agr_single".into())]);
         assert_eq!(f[0].confusable, vec!["3", "2"]);
+    }
+
+    /// One OCR cell read by both Indic readers, in a one-row table of `role`.
+    fn one_cell(role: Role, a: &str, b: &str, ink: Option<[u32; 4]>) -> Vec<String> {
+        let mut t = table("t0", Shape::Balance, &[("c", role)], &[&[""]]);
+        let c = &mut t.rows[0].cells[0];
+        c.raw = a.into();
+        c.reads = vec![rd("indic-crnn@v1", a, 0.9), rd("indic-knn@v1", b, 0.8)];
+        c.ink = ink;
+        Agreement.run(&doc(vec![t])).into_iter().map(|f| f.reason).collect()
+    }
+
+    fn user_fix() -> model::Fix {
+        model::Fix { original: String::new(), value: model::Value::Text { s: String::new() }, raw: String::new(), reason: "x".into(), by: model::FixBy::User }
+    }
+
+    #[test]
+    fn ink_that_no_reader_read_is_flagged_in_every_numeric_role() {
+        let ink = Some([4, 4, 60, 24]);
+        for role in INKED_ROLES {
+            assert_eq!(one_cell(role, "", "", ink), vec!["agr_ink_unread"], "{role:?}");
+        }
+        assert!(one_cell(Role::Details, "", "", ink).is_empty(), "text columns are not asked about");
+        // The readers failed (no read at all) on an inked cell: still a question.
+        let mut t = table("t0", Shape::Balance, &[("d", Role::Debit)], &[&[""]]);
+        t.rows[0].cells[0].ink = ink;
+        let f = Agreement.run(&doc(vec![t]));
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].reason.as_str(), f[0].severity.clone(), f[0].cell.as_deref()), ("agr_ink_unread", model::Severity::Warn, Some("t0/r0/d")));
+    }
+
+    #[test]
+    fn a_blank_cell_a_speck_and_a_text_layer_cell_stay_quiet() {
+        assert!(one_cell(Role::Debit, "", "", None).is_empty(), "no ink: a blank cell");
+        assert!(one_cell(Role::Debit, "", "", Some([30, 10, 9, 9])).is_empty(), "a 3 px speck");
+        assert!(one_cell(Role::Date, "", "", Some([0, 0, 57, 8])).is_empty(), "a 2 px stroke");
+        assert_eq!(one_cell(Role::Debit, "", "", Some([30, 10, 9, 11])), vec!["agr_ink_unread"], "5 px of ink");
+        let mut t = table("t0", Shape::Balance, &[("d", Role::Debit)], &[&[""]]);
+        t.rows[0].cells[0].reads = vec![rd("text-layer-ink", "", 0.0)];
+        t.rows[0].cells[0].ink = Some([4, 4, 60, 24]);
+        assert!(Agreement.run(&doc(vec![t])).is_empty(), "text layers are the number check's");
+        // A cell the user decided is theirs.
+        let mut t = table("t0", Shape::Balance, &[("d", Role::Debit)], &[&[""]]);
+        t.rows[0].cells[0].ink = Some([4, 4, 60, 24]);
+        t.rows[0].cells[0].fix = Some(user_fix());
+        assert!(Agreement.run(&doc(vec![t])).is_empty());
     }
 }

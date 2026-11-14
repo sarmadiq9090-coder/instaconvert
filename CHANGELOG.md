@@ -9,3 +9,4 @@
 - Exports: Excel (RTL, typed cells, Review sheet with crops), Word (RTL), text.
 - Ruled-table grid detector and deskew; text-layer reading with visual→logical order.
 - Sandboxed `--worker` process in a Job object (memory cap, kill-on-close, no children).
+- OCR cells record the ink the readers were given (`Cell::ink`, optional); `agr_ink_unread` (warning) flags a number, date or serial cell with ink that every reader returned empty. خلية فيها حبر ولم يقرأ منها أي قارئ شيئًا تُعلَّم الآن بدل أن تُعدّ فارغة.

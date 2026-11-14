@@ -329,7 +329,7 @@ fn fields_sheet(wb: &mut Workbook, doc: &Document, l: Lang, f: &Fmts) -> Result<
             Some(fx) => (Some(&fx.value), fx.raw.as_str()),
             None => (fd.value.as_ref(), fd.raw.as_str()),
         };
-        let cell = model::Cell { col: String::new(), raw: raw.to_string(), value: value.cloned(), crop_ref: None, reads: vec![], fix: None };
+        let cell = model::Cell { col: String::new(), raw: raw.to_string(), value: value.cloned(), crop_ref: None, reads: vec![], fix: None, ink: None };
         let state = if doc.flags.iter().any(|x| x.is_open() && x.cell.as_deref() == Some(&format!("field/{}", fd.key))) {
             Some(&f.open)
         } else if fd.fix.is_some() {
