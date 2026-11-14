@@ -1,0 +1,450 @@
+{
+ "note": "INDIC_APP_V5 set A fonts (bench/train/INDIC_APP_V5.md). ofl paths are under $IC_FONTS; windows paths are read in place from C:\\Windows\\Fonts (file name and sha256 recorded only). seps_ok = renders separator crops (has U+066B/U+066C). iou_stratum by the separator IoU at 64 px (lt0.4, 0.4-0.8, ge0.8).",
+ "fonts": [
+  {
+   "file": "Mikhak-Regular.ttf",
+   "family": "Mikhak",
+   "source": "ofl",
+   "path": "app_v5/Mikhak-Regular.ttf",
+   "sha256": "4ff3a767141ffe048a9bd374ed9cbd5fa72157090c662a82cd251c8597ada8d5",
+   "licence": "OFL-1.1",
+   "origin": "aminabedi68/Mikhak release 3.4 asset Mikhak-v3.4.zip",
+   "origin_file": "Mikhak-Regular.ttf",
+   "origin_sha256": "4ff3a767141ffe048a9bd374ed9cbd5fa72157090c662a82cd251c8597ada8d5",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "071f566f77f4d56b39c15c9f685bc8806b04a1a9543ad6c5f3806497996d046f",
+   "variation": null,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "Mikhak-Black.ttf",
+   "family": "Mikhak",
+   "source": "ofl",
+   "path": "app_v5/Mikhak-Black.ttf",
+   "sha256": "ca92009b2397f989cd67ca68c64addfe52bbdf53b9bdee524e38e9756258bc83",
+   "licence": "OFL-1.1",
+   "origin": "aminabedi68/Mikhak release 3.4 asset Mikhak-v3.4.zip",
+   "origin_file": "Mikhak-Black.ttf",
+   "origin_sha256": "ca92009b2397f989cd67ca68c64addfe52bbdf53b9bdee524e38e9756258bc83",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "071f566f77f4d56b39c15c9f685bc8806b04a1a9543ad6c5f3806497996d046f",
+   "variation": null,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "NotoNastaliqUrdu-400.ttf",
+   "family": "NotoNastaliqUrdu",
+   "source": "ofl",
+   "path": "app_v5/NotoNastaliqUrdu-400.ttf",
+   "sha256": "bfbbc653204818e504e23c42ca149190fb36f92594a636b40da0c4742da5ed63",
+   "licence": "OFL-1.1",
+   "origin": "google/fonts@29b4ec6df2522a8aee279414b78a07910b065874 ofl/notonastaliqurdu",
+   "origin_file": "NotoNastaliqUrdu[wght].ttf",
+   "origin_sha256": "98a4787f34eb6fde57fb9a1121a8f216301196ab0da98ea110cad581be8abbcd",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "e90279e3fb2003c4d54f8685e25274bd7838b1b21c891520d71dbdb1d4a98907",
+   "variation": {
+    "wght": 400
+   },
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "NotoNastaliqUrdu-700.ttf",
+   "family": "NotoNastaliqUrdu",
+   "source": "ofl",
+   "path": "app_v5/NotoNastaliqUrdu-700.ttf",
+   "sha256": "973a703578e789fce021a61b4317f8cb88b6a288023d9a85fcf2c1f8cd91fec7",
+   "licence": "OFL-1.1",
+   "origin": "google/fonts@29b4ec6df2522a8aee279414b78a07910b065874 ofl/notonastaliqurdu",
+   "origin_file": "NotoNastaliqUrdu[wght].ttf",
+   "origin_sha256": "98a4787f34eb6fde57fb9a1121a8f216301196ab0da98ea110cad581be8abbcd",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "e90279e3fb2003c4d54f8685e25274bd7838b1b21c891520d71dbdb1d4a98907",
+   "variation": {
+    "wght": 700
+   },
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "AwamiNastaliq-Regular.ttf",
+   "family": "AwamiNastaliq",
+   "source": "ofl",
+   "path": "app_v5/AwamiNastaliq-Regular.ttf",
+   "sha256": "0c12b56a6209b439d8bc97150422f0212808edd4c69cc5f825a4f401b0160b91",
+   "licence": "OFL-1.1",
+   "origin": "silnrsi/font-awami release v3.500 asset AwamiNastaliq-3.500.zip",
+   "origin_file": "AwamiNastaliq-Regular.ttf",
+   "origin_sha256": "0c12b56a6209b439d8bc97150422f0212808edd4c69cc5f825a4f401b0160b91",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "9f75a86a3d90a38dd1c7ad36c19dd9aa4774837c03d2c3dbc807676f250fa86f",
+   "variation": null,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "AwamiNastaliq-Bold.ttf",
+   "family": "AwamiNastaliq",
+   "source": "ofl",
+   "path": "app_v5/AwamiNastaliq-Bold.ttf",
+   "sha256": "96e2db736183ae671d06a27466ac928f396988d33dbf4c8d808b5e37e1ffdaf8",
+   "licence": "OFL-1.1",
+   "origin": "silnrsi/font-awami release v3.500 asset AwamiNastaliq-3.500.zip",
+   "origin_file": "AwamiNastaliq-Bold.ttf",
+   "origin_sha256": "96e2db736183ae671d06a27466ac928f396988d33dbf4c8d808b5e37e1ffdaf8",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "9f75a86a3d90a38dd1c7ad36c19dd9aa4774837c03d2c3dbc807676f250fa86f",
+   "variation": null,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "Shahab-Regular.ttf",
+   "family": "Souzanchi",
+   "source": "ofl",
+   "path": "app_v5/Shahab-Regular.ttf",
+   "sha256": "b2d2e59824f54168b9ab721a2c144ee2fce8306ffac6ad48c5ea39ca1a3b7f55",
+   "licence": "OFL-1.1",
+   "origin": "font-store/ShahabFont@bbacdcfa339d442d0739dab31369749f786e3f35",
+   "origin_file": "Shahab-Regular.ttf",
+   "origin_sha256": "b2d2e59824f54168b9ab721a2c144ee2fce8306ffac6ad48c5ea39ca1a3b7f55",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "f80f4e694f5a31644300c5719d8a537fa844531c5a9293cbf3080941e76a9abd",
+   "variation": null,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "GanjNamehSans-Regular.ttf",
+   "family": "Souzanchi",
+   "source": "ofl",
+   "path": "app_v5/GanjNamehSans-Regular.ttf",
+   "sha256": "716f681b9a1cf4b3071557bc8e7122eb9b3bdedfda935f628fc71567fd2e7fc0",
+   "licence": "OFL-1.1",
+   "origin": "font-store/GanjnamehFont@a005bc1c065548cbaa4918d4dfe9c108125e60aa",
+   "origin_file": "GanjNamehSans-Regular.ttf",
+   "origin_sha256": "716f681b9a1cf4b3071557bc8e7122eb9b3bdedfda935f628fc71567fd2e7fc0",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "252d34bc93c528f147e4a233d46f008340a20c1ddb4457f30ac43bd2f09cbcf5",
+   "variation": null,
+   "seps_ok": true,
+   "iou_066C_066B": 0.0,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "Gulzar-Regular.ttf",
+   "family": "Gulzar",
+   "source": "ofl",
+   "path": "app_v5/Gulzar-Regular.ttf",
+   "sha256": "246337973ac64e8b70fe611405dcf32a395a8885c4497dc45dbc4975d3ac0831",
+   "licence": "OFL-1.1",
+   "origin": "google/fonts@29b4ec6df2522a8aee279414b78a07910b065874 ofl/gulzar",
+   "origin_file": "Gulzar-Regular.ttf",
+   "origin_sha256": "246337973ac64e8b70fe611405dcf32a395a8885c4497dc45dbc4975d3ac0831",
+   "licence_file": "OFL.txt",
+   "licence_sha256": "42d665be2bd66ea6445e0a37cb6f80eb4ac10d56cd0503efa0c6d6d6ebe86de2",
+   "variation": null,
+   "seps_ok": false,
+   "iou_066C_066B": null,
+   "iou_stratum": null,
+   "missing": [
+    "0x66b",
+    "0x66c"
+   ]
+  },
+  {
+   "file": "aldhabi.ttf",
+   "family": "Aldhabi",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\aldhabi.ttf",
+   "sha256": "8b4a94982ded64fe74b1c638938942be1fa9304f313af8af35c3e53df3124344",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.765,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "andlso.ttf",
+   "family": "Andalus",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\andlso.ttf",
+   "sha256": "ee237d83793f2d207b708285707242b60fa75c9c8349a8e8ab19f852b6952d59",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": false,
+   "iou_066C_066B": null,
+   "iou_stratum": null,
+   "missing": [
+    "0x66b",
+    "0x66c"
+   ]
+  },
+  {
+   "file": "arabtype.ttf",
+   "family": "Arabic Typesetting",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\arabtype.ttf",
+   "sha256": "4ed03578cc142089843eb8d33a01a1533382bca42a9e4aa71d804305bb89a8da",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.132,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "calibri.ttf",
+   "family": "Calibri",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\calibri.ttf",
+   "sha256": "57e93ff143572bcc092c1f56202d43ddc07bb119aa104c6d7af163470fb551f6",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.5,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "calibrib.ttf",
+   "family": "Calibri",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\calibrib.ttf",
+   "sha256": "0a8296747536ead27d5f48f67e911cc3b207742b3f704e66995251d12fd422e5",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.584,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "calibril.ttf",
+   "family": "Calibri",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\calibril.ttf",
+   "sha256": "2db491080305b349588b9851fb6fe960eee04cd7c1097784a987287d782f0a54",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.441,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "cour.ttf",
+   "family": "Courier New",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\cour.ttf",
+   "sha256": "e4a66a0259718d0c8f4b6e14319b4803ced45afbddf3abba8b8c3e2006856206",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.585,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "courbd.ttf",
+   "family": "Courier New",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\courbd.ttf",
+   "sha256": "11e629cef937cd08f942aa1bd994a71302dbe2819c72c6d4c183a623acbb421a",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.722,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "majalla.ttf",
+   "family": "Sakkal Majalla",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\majalla.ttf",
+   "sha256": "922fe2bf58cef1d78635c8765ede234607aa7b09c44127d702fb600c943caa12",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.403,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "majallab.ttf",
+   "family": "Sakkal Majalla",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\majallab.ttf",
+   "sha256": "8fca2918fb86953dfdd76a2c3b4a80f2372f6a6be60de23d104e64e5fd410393",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.403,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "micross.ttf",
+   "family": "Microsoft Sans Serif",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\micross.ttf",
+   "sha256": "89b42a12ea0379133fb2f4a1d1bd53058fb61e2343c1d509452d5761acc85b7a",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.763,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "msuighub.ttf",
+   "family": "Microsoft Uighur",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\msuighub.ttf",
+   "sha256": "9d4d0d0f9cd0a914d432c7ceb6791ca36407b3bfd14356d3264219f7010abecf",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.585,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "msuighur.ttf",
+   "family": "Microsoft Uighur",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\msuighur.ttf",
+   "sha256": "a92bc98675239fe5f8dfb96b94fbcf02eb2aa8cda1906a68fb728c00c476c146",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.585,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  },
+  {
+   "file": "UrdType.ttf",
+   "family": "Urdu Typesetting",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\UrdType.ttf",
+   "sha256": "9b513ddff9dc34b31cb8e93e48e5db9ff7ef0aad18abc1b4da2c0bd800cb7bde",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.295,
+   "iou_stratum": "lt0.4",
+   "missing": []
+  },
+  {
+   "file": "UrdTypeb.ttf",
+   "family": "Urdu Typesetting",
+   "source": "windows",
+   "path": "C:\\Windows\\Fonts\\UrdTypeb.ttf",
+   "sha256": "681f35684afe5d945691d2c45d7f025e5b7e1a3e2f504ec298cd9b59be3b689d",
+   "licence": "Microsoft Windows font EULA: local evaluation only, never copied, never trained on, crops never uploaded",
+   "seps_ok": true,
+   "iou_066C_066B": 0.513,
+   "iou_stratum": "0.4-0.8",
+   "missing": []
+  }
+ ],
+ "windows_excluded": [
+  {
+   "file": "arial.ttf",
+   "family": "Arial",
+   "why": "family Arial (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "arialbd.ttf",
+   "family": "Arial",
+   "why": "family Arial (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "SansSerifCollection.ttf",
+   "family": "Sans Serif Collection",
+   "why": "family Sans Serif Collection (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "segoeui.ttf",
+   "family": "Segoe UI",
+   "why": "family Segoe UI (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "segoeuib.ttf",
+   "family": "Segoe UI",
+   "why": "family Segoe UI (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "segoeuil.ttf",
+   "family": "Segoe UI Light",
+   "why": "family Segoe UI (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "segoeuisl.ttf",
+   "family": "Segoe UI Semilight",
+   "why": "family Segoe UI (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "seguihis.ttf",
+   "family": "Segoe UI Historic",
+   "why": "family Segoe UI (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "seguisb.ttf",
+   "family": "Segoe UI Semibold",
+   "why": "family Segoe UI (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "simpbdo.ttf",
+   "family": "Simplified Arabic",
+   "why": "family Simplified Arabic (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "simpfxo.ttf",
+   "family": "Simplified Arabic Fixed",
+   "why": "family Simplified Arabic (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "simpo.ttf",
+   "family": "Simplified Arabic",
+   "why": "family Simplified Arabic (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "tahoma.ttf",
+   "family": "Tahoma",
+   "why": "family Tahoma (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "tahomabd.ttf",
+   "family": "Tahoma",
+   "why": "family Tahoma (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "times.ttf",
+   "family": "Times New Roman",
+   "why": "family Times New Roman (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "timesbd.ttf",
+   "family": "Times New Roman",
+   "why": "family Times New Roman (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "tradbdo.ttf",
+   "family": "Traditional Arabic",
+   "why": "family Traditional Arabic (shipped kNN templates / local quick gate)"
+  },
+  {
+   "file": "trado.ttf",
+   "family": "Traditional Arabic",
+   "why": "family Traditional Arabic (shipped kNN templates / local quick gate)"
+  }
+ ],
+ "knn_templates_pinned": "see INDIC_APP_V5.md (ic-data/fonts/knn_v5, 8 fonts.json train files)"
+}

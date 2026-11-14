@@ -9,6 +9,7 @@
 use check_agreement as _;
 use check_dates as _;
 use check_numbers as _;
+use check_separators as _;
 use check_serials as _;
 use engine_indic_digits as _;
 use engine_ppocr as _;
@@ -45,7 +46,11 @@ const USAGE: &str = "deployed-harness --labels <labels.jsonl> --out <out.jsonl> 
                          (read_v5_text); emits id, sha, kind, gt, reader, raw (logical), p_min, alts
   --text-visual          with --text: also `visual_v5_line`, v5-ar's whole-line decode before
                          visual_to_logical and before span splicing (one extra model run per crop)
-  --chunk N              write and flush every N crops (default 500)";
+  --chunk N              write and flush every N crops (default 500)
+  --checks a,b,...       check ids run on the one-cell document (default agreement,numbers,dates,serials;
+                         INDIC_APP_V5: agreement,numbers,dates,serials,separators + the guard's id). A check
+                         crate must also be linked below (`use check_x as _;`) and in Cargo.toml
+labels.jsonl may carry `cur` (e.g. IQD): it becomes the column currency (Column.cur and parse_value)";
 
 struct Args {
     labels: PathBuf,
@@ -63,6 +68,7 @@ struct Args {
     text: bool,
     text_visual: bool,
     chunk: usize,
+    checks: Vec<String>,
 }
 
 /// Reads of one crop from a previous run (`--reuse`).
@@ -216,6 +222,7 @@ fn parse_args() -> Args {
         text,
         text_visual,
         chunk: num("chunk", 500).max(1),
+        checks: get("checks").unwrap_or_else(|| "agreement,numbers,dates,serials".into()).split(',').map(|s| s.trim().to_string()).collect(),
     }
 }
 
@@ -399,19 +406,21 @@ fn process(a: &Args, label: &J) -> J {
     let reads: Vec<Read> = order.iter().filter_map(|(_, r)| (*r).clone()).collect();
     let missing: Vec<&str> = order.iter().filter(|(_, r)| r.is_none()).map(|(s, _)| *s).collect();
     let raw = reads.first().map(|r| r.raw.clone()).unwrap_or_default();
-    let value = parse_value(role, &raw, None, column_dmy(&raw));
+    // Column currency from the label's `cur` (INDIC_APP_V5.md); absent = None, as before.
+    let cur: Option<String> = label["cur"].as_str().map(str::to_string);
+    let value = parse_value(role, &raw, cur.as_deref(), column_dmy(&raw));
     let cell = Cell { col: "c".into(), raw: raw.clone(), value: value.clone(), crop_ref: None, reads: reads.clone(), fix: None };
     let table = Table {
         id: "t0".into(),
         shape: a.shape,
-        columns: vec![Column { key: "c".into(), role, cur: None, header: None }],
+        columns: vec![Column { key: "c".into(), role, cur: cur.clone(), header: None }],
         rows: vec![Row { id: "r0".into(), page: 0, kind: RowKind::Data, cells: vec![cell] }],
         ..Default::default()
     };
     let doc: Document = model::build::doc(vec![table]);
     let mut flags: Vec<J> = Vec::new();
     let mut agreement = None;
-    let mut checks: Vec<_> = CHECKS.iter().filter(|c| ["agreement", "numbers", "dates", "serials"].contains(&c.id())).collect();
+    let mut checks: Vec<_> = CHECKS.iter().filter(|c| a.checks.iter().any(|k| k == c.id())).collect();
     checks.sort_by_key(|c| c.id());
     for c in checks {
         for f in c.run(&doc) {
@@ -437,7 +446,7 @@ fn process(a: &Args, label: &J) -> J {
     });
     let error_flags = flags.iter().filter(|f| f["severity"] == "error").count();
     json!({
-        "id": id, "sha": sha, "kind": kind, "gt": label["text"], "indic_label": label["indic"],
+        "id": id, "sha": sha, "kind": kind, "gt": label["text"], "indic_label": label["indic"], "cur": cur,
         "script": script, "script_evidence": evidence, "bbox": bbox,
         "num_a": read_json(&na), "num_b": read_json(&nb), "indic_a": read_json(&ia), "indic_b": read_json(&ib),
         "reads_order": order.iter().filter(|(_, r)| r.is_some()).map(|(s, _)| *s).collect::<Vec<_>>(),

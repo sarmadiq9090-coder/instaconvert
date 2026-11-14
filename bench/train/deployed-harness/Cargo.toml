@@ -20,6 +20,7 @@ check-agreement = { path = "../../checks/agreement" }
 check-numbers = { path = "../../checks/numbers" }
 check-dates = { path = "../../checks/dates" }
 check-serials = { path = "../../checks/serials" }
+check-separators = { path = "../../checks/separators" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 rayon = "1.12"
 serde = { version = "1.0", features = ["derive"] }
