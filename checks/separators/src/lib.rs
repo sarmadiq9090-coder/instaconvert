@@ -12,6 +12,11 @@
 //! - `sep_missing_decimal`: no decimal mark, about ×10/×100/×1000 the same row type's median.
 //! - `sep_total_*` / `sep_balance_*`: the printed total or the running balance is off by exactly
 //!   what one cell's separator misread would make (×10, ×100, ×1000, a moved point, '.' read '0').
+//! - `sep_hard_pair` (D-063, its own check [`hard_pair::SepHardPair`], id `sep_hard_pair`): an
+//!   Arabic-Indic amount with one «٬» or «٫» before exactly 3 digits («١٬٢٣٤» or «١٫٢٣٤») reads
+//!   both ways, and the readers can swap the two marks alike. When neither the column, the
+//!   printed total nor the running balance settles the mark, it is a warning with the other
+//!   reading as the suggestion.
 //!
 //! Glyph geometry (a '0' much narrower than the other digits) is not used: the document has no
 //! per-character boxes (`Read` keeps the text, `Page::words` keeps word boxes only).
@@ -217,9 +222,9 @@ fn peers(es: &[Entry<'_>], me: usize, d: u8, whole_min: usize, spread: Option<f6
     }
 }
 
-fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
-    let es: Vec<Entry<'_>> = t
-        .rows
+/// The column's data cells that read as well-formed amounts.
+fn entries<'a>(t: &'a Table, col: &Column) -> Vec<Entry<'a>> {
+    t.rows
         .iter()
         .filter(|r| r.kind == RowKind::Data)
         .filter_map(|r| {
@@ -230,7 +235,11 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
             }
             Some(Entry { row: r, cell, raw, form: read(raw, col.role)?, kind: row_type(t, r) })
         })
-        .collect();
+        .collect()
+}
+
+fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
+    let es = entries(t, col);
     if es.len() < 3 || es.iter().any(|e| separator_use(e.raw) == SepUse::European) {
         return; // a European column is the numbers check's question
     }
@@ -448,16 +457,22 @@ fn delta(t: &Table, row: &model::Row, swap: Option<(&str, Money)>) -> Option<Mon
     }
 }
 
-fn balance(t: &Table, out: &mut Vec<Flag>) {
-    let Some(bcol) = t.column(Role::Balance) else { return };
-    let rows: Vec<&model::Row> = t.rows.iter().filter(|r| r.kind == RowKind::Data).collect();
-    let bal = |r: &model::Row| r.cell(&bcol.key).and_then(|c| c.effective()).and_then(|v| v.money());
-    let opening = t.opening_balance.as_ref().and_then(|p| Money::from_parts(p.minor.as_deref()?, p.scale).ok());
-    // Direction by the rows that add up one way only; both ways is the balance check's question.
+/// The balance in effect on a row.
+fn balance_of(bcol: &Column, r: &model::Row) -> Option<Money> {
+    r.cell(&bcol.key).and_then(|c| c.effective()).and_then(|v| v.money())
+}
+
+fn opening_balance(t: &Table) -> Option<Money> {
+    t.opening_balance.as_ref().and_then(|p| Money::from_parts(p.minor.as_deref()?, p.scale).ok())
+}
+
+/// Whether a row's movement is subtracted from the balance (`Some(true)`) or added, by the rows
+/// (in this order) that add up one way only. Both ways is the balance check's question: `None`.
+fn direction(t: &Table, bcol: &Column, rows: &[&model::Row], opening: Option<Money>) -> Option<bool> {
     let (mut plus, mut minus) = (0, 0);
     for i in 0..rows.len() {
-        let prev = if i == 0 { opening } else { bal(rows[i - 1]) };
-        let (Some(p), Some(d), Some(b)) = (prev, delta(t, rows[i], None), bal(rows[i])) else { continue };
+        let prev = if i == 0 { opening } else { balance_of(bcol, rows[i - 1]) };
+        let (Some(p), Some(d), Some(b)) = (prev, delta(t, rows[i], None), balance_of(bcol, rows[i])) else { continue };
         if d.is_zero() {
             continue;
         }
@@ -467,10 +482,15 @@ fn balance(t: &Table, out: &mut Vec<Flag>) {
             minus += 1;
         }
     }
-    if plus > 0 && minus > 0 {
-        return;
-    }
-    let sub = minus > 0;
+    (plus == 0 || minus == 0).then_some(minus > 0)
+}
+
+fn balance(t: &Table, out: &mut Vec<Flag>) {
+    let Some(bcol) = t.column(Role::Balance) else { return };
+    let rows: Vec<&model::Row> = t.rows.iter().filter(|r| r.kind == RowKind::Data).collect();
+    let bal = |r: &model::Row| balance_of(bcol, r);
+    let opening = opening_balance(t);
+    let Some(sub) = direction(t, bcol, &rows, opening) else { return };
     let step = |p: Money, d: Money| if sub { p.checked_sub(d).ok() } else { p.checked_add(d).ok() };
     let movers: Vec<&Column> = t.columns.iter().filter(|c| matches!(c.role, Role::Debit | Role::Credit | Role::Amount)).collect();
     let mut prev = opening;
@@ -518,18 +538,25 @@ impl Check for Separators {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         for t in &doc.tables {
-            for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
-                column_forms(t, col, &mut out);
-            }
-            match t.shape {
-                Shape::TotalsOnly => totals(t, &mut out),
-                Shape::Balance => balance(t, &mut out),
-                Shape::NoTotal => {}
-            }
+            table_flags(t, &mut out);
         }
         out
     }
 }
+
+/// This check's flags on one table.
+fn table_flags(t: &Table, out: &mut Vec<Flag>) {
+    for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
+        column_forms(t, col, out);
+    }
+    match t.shape {
+        Shape::TotalsOnly => totals(t, out),
+        Shape::Balance => balance(t, out),
+        Shape::NoTotal => {}
+    }
+}
+
+pub mod hard_pair;
 
 #[cfg(test)]
 mod tests;

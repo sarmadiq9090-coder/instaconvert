@@ -1,0 +1,299 @@
+//! `sep_hard_pair` (brain decision D-063): a flag and a suggestion, never a repair. Its own
+//! check, id `sep_hard_pair` ([`SepHardPair`], in `checks/separators`), so that it runs on a
+//! one-cell document (the INDIC_APP_V5 adoption harness) and is told apart from `separators`.
+//!
+//! «١٬٢٣٤» (1234) and «١٫٢٣٤» (1.234) differ by one small mark, and both Arabic-Indic readers
+//! can see the same wrong one: they then agree, and the `agreement` check is silent. Such a cell
+//! is a hard pair: Arabic-Indic digits, one separator («٬» or «٫»), 1–3 digits before it and
+//! exactly 3 after, so that both readings are well-formed amounts (with 4 or more digits before
+//! it, «٬» would be bad grouping, which the numbers check flags).
+//!
+//! A hard pair is settled, and stays quiet, when something agrees with the mark as read and
+//! nothing says the other mark:
+//! - the column, read as `column_forms` reads it: mostly 3 decimals (a fils column) say «٫»;
+//!   mostly 1–2 decimals, or whole grouped amounts, say «٬». The cell's own form counts in the
+//!   majority but never settles alone: at least one other amount must agree. Failing those, a
+//!   currency of 0–2 minor digits (USD, JPY; not for a unit price) says «٬»: 3 decimals are not
+//!   its money. Other hard pairs count, as for `column_forms`: a whole column that the readers
+//!   swap alike is left to the total and the balance (and is not caught in a table with
+//!   neither);
+//! - the printed total adds up with the cell as read and not with the other reading, or the
+//!   reverse;
+//! - the running balance steps through the cell as read and not with the other reading, or the
+//!   reverse.
+//!
+//! A cell that the `separators` check flags (`column_forms`, `totals`, `balance`, computed here
+//! by the same code) is not flagged twice, and a cell read only from a text layer is skipped (a
+//! text layer cannot swap two code points).
+//!
+//! Every unsettled hard pair is flagged, whatever the readers say: a pair both readers swap
+//! alike, confidently, has no reader evidence at all, and a flag is always safe. What the readers
+//! say is recorded in the flag's `evidence` arg, for calibration only: `ctc_alt` when IndicA's own
+//! CTC alternatives (`Read::alts`, `K_ALTS` = 4) carry the other mark, `other_reader` when another
+//! reader's text or alternatives do, `low_conf` when IndicA's confidence is below
+//! [`SEP_CONF_MIN`], else `none`.
+//!
+//! The separator's own probability is not carried to the checks: `Read::p_min` is the minimum
+//! over all of a read's characters (also lowered by a likely dropped character), so it is never
+//! above the separator's own, and `p_min < SEP_CONF_MIN` holds whenever the separator's does
+//! (and sometimes when it does not: more evidence, never less). Using it needs no change to the
+//! cell-read data or to `instaconvert/doc@1`.
+//!
+//! Inputs read, per table: each money `Column`'s `key`, `role` (Amount, Debit, Credit, Balance,
+//! UnitPrice, Tax) and `cur`; the cell of each data row (`RowKind::Data`) in it: `raw`, `fix` (a
+//! cell the user decided is skipped), `value` (when present it must be the value of `raw`;
+//! `None` does not hide the flag), `crop_ref` (copied to the flag) and `reads` (`reader`, `raw`,
+//! `p_min`, `alts`; IndicA by the reader prefix `indic-crnn`, a text layer by `text-layer`); the
+//! table's `shape`, `printed_total` and `opening_balance`; the Details column (row types, for
+//! `column_forms`). In a one-cell document only `Column.role`, `Column.cur` and the cell's `raw`
+//! decide whether it fires (a text-layer-only `reads` aside); `reads` decide `evidence`.
+
+use linkme::distributed_slice;
+use model::{CHECKS, Cell, CellRef, Check, Column, Document, Flag, Money, Reason, Role, Row, RowKind, Shape, Table, newest_first, printed_total_diff};
+use numparse::{CurrencyRules, DigitScript, Sides, digit_value, parse_amount_in};
+
+use crate::{Entry, Form, MAX_SCALE, MONEY, balance_of, delta, direction, entries, opening_balance, suggest, swap_char, table_flags};
+
+pub struct SepHardPair;
+
+#[distributed_slice(CHECKS)]
+static SEP_HARD_PAIR: &dyn Check = &SepHardPair;
+
+/// The check id, also the flags' `check` and their reason key.
+pub const ID: &str = "sep_hard_pair";
+
+static REASONS: &[Reason] = &[Reason {
+    key: "sep_hard_pair",
+    ar: "«{raw}» فيه فاصلة واحدة بعدها ثلاث مراتب، فقد تكون فاصلة آلاف أو فاصلة عشرية، ولا يحسم العمود ولا المجموع ولا الرصيد أيّهما: قُرئ {read}، والقراءة الأخرى {alt}",
+    en: "“{raw}” has one separator followed by 3 digits, so it may be a thousands separator or a decimal mark, and neither the column, the total nor the balance settles which: read as {read}, the other reading is {alt}",
+}];
+
+impl Check for SepHardPair {
+    fn id(&self) -> &'static str {
+        ID
+    }
+    fn reasons(&self) -> &'static [Reason] {
+        REASONS
+    }
+    fn run(&self, doc: &Document) -> Vec<Flag> {
+        let mut out = Vec::new();
+        for t in &doc.tables {
+            // What `separators` flags on this table: those cells have a flag already.
+            let mut theirs = Vec::new();
+            table_flags(t, &mut theirs);
+            table(t, &theirs, &mut out);
+        }
+        out
+    }
+}
+
+/// IndicA's separator confidence below which a hard pair has reader evidence (`low_conf`).
+///
+/// TODO(INDIC_APP_V5): set this on a selection set under INDIC_APP_V5, never on a sealed set
+/// (gateB, gateB_num, gateB_vocab, calibB). It starts conservative (high), so that more cells
+/// count as unsure rather than fewer. It only labels the evidence today: the flag does not
+/// depend on it.
+pub const SEP_CONF_MIN: f32 = 0.99;
+
+/// IndicA (`engine_indic_digits::CRNN_TAG`, "indic-crnn@v1"), by prefix.
+const INDIC_A: &str = "indic-crnn";
+
+const GROUP: char = '\u{066C}';
+const DECIMAL: char = '\u{066B}';
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Group,
+    Decimal,
+}
+
+impl Mark {
+    fn other(self) -> Self {
+        match self {
+            Mark::Group => Mark::Decimal,
+            Mark::Decimal => Mark::Group,
+        }
+    }
+}
+
+/// A hard pair: the mark as read, the other reading's value and its text.
+struct Pair {
+    mark: Mark,
+    alt: Money,
+    text: String,
+}
+
+fn pair(e: &Entry<'_>, role: Role) -> Option<Pair> {
+    let f: &Form = &e.form;
+    if f.script != DigitScript::ArabicIndic || f.seps != 1 || f.last_group != 3 || !(4..=6).contains(&f.digits.len()) {
+        return None;
+    }
+    let chars: Vec<char> = e.raw.chars().collect();
+    let idx = (f.digits[0]..*f.digits.last()?).find(|i| digit_value(chars[*i]).is_none())?;
+    let (mark, other, alt) = match (chars[idx], f.money.scale) {
+        (GROUP, 0) => (Mark::Group, DECIMAL, Money::new(f.money.minor, 3)),
+        (DECIMAL, 3) => (Mark::Decimal, GROUP, Money::new(f.money.minor, 0)),
+        _ => return None,
+    };
+    let text = swap_char(e.raw, idx, other);
+    let back = parse_amount_in(&text, CurrencyRules { decimals: MAX_SCALE }, Sides::column(role, true)).ok()?;
+    back.money.same_value(alt).then_some(Pair { mark, alt, text })
+}
+
+/// What the column says of the mark, read as `column_forms` reads a column (the cell's own form
+/// counts in the majority, as there, but never settles alone: at least one other amount must
+/// agree), then what its currency says.
+fn column_says(es: &[Entry<'_>], me: usize, col: &Column) -> Option<Mark> {
+    let cur_decimals = col.cur.as_deref().map(|c| CurrencyRules::for_code(Some(c)).decimals);
+    let whole = cur_decimals == Some(0) || CurrencyRules::whole_units_in_practice(col.cur.as_deref());
+    let scales: Vec<u8> = es.iter().map(|e| e.form.money.scale).collect();
+    let n = scales.len();
+    let others = |p: &dyn Fn(&Form) -> bool| es.iter().enumerate().filter(|(j, e)| *j != me && p(&e.form)).count();
+    let mut by_scale = std::collections::BTreeMap::<u8, usize>::new();
+    for s in &scales {
+        *by_scale.entry(*s).or_insert(0) += 1;
+    }
+    let (d, n_d) = by_scale.iter().filter(|(s, _)| **s > 0).max_by_key(|(_, n)| **n).map_or((0, 0), |(s, n)| (*s, *n));
+    // A fils column, as `column_forms` reads one.
+    let fils = CurrencyRules { decimals: 3 }.minor_in_use(&scales) || (cur_decimals == Some(3) && !whole && d == 3);
+    if fils && others(&|f| f.money.scale == 3) >= 1 {
+        return Some(Mark::Decimal);
+    }
+    // Mostly 1–2 decimals: 3 cannot be the fraction.
+    if (1..=2).contains(&d) && n_d >= 2 && n_d * 2 > n {
+        return Some(Mark::Group);
+    }
+    // Mostly whole amounts, grouped.
+    let grouped = |f: &Form| f.money.scale == 0 && f.group.is_some();
+    let n_plain = by_scale.get(&0).copied().unwrap_or(0);
+    if es.iter().filter(|e| grouped(&e.form)).count() >= 2 && others(&grouped) >= 1 && n_plain * 2 > n {
+        return Some(Mark::Group);
+    }
+    // A unit price may have more decimals than its currency's money.
+    if col.role != Role::UnitPrice && matches!(cur_decimals, Some(0..=2)) {
+        return Some(Mark::Group);
+    }
+    None
+}
+
+/// The mark that one of two readings fits and the other does not.
+fn verdict(p: &Pair, fits_read: bool, fits_alt: bool) -> Option<Mark> {
+    match (fits_read, fits_alt) {
+        (true, false) => Some(p.mark),
+        (false, true) => Some(p.mark.other()),
+        _ => None,
+    }
+}
+
+/// A running balance in time order, with its direction.
+struct Ledger<'a> {
+    rows: Vec<&'a Row>,
+    bcol: &'a Column,
+    opening: Option<Money>,
+    sub: bool,
+}
+
+impl<'a> Ledger<'a> {
+    fn of(t: &'a Table) -> Option<Self> {
+        if t.shape != Shape::Balance {
+            return None;
+        }
+        let bcol = t.column(Role::Balance)?;
+        let mut rows: Vec<&Row> = t.rows.iter().filter(|r| r.kind == RowKind::Data).collect();
+        if newest_first(t) {
+            rows.reverse();
+        }
+        let opening = opening_balance(t);
+        let sub = direction(t, bcol, &rows, opening)?;
+        Some(Self { rows, bcol, opening, sub })
+    }
+
+    fn step(&self, p: Money, d: Money) -> Option<Money> {
+        if self.sub { p.checked_sub(d).ok() } else { p.checked_add(d).ok() }
+    }
+
+    /// Whether the balance steps through row `i` with `v` in column `col`.
+    fn fits(&self, t: &Table, i: usize, col: &Column, v: Money) -> bool {
+        let bal = |j: usize| balance_of(self.bcol, self.rows[j]);
+        let prev = if i == 0 { self.opening } else { bal(i - 1) };
+        if col.key == self.bcol.key {
+            let here = prev.zip(delta(t, self.rows[i], None)).and_then(|(p, d)| self.step(p, d)).is_some_and(|x| x.same_value(v));
+            let next = self.rows.get(i + 1).and_then(|n| Some((delta(t, n, None)?, bal(i + 1)?)));
+            here || next.is_some_and(|(d, b)| self.step(v, d).is_some_and(|x| x.same_value(b)))
+        } else {
+            let d = delta(t, self.rows[i], Some((&col.key, v)));
+            matches!((prev, d, bal(i)), (Some(p), Some(d), Some(b)) if self.step(p, d).is_some_and(|x| x.same_value(b)))
+        }
+    }
+}
+
+/// A cell whose every reading (online ones aside) is a text layer.
+fn text_layer_only(c: &Cell) -> bool {
+    let mut reads = c.reads.iter().filter(|r| !r.reader.starts_with("online-")).peekable();
+    reads.peek().is_some() && reads.all(|r| r.reader.starts_with("text-layer"))
+}
+
+/// What the readers say of the other reading (the `evidence` arg).
+fn evidence(c: &Cell, alt: Money, role: Role) -> &'static str {
+    let is_alt = |s: &String| parse_amount_in(s, CurrencyRules { decimals: MAX_SCALE }, Sides::column(role, true)).is_ok_and(|a| a.money.same_value(alt));
+    let a = c.reads.iter().find(|r| r.reader.starts_with(INDIC_A));
+    if a.is_some_and(|r| r.alts.iter().any(is_alt)) {
+        "ctc_alt"
+    } else if c.reads.iter().filter(|r| !r.reader.starts_with(INDIC_A)).any(|r| is_alt(&r.raw) || r.alts.iter().any(is_alt)) {
+        "other_reader"
+    } else if a.is_some_and(|r| r.p_min < SEP_CONF_MIN) {
+        "low_conf"
+    } else {
+        "none"
+    }
+}
+
+/// `sep_hard_pair` on every unsettled hard pair of the table that `theirs` does not flag.
+fn table(t: &Table, theirs: &[Flag], out: &mut Vec<Flag>) {
+    let ledger = Ledger::of(t);
+    let total_key = (t.shape == Shape::TotalsOnly)
+        .then_some(t.printed_total.as_ref())
+        .flatten()
+        .map(|p| p.col.as_deref().and_then(|k| t.columns.iter().find(|c| c.key == k)).map_or(Role::Amount, |c| c.role))
+        .and_then(|role| t.column(role))
+        .map(|c| c.key.clone());
+    let diff = total_key.as_ref().and_then(|_| printed_total_diff(t));
+    for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
+        let es = entries(t, col);
+        for (i, e) in es.iter().enumerate() {
+            let Some(p) = pair(e, col.role) else { continue };
+            let read = e.form.money;
+            // No decision yet, and a value (if any) that is the text's.
+            let as_read = e.cell.fix.is_none() && e.cell.value.as_ref().is_none_or(|v| v.money().is_some_and(|m| m.same_value(read)));
+            if !as_read || text_layer_only(e.cell) {
+                continue;
+            }
+            let cref = CellRef::new(&t.id, &e.row.id, &col.key);
+            let name = cref.to_string();
+            if theirs.iter().any(|f| f.cell.as_deref() == Some(name.as_str())) {
+                continue;
+            }
+            let total = diff.filter(|_| total_key.as_deref() == Some(col.key.as_str())).and_then(|d| {
+                let fits = |v: Money| read.checked_sub(v).ok().and_then(|x| d.checked_sub(x).ok()).is_some_and(|x| x.is_zero());
+                verdict(&p, fits(read), fits(p.alt))
+            });
+            let balance = ledger.as_ref().and_then(|l| {
+                let i = l.rows.iter().position(|r| r.id == e.row.id)?;
+                verdict(&p, l.fits(t, i, col, read), l.fits(t, i, col, p.alt))
+            });
+            let says = [column_says(&es, i, col), total, balance];
+            if says.contains(&Some(p.mark)) && !says.contains(&Some(p.mark.other())) {
+                continue;
+            }
+            let fl = Flag::new(ID, "sep_hard_pair")
+                .at(&cref)
+                .crop(e.cell.crop_ref.as_ref())
+                .arg("raw", e.raw)
+                .arg("read", read)
+                .arg("alt", &p.text)
+                .arg("evidence", evidence(e.cell, p.alt, col.role))
+                .warn();
+            out.push(suggest(fl, read, p.alt, Some(p.text)));
+        }
+    }
+}

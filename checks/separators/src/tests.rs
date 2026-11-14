@@ -1,6 +1,10 @@
 //! Synthetic cases for each error class, Western and Arabic-Indic digits.
 
+// Linked for its registration: a hard pair both readers agree on must still be flagged.
+extern crate check_agreement;
+
 use super::*;
+use hard_pair::SepHardPair;
 use model::build::{doc, table};
 use model::{Decision, PrintedTotal, State, Value, apply_decision};
 
@@ -37,9 +41,10 @@ fn with_details(rows: &[[&str; 2]]) -> Table {
     typed(table("t0", Shape::NoTotal, &[("details", Role::Details), ("amount", Role::Amount)], &rr))
 }
 
-/// (reason, cell, suggestion) of every flag.
+/// (reason, cell, suggestion) of every flag of `separators` and `sep_hard_pair`.
 fn run(t: Table) -> Vec<(String, String, Option<String>)> {
-    Separators.run(&doc(vec![t])).into_iter().map(|f| (f.reason, f.cell.unwrap_or_default(), f.suggestion)).collect()
+    let d = doc(vec![t]);
+    Separators.run(&d).into_iter().chain(SepHardPair.run(&d)).map(|f| (f.reason, f.cell.unwrap_or_default(), f.suggestion)).collect()
 }
 
 fn one(reason: &str, row: &str, col: &str, sugg: &str) -> Vec<(String, String, Option<String>)> {
@@ -191,5 +196,199 @@ fn currency_and_side_words_do_not_make_a_column_european() {
             let want: Vec<_> = plain.iter().map(|(r, c, _)| (r.clone(), c.clone())).collect();
             assert_eq!(got, want, "{worded:?}");
         }
+    }
+}
+
+// ---- sep_hard_pair (D-063) ----
+
+/// (cell, suggestion, evidence) of every `sep_hard_pair` flag; each is an open warning.
+fn hard_pairs(t: Table) -> Vec<(String, String, String)> {
+    let flags = SepHardPair.run(&doc(vec![t]));
+    flags
+        .iter()
+        .inspect(|f| assert!(f.reason == "sep_hard_pair" && f.check == "sep_hard_pair", "{f:?}"))
+        .inspect(|f| assert!(f.severity == model::Severity::Warn && f.is_open(), "{f:?}"))
+        .map(|f| (f.cell.clone().unwrap_or_default(), f.suggestion.clone().unwrap_or_default(), f.args["evidence"].clone()))
+        .collect()
+}
+
+fn hp(row: &str, col: &str, sugg: &str) -> (String, String, String) {
+    (format!("t0/{row}/{col}"), sugg.into(), "none".into())
+}
+
+fn rd(reader: &str, raw: &str, p: f32, alts: &[&str]) -> model::Read {
+    model::Read { reader: reader.into(), raw: raw.into(), p_min: p, alts: alts.iter().map(|s| (*s).into()).collect() }
+}
+
+#[test]
+fn hard_pair_fires_when_nothing_settles_the_mark() {
+    // KWD: 1,234 dinars and 1.234 dinars are both money; nothing else in the column.
+    let t = amounts(Some("KWD"), &["١٬٢٣٤", "", "٥٠٠"]);
+    assert_eq!(hard_pairs(t.clone()), vec![hp("r0", "amount", "١٫٢٣٤")]);
+    let t2 = amounts(Some("KWD"), &["١٫٢٣٤"]);
+    assert_eq!(hard_pairs(t2), vec![hp("r0", "amount", "١٬٢٣٤")]);
+    // A suggestion only: the value as read stays until the user accepts.
+    let f = SepHardPair.run(&doc(vec![t.clone()]));
+    let s = &f[0];
+    assert_eq!((s.args["suggestion_minor"].as_str(), s.args["suggestion_scale"].as_str()), ("1234", "3"));
+    assert_eq!(t.rows[0].cells[0].value, Some(Value::Money { minor: "1234".into(), scale: 0 }));
+    // Once the user has decided, the cell is theirs.
+    let mut d = doc(vec![t]);
+    let mut s = s.clone();
+    s.id = "s0".into();
+    d.flags = vec![s];
+    apply_decision(&mut d, "s0", Decision::Accept).unwrap();
+    assert!(SepHardPair.run(&d).is_empty());
+}
+
+#[test]
+fn hard_pair_quiet_when_the_column_settles_it() {
+    // A fils column (3 decimals, from amounts that read one way only): «٫» is the decimal mark.
+    let t = amounts(Some("KWD"), &["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "١٫٢٣٤", "٧٬٨٠٠٫٠٠٠"]);
+    assert!(run(t).is_empty());
+    // Whole grouped dinars: «٬» groups thousands.
+    let t = amounts(Some("IQD"), &["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "١٢٬٥٠٠", "٢٠٠"]);
+    assert!(hard_pairs(t).is_empty());
+    // Two decimals: three cannot be its fraction.
+    let t = amounts(None, &["١٬٢٣٤٫٥٠", "٧٫٢٥", "٢٬٥٠٠", "٤٠٫٠٠"]);
+    assert!(hard_pairs(t).is_empty());
+    // The column settles it the other way: `column_forms` names the cell, and only once.
+    let t = amounts(Some("KWD"), &["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "١٬٢٣٤", "٧٬٨٠٠٫٠٠٠"]);
+    assert_eq!(run(t), one("sep_group_for_decimal", "r2", "amount", "١٫٢٣٤"));
+    // Other hard pairs count, as for `column_forms`: two grouped whole amounts say «٬», and a
+    // lone «٫» among them is the question (too few cells for `sep_decimal_for_group`). Two
+    // amounts that disagree settle nothing.
+    assert!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٬١٠٧"])).is_empty());
+    assert_eq!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٧٬٢٥٠", "٣٫١٠٧"])), vec![hp("r2", "amount", "٣٬١٠٧")]);
+    assert_eq!(hard_pairs(amounts(Some("IQD"), &["١٢٬٥٠٠", "٣٫١٠٧"])).len(), 2);
+}
+
+#[test]
+fn hard_pair_quiet_when_the_total_or_balance_settles_it() {
+    let t = totals_table(&["١٬٢٣٤", "٥٠٠"], "١٬٧٣٤");
+    assert!(hard_pairs(t).is_empty());
+    // The total adds up only the other way: the totals part names the cell, once.
+    let t = totals_table(&["١٫٢٣٤", "٥٠٠"], "١٬٧٣٤");
+    let f = run(t);
+    assert_eq!(f.iter().filter(|f| f.1 == "t0/r0/amount").count(), 1, "{f:?}");
+    assert!(f.iter().all(|f| f.0 != "sep_hard_pair"), "{f:?}");
+    // A total that does not add up either way settles nothing.
+    assert_eq!(hard_pairs(totals_table(&["١٬٢٣٤", "٥٠٠"], "٩٬٩٩٩")), vec![hp("r0", "amount", "١٫٢٣٤")]);
+
+    // A debit of ١٬٢٣٤ that the running balance steps through.
+    let rows: &[&[&str]] = &[&["١٬٢٣٤", "", "٨٬٧٦٦٫٠٠"], &["", "٥٠٠٫٠٠", "٩٬٢٦٦٫٠٠"]];
+    assert!(hard_pairs(balance_table(rows, "١٠٬٠٠٠٫٠٠")).is_empty());
+    // The same balance with a debit read ١٫٢٣٤: the balance part names it, once.
+    let rows: &[&[&str]] = &[&["١٫٢٣٤", "", "٨٬٧٦٦٫٠٠"], &["", "٥٠٠٫٠٠", "٩٬٢٦٦٫٠٠"]];
+    let f = run(balance_table(rows, "١٠٬٠٠٠٫٠٠"));
+    assert!(f.iter().any(|f| f.1 == "t0/r0/dr" && f.0.starts_with("sep_balance")), "{f:?}");
+    assert!(f.iter().all(|f| f.0 != "sep_hard_pair"), "{f:?}");
+    // A balance that is broken there for another reason settles nothing.
+    let rows: &[&[&str]] = &[&["١٬٢٣٤", "", "٨٬٠٠٠٫٠٠"], &["", "٥٠٠٫٠٠", "٨٬٥٠٠٫٠٠"]];
+    assert!(hard_pairs(balance_table(rows, "١٠٬٠٠٠٫٠٠")).contains(&hp("r0", "dr", "١٫٢٣٤")));
+}
+
+#[test]
+fn hard_pair_is_only_one_mark_before_three_arabic_indic_digits() {
+    // Two separators, 4 digits before «٫», 2 after, none: each reads one way only.
+    for v in ["١٬٢٣٤٫٥٠٠", "١٢٣٤٫٥٦٧", "١٫٢٣", "١٢٣٤"] {
+        assert!(hard_pairs(amounts(Some("KWD"), &[v])).is_empty(), "{v}");
+    }
+    // Western digits: the numbers check's question ("1,234" by the column's convention).
+    for v in ["1,234", "1.234"] {
+        assert!(hard_pairs(amounts(Some("KWD"), &[v])).is_empty(), "{v}");
+    }
+    // Read from a text layer: two code points cannot be swapped.
+    let mut t = amounts(Some("KWD"), &["١٬٢٣٤"]);
+    t.rows[0].cells[0].reads = vec![rd("text-layer", "١٬٢٣٤", 1.0, &[])];
+    assert!(hard_pairs(t).is_empty());
+}
+
+/// Both readers see «٬» for a printed «٫», alike and sure: `agreement` is silent, so this flag
+/// is what stands between the swap and the output.
+#[test]
+fn hard_pair_both_readers_swapped_alike_is_flagged() {
+    let mut t = amounts(Some("KWD"), &["١٬٢٣٤", "٥٠٠"]);
+    for r in &mut t.rows {
+        let raw = r.cells[0].raw.clone();
+        r.cells[0].reads = vec![rd("indic-crnn@v1", &raw, 0.999, &[]), rd("indic-knn@v1", &raw, 0.99, &[])];
+    }
+    let d = doc(vec![t.clone()]);
+    let all: Vec<Flag> = model::CHECKS.iter().flat_map(|c| c.run(&d)).filter(|f| f.cell.as_deref() == Some("t0/r0/amount")).collect();
+    assert!(model::CHECKS.iter().any(|c| c.id() == "agreement"), "the agreement check is linked");
+    assert!(all.iter().all(|f| f.check != "agreement"), "{all:?}");
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!((all[0].reason.as_str(), all[0].suggestion.as_deref(), all[0].args["evidence"].as_str()), ("sep_hard_pair", Some("١٫٢٣٤"), "none"));
+    assert!(all[0].is_open());
+
+    // IndicA's own CTC alternatives, or its low confidence, are recorded as evidence.
+    t.rows[0].cells[0].reads[0] = rd("indic-crnn@v1", "١٬٢٣٤", 0.999, &["١٬٢٣٨", "١٫٢٣٤"]);
+    assert_eq!(hard_pairs(t.clone())[0].2, "ctc_alt");
+    t.rows[0].cells[0].reads[0] = rd("indic-crnn@v1", "١٬٢٣٤", hard_pair::SEP_CONF_MIN - 0.2, &[]);
+    assert_eq!(hard_pairs(t.clone())[0].2, "low_conf");
+    t.rows[0].cells[0].reads[1] = rd("indic-knn@v1", "١٬٢٣٤", 0.99, &["١٫٢٣٤"]);
+    assert_eq!(hard_pairs(t)[0].2, "other_reader");
+}
+
+/// Regression: «١٬٢٣٤» and «١٫٢٣٤» in an IQD, USD and KWD column.
+#[test]
+fn hard_pair_indic_regression_by_currency() {
+    let cases = [
+        // IQD: whole dinars in practice, but fils exist: the currency alone settles nothing.
+        ("IQD", "١٬٢٣٤", Some("١٫٢٣٤")),
+        ("IQD", "١٫٢٣٤", Some("١٬٢٣٤")),
+        // USD: 3 decimals are not its money, so «٬» it is; a «٫» read is the question.
+        ("USD", "١٬٢٣٤", None),
+        ("USD", "١٫٢٣٤", Some("١٬٢٣٤")),
+        // KWD: fils in use, both are money.
+        ("KWD", "١٬٢٣٤", Some("١٫٢٣٤")),
+        ("KWD", "١٫٢٣٤", Some("١٬٢٣٤")),
+    ];
+    for (cur, raw, want) in cases {
+        let got = hard_pairs(amounts(Some(cur), &[raw]));
+        assert_eq!(got, want.map(|s| hp("r0", "amount", s)).into_iter().collect::<Vec<_>>(), "{cur} {raw}");
+    }
+    // With each column's own evidence: settled (quiet), or named once, by `column_forms` or here.
+    let iqd = ["١٬٢٥٠٬٠٠٠", "٣٬٥٠٠٬٠٠٠", "٢٬٧٥٠٬٠٠٠"];
+    let usd = ["١٢٬٥٠٠٫٥٠", "٧٫٢٥", "٤٠٫٠٠"];
+    let kwd = ["١٢٬٥٠٠٫٢٥٠", "٢٣٤٥٫٧٥٠", "٧٬٨٠٠٫٠٠٠"];
+    for (cur, col) in [("IQD", iqd), ("USD", usd), ("KWD", kwd)] {
+        for raw in ["١٬٢٣٤", "١٫٢٣٤"] {
+            let vals = [col[0], col[1], raw, col[2]];
+            let f = run(amounts(Some(cur), &vals));
+            let on: Vec<_> = f.iter().filter(|f| f.1 == "t0/r2/amount").collect();
+            let fits = matches!((cur, raw), ("KWD", "١٫٢٣٤") | ("IQD" | "USD", "١٬٢٣٤"));
+            assert_eq!(on.len(), usize::from(!fits), "{cur} {raw}: {f:?}");
+        }
+    }
+}
+
+/// The INDIC_APP_V5 harness: one cell in a one-cell document, with only the column's currency,
+/// the cell's `raw` and its `reads` (no parsed value). Nothing else settles the mark there.
+#[test]
+fn hard_pair_fires_in_a_one_cell_document() {
+    assert!(model::CHECKS.iter().any(|c| c.id() == hard_pair::ID), "registered as its own check");
+    for (cur, raw, want) in [
+        (Some("KWD"), "١٬٢٣٤", Some("١٫٢٣٤")),
+        (Some("KWD"), "١٫٢٣٤", Some("١٬٢٣٤")),
+        (Some("IQD"), "١٬٢٣٤", Some("١٫٢٣٤")),
+        (Some("IQD"), "١٫٢٣٤", Some("١٬٢٣٤")),
+        (None, "١٬٢٣٤", Some("١٫٢٣٤")),
+        (None, "١٫٢٣٤", Some("١٬٢٣٤")),
+        (Some("USD"), "١٫٢٣٤", Some("١٬٢٣٤")),
+        // The currency's own rule: 3 decimals are not US dollars.
+        (Some("USD"), "١٬٢٣٤", None),
+    ] {
+        let mut t = table("t0", Shape::NoTotal, &[("amount", Role::Amount)], &[&[raw]]);
+        t.columns[0].cur = cur.map(String::from);
+        let c = &mut t.rows[0].cells[0];
+        c.value = None;
+        c.reads = vec![rd("indic-crnn@v1", raw, 0.999, &[]), rd("indic-knn@v1", raw, 0.99, &[])];
+        let d = doc(vec![t.clone()]);
+        let f = SepHardPair.run(&d);
+        assert_eq!(f.iter().map(|f| f.suggestion.as_deref()).collect::<Vec<_>>(), want.map(Some).into_iter().collect::<Vec<_>>(), "{cur:?} {raw}");
+        assert!(f.iter().all(|f| f.cell.as_deref() == Some("t0/r0/amount") && f.severity == model::Severity::Warn));
+        // Raw and value as they were.
+        assert_eq!((d.tables[0].rows[0].cells[0].raw.as_str(), &d.tables[0].rows[0].cells[0].value), (raw, &None));
     }
 }

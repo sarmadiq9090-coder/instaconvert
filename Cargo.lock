@@ -489,6 +489,7 @@ dependencies = [
 name = "check-separators"
 version = "0.1.0"
 dependencies = [
+ "check-agreement",
  "check-common",
  "linkme",
  "model",
@@ -2805,6 +2806,7 @@ dependencies = [
  "check-duplicates",
  "check-numbers",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-text-spans",

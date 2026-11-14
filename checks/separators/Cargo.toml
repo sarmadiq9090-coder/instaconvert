@@ -12,5 +12,8 @@ numparse.workspace = true
 linkme.workspace = true
 check-common = { path = "../common" }
 
+[dev-dependencies]
+check-agreement = { path = "../agreement" }
+
 [lints]
 workspace = true
