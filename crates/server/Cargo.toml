@@ -42,6 +42,7 @@ engine-chat-handoff = { path = "../../engines/chat-handoff" }
 check-online = { path = "../../checks/online" }
 check-agreement = { path = "../../checks/agreement" }
 check-numbers = { path = "../../checks/numbers" }
+check-separators = { path = "../../checks/separators" }
 exporter-txt = { path = "../../exporters/txt" }
 
 [lints]
