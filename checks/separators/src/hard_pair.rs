@@ -9,7 +9,10 @@
 //! «٫» with exactly 3 digits after it, and the text with that one mark swapped is a well-formed
 //! amount of another value. The single-separator «N٬NNN» / «N٫NNN» is its simplest case. With
 //! the swap «١٢٣٤٬٥٦٧» (4 digits before a group mark) or «٠٬٥٠٠» (a group mark after a lone
-//! leading «٠»), the grouping is malformed, so «١٢٣٤٫٥٦٧» and «٠٫٥٠٠» read one way only.
+//! leading «٠»), the grouping is malformed, so «١٢٣٤٫٥٦٧» and «٠٫٥٠٠» read one way only. The
+//! swap is tried on the digits the value is made of (leading «٠» that the value ignores dropped:
+//! «٠٥٥٨٫٥٤٩» is a hard pair, swap «٥٥٨٬٥٤٩»), on the cell's text and on each read of the same
+//! value. A cell any of whose reads is a hard pair is never evidence or an anchor.
 //!
 //! The swap is driven by the font, so the hard pairs of one document are wrong together, not
 //! one by one: no hard pair is ever evidence for another. A hard pair is settled, and stays
@@ -55,8 +58,8 @@
 //! `p_min`, `alts`; IndicA by the reader prefix `indic-crnn`, a text-layer value by
 //! `reads[0].reader == "text-layer"`); the table's `shape`, `printed_total` and
 //! `opening_balance`; the Details column (row types, for `column_forms`). In a one-cell document
-//! only `Column.role`, `Column.cur` and the cell's `raw` decide whether it fires (a text-layer
-//! value aside); `reads` decide `evidence`.
+//! `Column.role`, `Column.cur`, the cell's `raw` and the `raw` of its reads decide whether it
+//! fires (a text-layer value aside); `reads` also decide `evidence`.
 
 use linkme::distributed_slice;
 use model::walk::display_text;
@@ -138,23 +141,42 @@ pub(crate) struct Pair {
 /// digits after it, and the text with that one mark swapped reads (as [`read_form`] reads, so
 /// with no bad grouping) as another value. «٠٬٥٠٠» (a group mark after a lone leading «٠») is
 /// malformed grouping, so «٠٫٥٠٠» has no swap.
-pub(crate) fn tail_swap(raw: &str, f: &Form, role: Role) -> Option<Pair> {
+///
+/// The swap is tried on the digits the value is made of: leading «٠» that the value ignores are
+/// dropped first («٠٥٥٨٫٥٤٩» is 558.549, whose swap is «٥٥٨٬٥٤٩»; with the zero kept it would be
+/// bad grouping, and the cell would pass for one that reads one way only: app5-0001033). The
+/// suggestion is that text.
+pub(crate) fn tail_swap(raw: &str, role: Role) -> Option<Pair> {
+    let text = without_leading_zeros(raw.trim());
+    let f = read_form(&text, role)?;
     if f.script != DigitScript::ArabicIndic || f.seps == 0 || f.last_group != 3 {
         return None;
     }
-    let chars: Vec<char> = raw.chars().collect();
+    let chars: Vec<char> = text.chars().collect();
     let idx = (f.digits[0]..*f.digits.last()?).rev().find(|i| digit_value(chars[*i]).is_none())?;
     let (mark, other) = match chars[idx] {
         GROUP => (Mark::Group, DECIMAL),
         DECIMAL => (Mark::Decimal, GROUP),
         _ => return None,
     };
-    let text = swap_char(raw, idx, other);
-    if lone_zero_group(&text) {
+    let swapped = swap_char(&text, idx, other);
+    if lone_zero_group(&swapped) {
         return None;
     }
-    let g = read_form(&text, role)?;
-    (!g.money.same_value(f.money)).then_some(Pair { mark, alt: g.money, text })
+    let g = read_form(&swapped, role)?;
+    (!g.money.same_value(f.money)).then_some(Pair { mark, alt: g.money, text: swapped })
+}
+
+/// The text without the leading «٠» (or '0') that its value ignores: those followed by another
+/// digit. «٠٫٥٠٠» keeps its zero.
+fn without_leading_zeros(raw: &str) -> String {
+    let mut cs: Vec<char> = raw.chars().collect();
+    if let Some(i) = cs.iter().position(|c| digit_value(*c).is_some()) {
+        while digit_value(cs[i]).is_some_and(|d| d.0 == 0) && cs.get(i + 1).is_some_and(|c| digit_value(*c).is_some()) {
+            cs.remove(i);
+        }
+    }
+    cs.into_iter().collect()
 }
 
 /// «٠٬…»: a group mark right after a lone leading «٠».
@@ -163,13 +185,26 @@ fn lone_zero_group(text: &str) -> bool {
     cs.iter().position(|c| digit_value(*c).is_some()).is_some_and(|i| digit_value(cs[i]).is_some_and(|d| d.0 == 0) && cs.get(i + 1) == Some(&GROUP))
 }
 
+/// The hard pair of a cell: its text (the value's source), else any read of the same value (a
+/// reader can see «٠٥٥٨٫٥٤٩» where the other sees «٥٥٨٫٥٤٩»).
+fn cell_pair(c: &Cell, raw: &str, value: Money, role: Role) -> Option<Pair> {
+    tail_swap(raw, role)
+        .or_else(|| c.reads.iter().filter(|r| read_form(r.raw.trim(), role).is_some_and(|f| f.money.same_value(value))).find_map(|r| tail_swap(&r.raw, role)))
+}
+
 fn pair(e: &Entry<'_>, role: Role) -> Option<Pair> {
-    tail_swap(e.raw, &e.form, role)
+    cell_pair(e.cell, e.raw, e.form.money, role)
 }
 
 /// Whether a printed amount is a hard pair (and so no anchor for another).
 fn pair_shaped(raw: &str, role: Role) -> bool {
-    read_form(raw.trim(), role).is_some_and(|f| tail_swap(raw.trim(), &f, role).is_some())
+    tail_swap(raw, role).is_some()
+}
+
+/// Whether a cell is a hard pair, by its text or by any of its reads (and so no anchor or
+/// evidence for another, whatever value the reads give).
+fn cell_shaped(c: &Cell, role: Role) -> bool {
+    pair_shaped(display_text(c), role) || c.reads.iter().any(|r| pair_shaped(&r.raw, role))
 }
 
 /// What the independent evidence of the column says of the mark of cell `me` (see
@@ -184,7 +219,7 @@ pub(crate) fn column_settles(es: &[Entry<'_>], me: usize, col: &Column) -> Optio
 fn column_says(all: &[Entry<'_>], me: usize, col: &Column) -> Option<Mark> {
     // The cell itself first, then the independent amounts.
     let es: Vec<&Entry<'_>> =
-        std::iter::once(&all[me]).chain(all.iter().enumerate().filter(|(j, e)| *j != me && pair(e, col.role).is_none()).map(|(_, e)| e)).collect();
+        std::iter::once(&all[me]).chain(all.iter().enumerate().filter(|(j, e)| *j != me && !cell_shaped(e.cell, col.role)).map(|(_, e)| e)).collect();
     let cur_decimals = col.cur.as_deref().map(|c| CurrencyRules::for_code(Some(c)).decimals);
     let whole = cur_decimals == Some(0) || CurrencyRules::whole_units_in_practice(col.cur.as_deref());
     let scales: Vec<u8> = es.iter().map(|e| e.form.money.scale).collect();
@@ -264,7 +299,7 @@ impl<'a> Ledger<'a> {
     fn solid(&self, j: Option<usize>) -> bool {
         match j {
             None => self.opening_solid,
-            Some(j) => self.rows.get(j).and_then(|r| r.cell(&self.bcol.key)).is_some_and(|x| !pair_shaped(display_text(x), Role::Balance)),
+            Some(j) => self.rows.get(j).and_then(|r| r.cell(&self.bcol.key)).is_some_and(|x| !cell_shaped(x, Role::Balance)),
         }
     }
 

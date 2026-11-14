@@ -510,3 +510,52 @@ fn hard_pair_text_layer_skip_follows_the_value_source() {
     t.rows[0].cells[0].reads = vec![rd("indic-crnn@v1", "١٬٢٣٤", 0.999, &[]), rd("text-layer", "١٬٢٣٤", 1.0, &[])];
     assert_eq!(hard_pairs(t).len(), 1);
 }
+
+/// INDIC_APP_V5 escape app5-0001033: printed «٥٥٨٬٥٤٩» (558,549 IQD), both readers «٫», IndicA
+/// with a leading «٠». The cell's text is IndicA's (`reads[0]`), and its value ignores the zero
+/// (558.549); the swap of the text as read («٠٥٥٨٬٥٤٩») is bad grouping, so the cell was taken
+/// for one that reads one way only. The swap is tested on the digits the value is made of, and
+/// on every read.
+#[test]
+fn hard_pair_with_a_leading_zero_the_value_ignores() {
+    let cell = |t: &mut Table, r: usize, a: &str, b: &str| {
+        let c = &mut t.rows[r].cells[0];
+        c.raw = a.into();
+        c.value = parse_amount_in(a, CurrencyRules { decimals: 6 }, Sides::column(Role::Amount, true))
+            .ok()
+            .map(|x| Value::Money { minor: x.money.minor_string(), scale: x.money.scale });
+        c.reads = vec![rd("indic-crnn@v1", a, 0.999, &[]), rd("indic-knn@v1", b, 0.999, &[])];
+    };
+    // One-cell document, as the harness scores it (cur None).
+    let mut t = table("t0", Shape::NoTotal, &[("amount", Role::Amount)], &[&["x"]]);
+    cell(&mut t, 0, "٠٥٥٨٫٥٤٩", "٥٥٨٫٥٤٩");
+    assert_eq!(t.rows[0].cells[0].value, Some(Value::Money { minor: "558549".into(), scale: 3 }));
+    let d = doc(vec![t]);
+    let all: Vec<Flag> = model::CHECKS.iter().flat_map(|c| c.run(&d)).collect();
+    let f: Vec<&Flag> = all.iter().filter(|f| f.reason == "sep_hard_pair").collect();
+    assert_eq!(f.len(), 1, "{all:?}");
+    assert_eq!((f[0].suggestion.as_deref(), f[0].cell.as_deref()), (Some("٥٥٨٬٥٤٩"), Some("t0/r0/amount")));
+    assert!(f[0].is_open());
+    // Only one read with the zero: the other read is the hard pair.
+    let mut t = table("t0", Shape::NoTotal, &[("amount", Role::Amount)], &[&["x"]]);
+    cell(&mut t, 0, "٠٥٥٨٫٥٤٩", "٠٥٥٨٫٥٤٩");
+    t.rows[0].cells[0].reads[1] = rd("indic-knn@v1", "٥٥٨٫٥٤٩", 0.999, &[]);
+    assert_eq!(hard_pairs(t).len(), 1);
+    // In a column: whole dinars, two of them read «٫», one with the zero; every wrong cell flagged.
+    let mut t = table("t0", Shape::NoTotal, &[("amount", Role::Amount)], &[&["x"], &["x"], &["x"], &["x"]]);
+    cell(&mut t, 0, "٠٥٥٨٫٥٤٩", "٥٥٨٫٥٤٩");
+    cell(&mut t, 1, "١٢٫٥٠٠", "١٢٫٥٠٠");
+    cell(&mut t, 2, "٥٠٠", "٥٠٠");
+    cell(&mut t, 3, "٧٥٠", "٧٥٠");
+    let d = doc(vec![t]);
+    let all: Vec<Flag> = model::CHECKS.iter().flat_map(|c| c.run(&d)).collect();
+    for (cell, truth) in [("t0/r0/amount", "٥٥٨٬٥٤٩"), ("t0/r1/amount", "١٢٬٥٠٠")] {
+        let on: Vec<&Flag> = all.iter().filter(|f| f.cell.as_deref() == Some(cell) && f.is_open()).collect();
+        assert!(!on.is_empty(), "{cell} silent: {all:?}");
+        assert!(on.iter().any(|f| f.suggestion.as_deref() == Some(truth)), "{cell}: {on:?}");
+    }
+    // A leading zero is no hard pair by itself: «٠٫٥٠٠» and «٠٠٫٥٠٠» still read one way only.
+    for v in ["٠٫٥٠٠", "٠٠٫٥٠٠"] {
+        assert!(hard_pairs(amounts(Some("KWD"), &[v])).is_empty(), "{v}");
+    }
+}
