@@ -1,8 +1,8 @@
 //! Helpers shared by checks. Read-only: nothing here changes a value.
 
 use model::walk::display_text;
-use model::{Cell, Document, Field, Flag, Money, Role, RowKind, Table, Value};
-use numparse::{CurrencyRules, parse_amount};
+use model::{Cell, Column, Document, Field, Flag, Money, Role, RowKind, Table, Value};
+use numparse::{ColumnMarks, CurrencyRules, Issue, SepUse, number_charset, parse_amount, separator_use};
 
 pub fn field<'a>(doc: &'a Document, key: &str) -> Option<&'a Field> {
     doc.fields.iter().find(|f| f.key == key)
@@ -64,6 +64,85 @@ pub fn column_sum(t: &Table, role: Role) -> Option<Money> {
         sum = sum.checked_add(cell_money(c, col.cur.as_deref())?).ok()?;
     }
     Some(sum)
+}
+
+/// Money columns whose cells the numbers check reads.
+const MONEY: [Role; 4] = [Role::Amount, Role::Debit, Role::Credit, Role::Balance];
+
+/// Currencies printed with "." for thousands and "," for decimals.
+const EURO_STYLE: &[&str] = &["EUR", "TRY", "BRL", "ARS", "IDR", "VND", "DKK", "CLP", "COP"];
+
+/// (English, European) evidence among these texts; only amounts that parse cleanly
+/// count ("35.13." says nothing). European counts only for unmistakable forms with a
+/// dot ("1.234,56", "1.234.567"); a lone "35,13" is a per-cell question, not evidence.
+fn evidence<'a>(raws: impl Iterator<Item = &'a str>) -> (usize, usize) {
+    // European forms always carry the parser's "ambiguous separator" note; nothing else.
+    let clean = |r: &str| parse_amount(r.trim(), CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.iter().all(|i| *i == Issue::AmbiguousSeparator));
+    raws.filter(|r| clean(r)).fold((0, 0), |(e, u), r| match separator_use(r) {
+        SepUse::English => (e + 1, u),
+        SepUse::European if r.contains('.') => (e, u + 1),
+        _ => (e, u),
+    })
+}
+
+/// A column's separator convention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Convention {
+    /// "," groups, "." is decimal: the default, or confirmed.
+    English,
+    European,
+    /// Evidence both ways: the cells that read both ways are questions.
+    Mixed,
+    /// No evidence at all: the market default (English), noted once per table.
+    Assumed,
+}
+
+fn money_raws(t: &Table) -> impl Iterator<Item = &str> {
+    t.rows.iter().flat_map(move |r| t.columns.iter().filter(|c| MONEY.contains(&c.role)).filter_map(move |c| r.cell(&c.key))).map(|c| c.raw.as_str())
+}
+
+/// The column's convention: its own evidence, then a euro-style currency, then the
+/// document's evidence, then the market default (English, `Assumed`).
+pub fn convention(doc: &Document, t: &Table, col: &Column) -> Convention {
+    let raws = t.rows.iter().filter_map(|r| r.cell(&col.key)).map(|c| c.raw.as_str());
+    let from = |(e, u): (usize, usize)| match (e, u) {
+        (0, 0) => None,
+        (_, 0) => Some(Convention::English),
+        (0, _) => Some(Convention::European),
+        _ => Some(Convention::Mixed),
+    };
+    let euro_cur = col.cur.as_deref().is_some_and(|c| EURO_STYLE.iter().any(|x| x.eq_ignore_ascii_case(c)));
+    from(evidence(raws))
+        .or(euro_cur.then_some(Convention::European))
+        .or_else(|| from(evidence(doc.tables.iter().flat_map(money_raws))))
+        .unwrap_or(Convention::Assumed)
+}
+
+/// A column's Dr/Cr markers: its header and its data cells confirm single letters (D/C, م/د).
+pub fn column_marks(t: &Table, col: &Column) -> ColumnMarks {
+    let raws = t.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&col.key)).map(|c| c.raw.as_str());
+    ColumnMarks::scan(col.header.as_deref(), raws)
+}
+
+/// The parser's notes on a cell's text that the numbers check settles, so they are no question:
+/// a European form ("1.234,56") in a column whose convention is European, and direction marks
+/// that are all part of the locale's number symbols (the Arabic minus «؜-»).
+#[derive(Debug, Clone, Copy)]
+pub struct Settled {
+    european: bool,
+    marks: bool,
+}
+
+impl Settled {
+    pub fn of(doc: &Document, t: &Table, col: &Column, raw: &str) -> Self {
+        let european = separator_use(raw) == SepUse::European && convention(doc, t, col) == Convention::European;
+        let marks = number_charset(raw, col.cur.as_deref()).is_some_and(|c| c.stray_marks.is_empty());
+        Self { european, marks }
+    }
+
+    pub fn skips(&self, i: &Issue) -> bool {
+        (self.european && *i == Issue::AmbiguousSeparator) || (self.marks && *i == Issue::BidiMarks)
+    }
 }
 
 /// Days from 0000-03-01 (Hinnant), for date distances.

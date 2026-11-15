@@ -9,6 +9,7 @@ extern crate check_duplicates;
 extern crate check_hijri;
 extern crate check_invoice;
 extern crate check_letter;
+extern crate check_no_table;
 extern crate check_numbers;
 extern crate check_online;
 extern crate check_outliers;

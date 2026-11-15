@@ -1,6 +1,7 @@
 //! What high accuracy does that fast does not, cell by cell: a second reader for numbers fast
 //! reads once, and a third read that can flag what two readers agreed on. It never changes a value.
-//! Fake engines make each case exact and need no models.
+//! Fast reads a text layer's numbers again only where nothing reconciles them (dates, money with no
+//! running balance and no printed total that adds up). Fake engines make each case exact and need no models.
 
 extern crate check_agreement;
 extern crate check_numbers;
@@ -34,6 +35,8 @@ const NUMBER_READERS_DIFFER: u8 = 3;
 static CASE: AtomicU8 = AtomicU8::new(PLAIN);
 static NUM_READS: AtomicUsize = AtomicUsize::new(0);
 static NUM_READERS_ON: AtomicBool = AtomicBool::new(true);
+/// The page's last row is the printed total [`TOTAL`] (`text_pdf_with_total`).
+static WITH_TOTAL: AtomicBool = AtomicBool::new(false);
 /// The cases share the fake engines: one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -89,6 +92,7 @@ impl Engine for Fake {
                 _ if details && self.slot == Slot::NumB && case == SECOND_READER_DIFFERS => "1099",
                 _ if details && self.slot != Slot::Text && case == NUMBER_READERS_DIFFER => "1099",
                 _ if details => "1002",
+                _ if row == ROWS && WITH_TOTAL.load(Ordering::SeqCst) => TOTAL,
                 _ if case == READERS_SHARE_A_MISTAKE && row == ODD_ROW => "11",
                 _ => amount_of(row),
             };
@@ -145,6 +149,7 @@ fn ruled(printed: &dyn Fn(u32) -> &'static str) -> GrayImage {
 }
 
 fn scan() -> PageData {
+    WITH_TOTAL.store(false, Ordering::SeqCst);
     let shared = CASE.load(Ordering::SeqCst) == READERS_SHARE_A_MISTAKE;
     let printed = move |r: u32| if shared && r == ODD_ROW { "22" } else { amount_of(r) };
     PageData { i: 0, dpi: 300, image: ruled(&printed), chars: vec![] }
@@ -153,7 +158,26 @@ fn scan() -> PageData {
 /// A text-layer page: the same picture, and in the layer the same words, except that
 /// `layer_amount` may say something else than the page shows.
 fn text_pdf(layer_amount: &dyn Fn(u32) -> String, blank_row: Option<u32>) -> PageData {
-    let mut image = ruled(&amount_of);
+    layer_page(layer_amount, blank_row, false)
+}
+
+/// The printed total of [`text_pdf_with_total`]: the sum of `amount_of` over the rows above it.
+const TOTAL: &str = "319";
+
+/// What [`text_pdf_with_total`] prints in the amount column: its last row is the total.
+fn amount_or_total(row: u32) -> &'static str {
+    if row == ROWS { TOTAL } else { amount_of(row) }
+}
+
+/// [`text_pdf`] whose last row is a printed total of the amounts above it ([`TOTAL`]), labelled
+/// so; `layer_amount` gives that row too.
+fn text_pdf_with_total(layer_amount: &dyn Fn(u32) -> String, blank_row: Option<u32>) -> PageData {
+    layer_page(layer_amount, blank_row, true)
+}
+
+fn layer_page(layer_amount: &dyn Fn(u32) -> String, blank_row: Option<u32>, total: bool) -> PageData {
+    WITH_TOTAL.store(total, Ordering::SeqCst);
+    let mut image = if total { ruled(&amount_or_total) } else { ruled(&amount_of) };
     if let Some(r) = blank_row {
         let y = Y0 + r * RH;
         for yy in y + 5..y + RH - 5 {
@@ -172,7 +196,12 @@ fn text_pdf(layer_amount: &dyn Fn(u32) -> String, blank_row: Option<u32>) -> Pag
     put(0, 1, "Details");
     for r in 1..=ROWS {
         put(r, 0, &layer_amount(r));
-        put(r, 1, if r == NUMBER_IN_TEXT_ROW { "1002" } else { "stationery" });
+        let details = match r {
+            NUMBER_IN_TEXT_ROW => "1002",
+            ROWS if total => "Total",
+            _ => "stationery",
+        };
+        put(r, 1, details);
     }
     PageData { i: 0, dpi: 150, image, chars }
 }
@@ -223,9 +252,10 @@ fn a_text_layer_is_read_again_only_in_high_accuracy() {
     CASE.store(PLAIN, Ordering::SeqCst);
     NUM_READERS_ON.store(true, Ordering::SeqCst);
     let layer = |r: u32| amount_of(r).to_string();
-    let d = go(text_pdf(&layer, None), Mode::Fast, SourceKind::Text);
-    assert_eq!(NUM_READS.load(Ordering::SeqCst), 0, "fast trusts the layer");
+    let d = go(text_pdf_with_total(&|r| amount_or_total(r).to_string(), None), Mode::Fast, SourceKind::Text);
+    assert_eq!(NUM_READS.load(Ordering::SeqCst), 0, "fast trusts a layer its total reconciles");
     assert_eq!(reads_at(&d, 1, "amount"), ["text-layer"]);
+    assert_eq!(d.tables[0].printed_total.as_ref().map(|t| t.raw.as_str()), Some(TOTAL));
     let d = go(text_pdf(&layer, None), Mode::Accurate, SourceKind::Text);
     // Two readers for each amount and for the one details cell that holds a number.
     assert_eq!(NUM_READS.load(Ordering::SeqCst), 2 * (ROWS as usize + 1));
@@ -239,20 +269,64 @@ fn a_text_layer_is_read_again_only_in_high_accuracy() {
     assert!(flags_of(&d, "pipe_third_read").is_empty(), "{AGREED}: {:?}", d.flags);
 }
 
+/// Fast, money with no reconciliation target (no running balance, no printed total): nothing
+/// would catch a wrong digit in the layer, so the number readers read those cells again, and
+/// only those.
 #[test]
-fn a_wrong_digit_in_the_text_layer_is_flagged_only_in_high_accuracy() {
+fn fast_reads_text_layer_money_again_where_nothing_reconciles_it() {
+    let _g = lock();
+    CASE.store(PLAIN, Ordering::SeqCst);
+    NUM_READERS_ON.store(true, Ordering::SeqCst);
+    let layer = |r: u32| amount_of(r).to_string();
+    let d = go(text_pdf(&layer, None), Mode::Fast, SourceKind::Text);
+    assert_eq!(NUM_READS.load(Ordering::SeqCst), 2 * ROWS as usize, "two readers for each amount, nothing else");
+    for r in 1..=ROWS {
+        assert_eq!(reads_at(&d, r, "amount"), ["text-layer", "fake-num-a", "fake-num-b"], "row {r}");
+        assert_eq!(raw_at(&d, r, "amount"), amount_of(r), "the layer stays the value");
+    }
+    assert_eq!(reads_at(&d, NUMBER_IN_TEXT_ROW, "details"), ["text-layer"], "a text column is not read again in fast");
+    assert!(flags_of(&d, "pipe_second_read").is_empty(), "{AGREED}: {:?}", d.flags);
+    assert!(d.flags.iter().all(|f| f.reason != "pipe_second_missing"), "{:?}", d.flags);
+}
+
+#[test]
+fn a_wrong_digit_in_the_text_layer_is_never_silent() {
     let _g = lock();
     CASE.store(PLAIN, Ordering::SeqCst);
     NUM_READERS_ON.store(true, Ordering::SeqCst);
     let layer = |r: u32| if r == ODD_ROW { "12".to_string() } else { amount_of(r).to_string() };
+    // Nothing reconciles it, or the printed total no longer adds up (the totals check could only
+    // say the table is off): fast reads the money again and flags the cell, as high accuracy does.
+    let pages: [(&str, Mode, &dyn Fn() -> PageData); 3] = [
+        ("no total", Mode::Fast, &|| text_pdf(&layer, None)),
+        ("total off", Mode::Fast, &|| text_pdf_with_total(&|r| if r == ROWS { TOTAL.to_string() } else { layer(r) }, None)),
+        ("no total", Mode::Accurate, &|| text_pdf(&layer, None)),
+    ];
+    for (what, mode, page) in pages {
+        let d = go(page(), mode, SourceKind::Text);
+        assert_eq!(flags_of(&d, "pipe_second_read"), [amount_key(ODD_ROW)], "{what} {mode:?} {:?}", d.flags);
+        assert_eq!(flags_of(&d, "pipe_second_read"), [amount_key(ODD_ROW)], "{mode:?} {:?}", d.flags);
+        assert_eq!(raw_at(&d, ODD_ROW, "amount"), "12", "flagged, never corrected");
+        let f = d.flags.iter().find(|f| f.reason == "pipe_second_read").unwrap();
+        assert_eq!((f.args["a"].as_str(), f.args["b"].as_str()), ("12", amount_of(ODD_ROW)));
+        assert_eq!(f.severity, model::Severity::Error);
+    }
+}
+
+/// Fast with no number readers cannot read the money again: it says so instead of trusting the layer.
+#[test]
+fn fast_without_its_readers_says_the_layer_was_not_read_again() {
+    let _g = lock();
+    CASE.store(PLAIN, Ordering::SeqCst);
+    NUM_READERS_ON.store(false, Ordering::SeqCst);
+    let layer = |r: u32| amount_of(r).to_string();
     let d = go(text_pdf(&layer, None), Mode::Fast, SourceKind::Text);
-    assert!(d.flags.iter().filter(|f| f.is_open()).all(|f| f.cell.as_deref() != Some(amount_key(ODD_ROW).as_str())), "{:?}", d.flags);
-    let d = go(text_pdf(&layer, None), Mode::Accurate, SourceKind::Text);
-    assert_eq!(flags_of(&d, "pipe_second_read"), [amount_key(ODD_ROW)], "{:?}", d.flags);
-    assert_eq!(raw_at(&d, ODD_ROW, "amount"), "12", "flagged, never corrected");
-    let f = d.flags.iter().find(|f| f.reason == "pipe_second_read").unwrap();
-    assert_eq!((f.args["a"].as_str(), f.args["b"].as_str()), ("12", amount_of(ODD_ROW)));
-    assert_eq!(f.severity, model::Severity::Error);
+    let with_total = go(text_pdf_with_total(&|r| amount_or_total(r).to_string(), None), Mode::Fast, SourceKind::Text);
+    NUM_READERS_ON.store(true, Ordering::SeqCst);
+    let open = |d: &Document| d.flags.iter().filter(|f| f.is_open() && f.reason == "pipe_second_missing").count();
+    assert_eq!(open(&d), 1, "{:?}", d.flags);
+    assert_eq!(open(&with_total), 0, "{:?}", with_total.flags);
+    assert_eq!(raw_at(&d, 1, "amount"), amount_of(1));
 }
 
 #[test]
@@ -261,10 +335,12 @@ fn a_number_in_the_layer_that_does_not_show_on_the_page_is_flagged() {
     CASE.store(PLAIN, Ordering::SeqCst);
     NUM_READERS_ON.store(true, Ordering::SeqCst);
     let layer = |r: u32| amount_of(r).to_string();
-    let p = text_pdf(&layer, Some(ODD_ROW));
-    let d = go(p, Mode::Accurate, SourceKind::Text);
-    assert_eq!(flags_of(&d, "pipe_text_unseen"), [amount_key(ODD_ROW)], "{:?}", d.flags);
-    let d = go(text_pdf(&layer, Some(ODD_ROW)), Mode::Fast, SourceKind::Text);
+    for mode in [Mode::Accurate, Mode::Fast] {
+        let d = go(text_pdf(&layer, Some(ODD_ROW)), mode, SourceKind::Text);
+        assert_eq!(flags_of(&d, "pipe_text_unseen"), [amount_key(ODD_ROW)], "{mode:?} {:?}", d.flags);
+    }
+    let d = go(text_pdf_with_total(&|r| amount_or_total(r).to_string(), Some(ODD_ROW)), Mode::Fast, SourceKind::Text);
+    assert_eq!(NUM_READS.load(Ordering::SeqCst), 0, "its total adds up: fast trusts the layer");
     assert!(flags_of(&d, "pipe_text_unseen").is_empty());
 }
 

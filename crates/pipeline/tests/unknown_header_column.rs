@@ -61,9 +61,23 @@ fn page(third: &[Shown]) -> PageData {
         let r = i as u32 + 1;
         // Days above 12: nothing here is a question about the date order.
         put(r, 0, &format!("{}/01/2026", r + 12));
+        // The date shows on the page too (Fast reads a layer's dates again).
+        for x in XS[0] + 20..XS[0] + 120 {
+            for y in Y0 + r * RH + 15..Y0 + r * RH + 33 {
+                img.put_pixel(x, y, Luma([0]));
+            }
+        }
         put(r, 1, "stationery");
         match shown {
-            Text(s) => put(r, 2, s),
+            Text(s) => {
+                put(r, 2, s);
+                // Printed too.
+                for x in XS[2] + 20..XS[2] + 20 + 10 * s.chars().count() as u32 {
+                    for y in Y0 + r * RH + 15..Y0 + r * RH + 33 {
+                        img.put_pixel(x, y, Luma([0]));
+                    }
+                }
+            }
             Picture => {
                 for d in 0..5 {
                     for x in 0..8 {
@@ -95,8 +109,21 @@ fn raws(d: &Document) -> Vec<String> {
     d.tables[0].rows.iter().map(|r| r.cells[2].raw.clone()).collect()
 }
 
+/// Open flags, but `pipe_second_missing`: this binary links no number reader, so Fast says it
+/// could not read the layer's dates again (`dates_are_read_again_or_said_not_to_be`).
 fn open(d: &Document) -> Vec<&str> {
-    d.flags.iter().filter(|f| f.is_open()).map(|f| f.reason.as_str()).collect()
+    d.flags.iter().filter(|f| f.is_open() && f.reason != "pipe_second_missing").map(|f| f.reason.as_str()).collect()
+}
+
+/// No total or balance reconciles a date: Fast reads a text layer's dates again, and with no number
+/// reader it says so instead of trusting the layer silently.
+#[test]
+fn dates_are_read_again_or_said_not_to_be() {
+    let d = go(&["1,250.00", "75.50", "300.00", "1,000.00", "20.25", "9.99"].map(Text));
+    let missing: Vec<&model::Flag> = d.flags.iter().filter(|f| f.is_open() && f.reason == "pipe_second_missing").collect();
+    assert_eq!(missing.len(), 1, "{:#?}", d.flags);
+    assert_eq!(missing[0].severity, Severity::Warn);
+    assert!(d.flags.iter().all(|f| f.reason != "pipe_text_unseen"), "the dates show on the page");
 }
 
 /// The reported gap, where it is real: numbers drawn as pictures leave the column with no text, so

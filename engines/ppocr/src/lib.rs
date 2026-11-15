@@ -290,10 +290,69 @@ fn read_v5_text(c: &Crop) -> Read {
     if !has_arabic_script(&read.raw) && V6_SMALL.available() {
         let latin = read_one(&V6_SMALL, Use::Text, Some(c.clone()));
         if !latin.raw.is_empty() {
-            return latin;
+            return latin_spaces(latin, &read.raw);
         }
     }
     read
+}
+
+/// A Latin line as v6 read it, with the spaces v6 dropped and v5-ar kept. v6 reads Latin letters
+/// better but drops spaces ("Date:15/07/2020", "KarimSmith"); v5-ar keeps them, and now and then
+/// adds one after a hyphen or before a mark ("Al- Jubouri", "No. :"). So, when the two read the
+/// same characters and v5-ar alone has a space, that space is put in, except after a hyphen or a
+/// slash and before a closing mark, where v6 is kept. A space between the digits of a number is
+/// not guessed either way ("74 391.94" or "74391.94"): v6's reading stays, in doubt, with v5-ar's
+/// as its alternative. The line's characters are never changed, only its spaces.
+fn latin_spaces(latin: Read, v5: &str) -> Read {
+    let bare = |s: &str| s.chars().filter(|c| *c != ' ').collect::<String>();
+    if v5 == latin.raw || bare(v5) != bare(&latin.raw) {
+        return latin;
+    }
+    // Indices (in the characters without spaces) that a reading puts a space before.
+    let gaps = |s: &str| {
+        let mut out = std::collections::BTreeSet::new();
+        let mut n = 0;
+        for ch in s.chars() {
+            if ch == ' ' {
+                out.insert(n);
+            } else {
+                n += 1;
+            }
+        }
+        out
+    };
+    let chars: Vec<char> = bare(&latin.raw).chars().collect();
+    let (ours, theirs) = (gaps(&latin.raw), gaps(v5));
+    let mut add = std::collections::BTreeSet::new();
+    let mut doubt = false;
+    for &k in theirs.difference(&ours).filter(|k| **k > 0 && **k < chars.len()) {
+        let (a, b) = (chars[k - 1], chars[k]);
+        let in_number = b.is_ascii_digit() && (a.is_ascii_digit() || (matches!(a, '.' | ',') && k >= 2 && chars[k - 2].is_ascii_digit()));
+        if in_number {
+            doubt = true;
+        } else if !matches!(a, '-' | '/') && !matches!(b, ':' | ';' | '.' | ',' | ')') {
+            add.insert(k);
+        }
+    }
+    if add.is_empty() && !doubt {
+        return latin;
+    }
+    let mut raw = String::new();
+    for (i, ch) in chars.iter().enumerate() {
+        if i > 0 && (ours.contains(&i) || add.contains(&i)) {
+            raw.push(' ');
+        }
+        raw.push(*ch);
+    }
+    let mut alts = Vec::new();
+    if !add.is_empty() {
+        alts.push(latin.raw.clone());
+    }
+    if doubt {
+        alts.push(v5.to_string());
+    }
+    alts.extend(latin.alts.iter().cloned());
+    Read { raw, p_min: if doubt { latin.p_min.min(WORD_UNSETTLED) } else { latin.p_min }, alts, ..latin }
 }
 
 /// A digit, or an ASCII letter (v6 reads both; v5-ar is weak on Latin and loses digits in a line).
@@ -457,7 +516,10 @@ const WORD_UNSETTLED: f32 = 0.85;
 /// reads'). A word in doubt is read again alone: the same letters, surely, settle it. A word whose
 /// dots the model hesitated on and that reads differently alone stays unsettled, and the line
 /// says so: which reading is right is not guessed. Spaces beside a lost number and characters it
-/// nearly emitted there are doubt about the number, not about what is kept.
+/// nearly emitted there are doubt about the number, not about what is kept. Characters are where
+/// they were emitted, not moved to their word (`owned_xs`): a late letter outside its word lowers
+/// the confidence, and moving it there settled lines whose other letters both readers misread
+/// (devf: 2 more silent lines, «البيات» for «البيان»).
 fn kept_confidence(c: &Crop, line: &Decoded, px_per_frame: f32, taken: &[(u32, u32)]) -> f32 {
     use rayon::prelude::*;
     let x_of = |frame: usize| (frame as f32 + 0.5) * px_per_frame;
@@ -512,9 +574,10 @@ fn kept_confidence(c: &Crop, line: &Decoded, px_per_frame: f32, taken: &[(u32, u
 /// new; `alts` holds the line with the second reader's digits when the two differ.
 fn splice_spans(c: &Crop, line: &Decoded, px_per_frame: f32) -> Option<Read> {
     let ink_h = ink_height(c);
-    let x_of = |frame: usize| (frame as f32 + 0.5) * px_per_frame;
+    let words = word_spans(c);
+    let x_of = |frame: usize| owner_x((frame as f32 + 0.5) * px_per_frame, &words);
     let mut spans: Vec<Span> = Vec::new();
-    for (x0, x1) in word_spans(c) {
+    for &(x0, x1) in &words {
         let chars: Vec<&DChar> = line.chars.iter().filter(|d| d.ch != ' ' && x_of(d.frame) >= x0 as f32 && x_of(d.frame) < x1 as f32).collect();
         // Letters and digits are at least this wide for their line's height.
         let unread = (chars.len() as u32 * ink_h * 2) < (x1 - x0);
@@ -563,8 +626,55 @@ fn splice_spans(c: &Crop, line: &Decoded, px_per_frame: f32) -> Option<Read> {
         .zip(reads)
         .filter_map(|(s, r)| r.map(|r| SpanText { x0: s.x0, x1: s.x1, part: s.part, doubted: s.doubted, read: count_the_ink(c, s, r) }))
         .collect();
-    let chars: Vec<(f32, char)> = line.chars.iter().map(|d| (x_of(d.frame), d.ch)).collect();
+    let chars = owned_chars(line.chars.iter().map(|d| ((d.frame as f32 + 0.5) * px_per_frame, d.ch)), &words);
     splice(&chars, &read, &|taken| kept_confidence(c, line, px_per_frame, taken))
+}
+
+/// Where a character the line emitted at `x` belongs, given the line's word spans (left to right).
+/// The recogniser emits a character at or after the end of its glyph, up to two frames late: a
+/// word's last letter can come out in the gap after it, or past the right end of the ink (the
+/// line's first letter in Arabic, often the alef of «ال»). Such a character is the word's on its
+/// left (one before the first word is the first word's), so a span read alone takes it with
+/// the rest of the word instead of leaving it to be read twice («ا التاريخ», "Dell l").
+fn owner_x(x: f32, words: &[(u32, u32)]) -> f32 {
+    if words.iter().any(|w| x >= w.0 as f32 && x < w.1 as f32) {
+        return x;
+    }
+    match words.iter().rev().find(|w| w.1 as f32 <= x) {
+        Some(w) => w.1 as f32 - 0.5,
+        None => words.first().map_or(x, |w| w.0 as f32 + 0.5),
+    }
+}
+
+/// The x of each of the line's characters (x as emitted, character; in the order emitted) at the
+/// word it belongs to. A letter goes where `owner_x` puts it, but never before a letter emitted
+/// ahead of it: the splice sorts by x, and a letter moved to a word's edge must not cross its
+/// neighbour there («لاتاريخ» for «التاريخ», "213" for "123"). A space stays where it was emitted
+/// and takes no part in that order: moved to a word's last column it could land before the word's
+/// last letter («حسبا لاتفاق»), and a letter emitted after a space can still be the late last
+/// letter of the word before it.
+fn owned_xs(chars: impl Iterator<Item = (f32, char)>, words: &[(u32, u32)]) -> Vec<f32> {
+    let mut last = f32::MIN;
+    chars
+        .map(|(x, ch)| {
+            if ch == ' ' {
+                return x;
+            }
+            last = last.max(owner_x(x, words));
+            last
+        })
+        .collect()
+}
+
+/// The line's characters with their x from `owned_xs`.
+fn owned_chars(chars: impl Iterator<Item = (f32, char)>, words: &[(u32, u32)]) -> Vec<(f32, char)> {
+    let chars: Vec<(f32, char)> = chars.collect();
+    owned_xs(chars.iter().copied(), words).into_iter().zip(chars).map(|(x, (_, ch))| (x, ch)).collect()
+}
+
+/// Only marks: no letter and no digit ("...", "-", ":").
+fn marks_only(s: &str) -> bool {
+    !s.is_empty() && !s.chars().any(char::is_alphanumeric)
 }
 
 /// A span read alone, to be put in the line.
@@ -588,20 +698,39 @@ struct SpanText {
 ///   the line read Arabic letters in a span and the read alone has none ("2024/ح/3092" read alone
 ///   as "2024/2/3092" by both readers). When the read alone differs, which one is printed is not
 ///   guessed: the line is in doubt and the read alone is its alternative.
+/// - A span where the line read only marks ("...") and the read alone has no letter or digit
+///   either: when the two differ, the one with more marks is shown (a reader drops a repeated
+///   point more easily than it makes one up), and the line is in doubt.
 /// - Other spans replace what the line read there, with a space on each side.
+///
+/// Letters in `chars` are at the word they belong to (`owned_chars`): one emitted late stays with its word.
 fn splice(chars: &[(f32, char)], spans: &[SpanText], p_kept: &dyn Fn(&[(u32, u32)]) -> f32) -> Option<Read> {
     let in_span = |x: f32, s: &SpanText| x >= s.x0 as f32 && x < s.x1 as f32;
     let line_text = |s: &SpanText| chars.iter().filter(|(x, ch)| *ch != ' ' && in_span(*x, s)).map(|(_, ch)| *ch).collect::<String>();
     let mut replaced: Vec<&SpanText> = Vec::new();
     let mut unsettled: Vec<&SpanText> = Vec::new();
+    // Marks read one way by the line and another alone: whichever is put in, the line is in doubt.
+    let mut marks_differ = false;
     for s in spans {
         let there = line_text(s);
+        let alone: String = s.read.0.chars().filter(|c| *c != ' ').collect();
         if s.part {
             if there.is_empty() {
                 replaced.push(s);
             }
+        } else if marks_only(&there) && !alone.chars().any(char::is_alphanumeric) {
+            // A reader loses a point more easily than it makes one up (repeated marks need a
+            // blank frame between them): the reading with more of them is shown, in doubt.
+            if alone != there {
+                marks_differ = true;
+                if alone.chars().count() > there.chars().count() {
+                    replaced.push(s);
+                } else {
+                    unsettled.push(s);
+                }
+            }
         } else if has_arabic_letter(&there) && (!s.doubted || !has_arabic_letter(&s.read.0)) {
-            if s.read.0.chars().filter(|c| *c != ' ').collect::<String>() != there {
+            if alone != there {
                 unsettled.push(s);
             }
         } else {
@@ -625,7 +754,7 @@ fn splice(chars: &[(f32, char)], spans: &[SpanText], p_kept: &dyn Fn(&[(u32, u32
     };
     let taken: Vec<(u32, u32)> = replaced.iter().map(|s| (s.x0, s.x1)).collect();
     let mut p_min = replaced.iter().map(|s| s.read.1).fold(p_kept(&taken), f32::min);
-    if !unsettled.is_empty() {
+    if !unsettled.is_empty() || marks_differ {
         p_min = p_min.min(WORD_UNSETTLED);
     }
     let second = if !unsettled.is_empty() || replaced.iter().any(|s| s.read.2.is_some()) { vec![bidi::ocr_logical(&compose(true)).text] } else { vec![] };
@@ -885,6 +1014,143 @@ mod tests {
         let r = splice(&line, &[span(0, 40, false, true, "2026", 0.96, Some("2028"))], &|_| 0.99).unwrap();
         assert_eq!((r.raw.as_str(), r.p_min), ("تاريخ 2026", 0.96));
         assert_eq!(r.alts, vec!["تاريخ 2028".to_string()]);
+    }
+
+    /// `line_at` with each character moved to the word it belongs to (`owner_x`).
+    fn owned(visual: &str, words: &[(u32, u32)]) -> Vec<(f32, char)> {
+        owned_chars(line_at(visual).into_iter(), words)
+    }
+
+    #[test]
+    fn a_late_character_belongs_to_the_word_on_its_left() {
+        let words = [(10, 60), (80, 150)];
+        // Inside a word: where it was emitted.
+        assert_eq!(owner_x(30.0, &words), 30.0);
+        // In the gap after a word, or past the right end of the ink: that word's last column.
+        assert_eq!(owner_x(70.0, &words), 59.5);
+        assert_eq!(owner_x(165.0, &words), 149.5);
+        // Before the first word: the first word's.
+        assert_eq!(owner_x(4.0, &words), 10.5);
+        assert_eq!(owner_x(4.0, &[]), 4.0);
+    }
+
+    #[test]
+    fn a_span_read_alone_takes_its_late_letters_with_it() {
+        // O3b class 1: «التاريخ: 22/03/2021» drawn in 170 px, one word span; the line's alef of ال
+        // comes out at x = 185, past the ink. Read alone, the span replaces the whole word: the
+        // alef must not stay as well («ا التاريخ»).
+        let visual = "22/03/2021 :خيراتلا";
+        let whole = || span(0, 170, false, true, visual, 0.99, None);
+        let late = line_at(visual);
+        assert_eq!(splice(&late, &[whole()], &|_| 0.99).unwrap().raw, "ال التاريخ: 22/03/2021", "the slip as it was");
+        let r = splice(&owned(visual, &[(0, 170)]), &[whole()], &|_| 0.99).unwrap();
+        assert_eq!((r.raw.as_str(), r.p_min), ("التاريخ: 22/03/2021", 0.99));
+        // "Dell Wi-Fi": the last "l" of "Dell" comes out in the gap before "Wi-Fi".
+        let words = [(0, 30), (50, 100)];
+        let spans = || [span(0, 30, false, true, "Dell", 0.99, None), span(50, 100, false, true, "Wi-Fi", 0.99, None)];
+        assert_eq!(splice(&line_at("Dell Wi-Fi"), &spans(), &|_| 0.99).unwrap().raw, "Dell l Wi-Fi", "the slip as it was");
+        assert_eq!(splice(&owned("Dell Wi-Fi", &words), &spans(), &|_| 0.99).unwrap().raw, "Dell Wi-Fi");
+    }
+
+    #[test]
+    fn a_space_stays_between_the_words_it_parts() {
+        // «03/09/2026 حسب الاتفاق» (quick gate): the alef of ال is the left word's last letter, just
+        // inside its ink; the space after it was emitted in the gap. Moved to the word's last column
+        // the space came before the alef: «حسبا لاتفاق», read silently. Letters move, spaces stay.
+        let words = [(0, 40), (50, 120), (130, 160)];
+        let mut line: Vec<(f32, char)> = "2026".chars().enumerate().map(|(i, ch)| (5.0 + 10.0 * i as f32, ch)).collect();
+        line.push((45.0, ' '));
+        line.extend("قافتال".chars().enumerate().map(|(i, ch)| (55.0 + 10.0 * i as f32, ch)));
+        line.extend([(119.6, 'ا'), (125.0, ' ')]);
+        line.extend("بسح".chars().enumerate().map(|(i, ch)| (135.0 + 10.0 * i as f32, ch)));
+        let spans = [span(0, 40, false, true, "2026", 0.99, None)];
+        let all_moved: Vec<(f32, char)> = line.iter().map(|&(x, ch)| (owner_x(x, &words), ch)).collect();
+        assert_eq!(splice(&all_moved, &spans, &|_| 0.99).unwrap().raw, "حسبا لاتفاق 2026", "the slip as it was");
+        assert_eq!(splice(&owned_chars(line.into_iter(), &words), &spans, &|_| 0.99).unwrap().raw, "حسب الاتفاق 2026");
+    }
+
+    #[test]
+    fn a_moved_letter_never_crosses_its_neighbour() {
+        // Council finding on 979ae35: «التاريخ» drawn in 70 px; the line's lam at x = 69.7, just
+        // inside the ink, and the late alef at 76, past it. Moved to the word's last column (69.5)
+        // alone, the alef sorted before the lam: «لاتاريخ».
+        let words = [(0, 70)];
+        let mut line: Vec<(f32, char)> = "خيرات".chars().enumerate().map(|(i, ch)| (5.0 + 12.0 * i as f32, ch)).collect();
+        line.extend([(69.7, 'ل'), (76.0, 'ا')]);
+        let whole = [span(0, 70, false, true, "خيراتلا", 0.99, None)];
+        // The span read alone takes the alef with the rest: one alef, in its place.
+        let xs: Vec<f32> = owned_chars(line.iter().copied(), &words).iter().map(|c| c.0).collect();
+        assert!(xs.windows(2).all(|w| w[0] <= w[1]), "{xs:?}");
+        let digits = || [span(80, 100, false, true, "12", 0.99, None)];
+        let mut with_number = line.clone();
+        with_number.extend([(78.0, ' '), (85.0, '1'), (95.0, '2')]);
+        let moved_alone: Vec<(f32, char)> = with_number.iter().map(|&(x, ch)| (if ch == ' ' { x } else { owner_x(x, &[(0, 70), (80, 100)]) }, ch)).collect();
+        assert_eq!(splice(&moved_alone, &digits(), &|_| 0.99).unwrap().raw, "12 لاتاريخ", "the slip as it was");
+        let r = splice(&owned_chars(with_number.into_iter(), &[(0, 70), (80, 100)]), &digits(), &|_| 0.99).unwrap();
+        assert_eq!(r.raw, "12 التاريخ");
+        assert_eq!(splice(&owned_chars(line.into_iter(), &words), &whole, &|_| 0.99).unwrap().raw, "التاريخ");
+        // Before the first word: "1" at x = 2 goes to the word's first column (10.5), and "2",
+        // emitted after it at 10.2 inside the word, stays after it: "123", never "213".
+        let words = [(10, 60)];
+        let line = vec![(2.0, '1'), (10.2, '2'), (30.0, '3')];
+        let r = splice(&owned_chars(line.into_iter(), &words), &[span(10, 60, false, true, "123", 0.99, None)], &|_| 0.99);
+        assert!(r.as_ref().is_none_or(|r| r.raw == "123"), "{r:?}");
+        let xs: Vec<f32> = owned_chars([(2.0, '1'), (10.2, '2'), (30.0, '3')].into_iter(), &words).iter().map(|c| c.0).collect();
+        assert_eq!(xs, vec![10.5, 10.5, 30.0]);
+        let text: String = {
+            let mut v = owned_chars([(2.0, '1'), (10.2, '2'), (30.0, '3')].into_iter(), &words);
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            v.into_iter().map(|c| c.1).collect()
+        };
+        assert_eq!(text, "123");
+    }
+
+    #[test]
+    fn marks_the_line_read_are_kept_and_another_reading_is_doubt() {
+        // «بعد التحية ...»: the dots read alone as "..": the line's three stay, in doubt.
+        let line = line_at("... ةيحتلا دعب");
+        let r = splice(&line, &[span(0, 30, false, true, "..", 0.99, None)], &|_| 0.99).unwrap();
+        assert_eq!(r.raw, "بعد التحية ...");
+        assert!(r.p_min < 0.9 && r.alts == vec!["بعد التحية ..".to_string()], "{r:?}");
+        // The same marks read alone: nothing to say.
+        assert!(splice(&line, &[span(0, 30, false, true, "...", 0.99, None)], &|_| 0.99).is_none());
+        // The line lost a point the read alone has: the read alone, in doubt.
+        let r = splice(&line_at(".. ةيحتلا دعب"), &[span(0, 20, false, true, "...", 0.99, None)], &|_| 0.99).unwrap();
+        assert!(r.raw == "بعد التحية ..." && r.p_min < 0.9, "{r:?}");
+        // Digits read alone where the line read only marks: the read alone is put in, as before.
+        let r = splice(&line_at("-- ةيحتلا"), &[span(0, 20, false, true, "12", 0.95, None)], &|_| 0.99).unwrap();
+        assert_eq!(r.raw, "التحية 12");
+    }
+
+    fn latin(raw: &str, p: f32) -> Read {
+        Read { reader: V6_SMALL.tag.into(), raw: raw.into(), p_min: p, alts: vec![] }
+    }
+
+    #[test]
+    fn a_latin_line_keeps_the_spaces_v6_dropped() {
+        // O3b class 3: v6 drops a space v5-ar kept.
+        let r = latin_spaces(latin("Date:15/07/2020", 0.99), "Date: 15/07/2020");
+        assert_eq!((r.raw.as_str(), r.p_min, r.reader.as_str()), ("Date: 15/07/2020", 0.99, V6_SMALL.tag));
+        assert_eq!(r.alts, vec!["Date:15/07/2020".to_string()]);
+        assert_eq!(latin_spaces(latin("KarimSmith", 0.99), "Karim Smith").raw, "Karim Smith");
+        assert_eq!(latin_spaces(latin("No.8512", 0.99), "No. 8512").raw, "No. 8512");
+        assert_eq!(latin_spaces(latin("KWD4.670", 0.99), "KWD 4.670").raw, "KWD 4.670");
+        // v6's own spaces stay where v5-ar has none.
+        assert_eq!(latin_spaces(latin("CC: SarahTaylor", 0.99), "CC:Sarah Taylor").raw, "CC: Sarah Taylor");
+        // v5-ar's space after a hyphen or before a closing mark: v6 stays, as sure as it was.
+        let r = latin_spaces(latin("To: Michael Al-Jubouri", 0.97), "To: Michael Al- Jubouri");
+        assert_eq!((r.raw.as_str(), r.p_min), ("To: Michael Al-Jubouri", 0.97));
+        assert_eq!(latin_spaces(latin("Invoice No.: No. 1503", 0.97), "Invoice No. : No. 1503").raw, "Invoice No.: No. 1503");
+        // A space inside a number is not guessed: v6's digits, in doubt, v5-ar's spacing beside them.
+        for (v6, v5) in [("74391.94", "74 391.94"), ("1.250", "1. 250"), ("TRX35861210", "TRX358612 10")] {
+            let r = latin_spaces(latin(v6, 0.99), v5);
+            assert!(r.raw == v6 && r.p_min < 0.9 && r.alts == vec![v5.to_string()], "{r:?}");
+        }
+        // Other characters differ: v6's reading, unchanged (its letters are the better ones).
+        let r = latin_spaces(latin("Invoice No.", 0.95), "lnvoice No .");
+        assert_eq!((r.raw.as_str(), r.p_min), ("Invoice No.", 0.95));
+        // The same spacing: unchanged.
+        assert_eq!(latin_spaces(latin("Karim Smith", 0.99), "Karim Smith").p_min, 0.99);
     }
 
     #[test]
