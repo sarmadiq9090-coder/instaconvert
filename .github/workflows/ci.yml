@@ -190,10 +190,12 @@ jobs:
         shell: pwsh
         run: ./packaging/portable/make.ps1 -Pdfium "${{ runner.temp }}/pdfium" -Out dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # an inspection copy only: a full artifact quota must not fail the checks
+        continue-on-error: true
         with:
           name: instaconvert-portable-ci
           path: dist/*.zip
-          retention-days: 7
+          retention-days: 3
 
   # The Store package: Store build (no updater) + Explorer menu DLL + the readers, packed, test-signed,
   # installed, --selftest inside the package, upgraded over itself (data kept), removed.
@@ -249,10 +251,12 @@ jobs:
           }
           ./packaging/msix/test-install.ps1 -Package $first -Upgrade $next -Name $env:MSIX_name -Publisher $env:MSIX_publisher -Dependency $dep
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # an inspection copy only: a full artifact quota must not fail the checks
+        continue-on-error: true
         with:
           name: instaconvert-msix-ci
           path: msix-out0/
-          retention-days: 7
+          retention-days: 3
 
   # Screenshots (ar/en x light/dark) from --serve with a temporary data folder and
   # synthetic data only. packaging/screenshots/shoot.mjs is the hook: the UI module
@@ -280,10 +284,12 @@ jobs:
           npx playwright install --with-deps chromium
           node shoot.mjs "$(grep -o 'token=[0-9a-f]*' ../../serve.log | cut -d= -f2)" ../../shots "$(grep -o '?k=[0-9a-f]*' ../../serve.log | cut -d= -f2)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # an inspection copy only: a full artifact quota must not fail the checks
+        continue-on-error: true
         with:
           name: screenshots
           path: shots/
-          retention-days: 14
+          retention-days: 3
 
   # Held-out accuracy gate (ENGINEERING §7.4): synthetic scanned pages with held-out fonts,
   # through the real pipeline and checks. Fails on any silent numeric error, any accuracy
@@ -316,8 +322,10 @@ jobs:
         env:
           INSTACONVERT_MODELS_DIR: ${{ runner.temp }}/models
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # an inspection copy only: a full artifact quota must not fail the checks
+        continue-on-error: true
         if: always()
         with:
           name: accuracy-quick
           path: target/bench/accuracy-quick.json
-          retention-days: 30
+          retention-days: 3
