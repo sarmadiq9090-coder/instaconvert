@@ -276,6 +276,11 @@ pub(crate) fn apply_from(doc: &mut Document, pixels: &mut dyn PagePixels, audit:
                 if c.reads.len() < 2 || c.value.is_none() || c.reads[0].raw != c.reads[1].raw || c.raw.trim().is_empty() {
                     continue;
                 }
+                // Fast reads some text-layer money again; a layer has no disagreement to answer,
+                // so its cells teach nothing there (high accuracy still audits them).
+                if !audit && c.reads[0].reader == "text-layer" {
+                    continue;
+                }
                 teachers.entry(cr.page).or_default().push(Teacher { key, bbox: cr.bbox, raw: &c.raw });
             }
         }
