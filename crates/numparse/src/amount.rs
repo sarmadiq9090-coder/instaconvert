@@ -479,4 +479,24 @@ mod sep_tests {
         assert_eq!(separator_use("845000 Dr."), SepUse::Silent);
         assert_eq!(separator_use("1.234.567 د.ع"), SepUse::European);
     }
+
+    /// Indic hard pairs (D-063): «٬» always groups and «٫» is always the decimal mark, whatever
+    /// the currency; only USD's 2 decimals make «١٫٢٣٤» odd. Which one was printed is the
+    /// `sep_hard_pair` check's question, never the parser's.
+    #[test]
+    fn indic_hard_pairs_by_currency() {
+        for cur in ["IQD", "USD", "KWD"] {
+            let rules = CurrencyRules::for_code(Some(cur));
+            let g = parse_amount("١٬٢٣٤", rules).unwrap();
+            assert_eq!((g.money, g.script, g.issues), (Money::new(1234, 0), DigitScript::ArabicIndic, vec![]), "{cur}");
+            let d = parse_amount("١٫٢٣٤", rules).unwrap();
+            let want: Vec<Issue> = if cur == "USD" { vec![Issue::TooManyDecimals] } else { vec![] };
+            assert_eq!((d.money, d.script, d.issues), (Money::new(1234, 3), DigitScript::ArabicIndic, want), "{cur}");
+            assert!(!g.money.same_value(d.money));
+            // Neither is a Western "1,234" / "1.234" question.
+            assert_eq!((separator_use("١٬٢٣٤"), separator_use("١٫٢٣٤")), (SepUse::Silent, SepUse::Silent));
+        }
+        // One more digit before «٬» is bad grouping, so «١٢٣٤٫٥٦٧» has one reading only.
+        assert!(parse_amount("١٢٣٤٬٥٦٧", CurrencyRules::for_code(Some("KWD"))).unwrap().issues.contains(&Issue::BadGrouping));
+    }
 }

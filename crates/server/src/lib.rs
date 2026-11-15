@@ -7,7 +7,7 @@ pub mod state;
 
 pub use state::{AppState, Settings};
 
-pub use routes::docs::{JobGuard, distrust_worker_answer, run_conversion};
+pub use routes::docs::{JobGuard, ONE_BY_ONE, accept_all_split, distrust_worker_answer, run_conversion};
 
 /// A new conversion job (exposed for tests).
 pub fn routes_job_guard(st: &AppState) -> JobGuard {

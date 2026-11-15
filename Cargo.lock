@@ -500,6 +500,7 @@ dependencies = [
 name = "check-separators"
 version = "0.1.0"
 dependencies = [
+ "check-agreement",
  "check-common",
  "linkme",
  "model",
@@ -2819,6 +2820,7 @@ dependencies = [
  "check-no-table",
  "check-numbers",
  "check-outliers",
+ "check-separators",
  "check-serials",
  "check-subtotals",
  "check-text-spans",
@@ -3301,6 +3303,7 @@ dependencies = [
  "check-agreement",
  "check-numbers",
  "check-online",
+ "check-separators",
  "check-templates",
  "engine-azure",
  "engine-chat-handoff",

@@ -1232,9 +1232,20 @@ async function editDocTarget() {
 async function acceptAll() {
   const fl = currentFlag();
   if (!fl || !fl.suggestion) return;
-  const same = doc.flags.filter((f) => isOpen(f) && f.check === fl.check && f.reason === fl.reason && f.suggestion);
+  // The server decides which suggestions accept-all may take: a separator reading that the same
+  // font can swap across the document, or a column whose suggestions go both ways, is held for
+  // review one by one. Ask it first, so the count shown is what it will do.
+  let plan;
+  try {
+    plan = await api.post(`/docs/${id}/accept-all`, { check: fl.check, reason: fl.reason, dry_run: true });
+  } catch (e) { toast(e.message, true); return; }
+  const take = new Set((plan.accepted || []).map(String));
+  const held = (plan.held || []).length;
+  const same = doc.flags.filter((f) => take.has(String(f.id)));
+  if (!same.length) { toast(t("rv_accept_all_none", { k: n(held) })); return; }
   const ok = await modal((box, close) => {
     box.append(h("h2", {}, t("rv_accept_all_q", { n: n(same.length), rule: why(fl) })),
+      held ? h("p", {}, t("rv_accept_all_held", { k: n(held) })) : "",
       h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, t("common_cancel")), h("button", { class: "btn ok", autofocus: true, onclick: () => close(true) }, t("rv_accept"))));
   });
   if (!ok) return;

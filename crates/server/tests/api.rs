@@ -1,6 +1,9 @@
 //! API routes added by the platform module: user-edit, streaming convert,
 //! jobs, inbox, info, update (Store/no-key behaviour). In-process (no worker).
 
+// Linked for its registrations: `sep_hard_pair` as the app runs it.
+extern crate check_separators;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -200,6 +203,86 @@ async fn accept_all_reports_what_was_really_accepted() {
     assert_eq!(v["accepted"], json!(["g1"]), "{v}");
     assert_eq!(v["skipped"][0]["id"], "b1");
     assert_eq!(v["skipped"][0]["reason"], "no suggestion");
+}
+
+/// A flag with a typed suggestion on `t0/<row>/<col>`.
+fn suggestion(id: &str, reason: &str, cell: String, text: &str, minor: &str, scale: u8) -> model::Flag {
+    let mut f = model::Flag::new(if reason.starts_with("sep_hard") { "sep_hard_pair" } else { "numbers" }, reason);
+    f.id = id.into();
+    f.cell = Some(cell);
+    f.suggestion = Some(text.into());
+    f.args.insert("suggestion_minor".into(), minor.into());
+    f.args.insert("suggestion_scale".into(), scale.to_string());
+    f.warn()
+}
+
+/// Accept-all never takes a separator reading the same font can swap across the document
+/// (`sep_hard_pair`, `sep_*_ask`): one Ctrl+Shift+Enter would make a whole-dinar statement 1000×
+/// too small. Those stay open and unchanged; a dry run (the UI's count) reports the same.
+#[tokio::test]
+async fn accept_all_holds_separator_readings() {
+    let st = state("acceptall-hard-pair");
+    // Whole dinars, every one a hard pair, no total: `sep_hard_pair` on each, as the app links it.
+    let t = model::build::table("t0", model::Shape::NoTotal, &[("amount", Role::Amount)], &[&["١٢٬٥٠٠"], &["٧٬٢٥٠"], &["٣٬١٠٧"]]);
+    let mut d = model::build::doc(vec![t]);
+    pipeline::revalidate(&mut d);
+    let ids: Vec<String> = d.flags.iter().filter(|f| f.reason == "sep_hard_pair" && f.is_open() && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
+    assert_eq!(ids.len(), 3, "{:?}", d.flags);
+    let before = d.tables.clone();
+    let id = "doc-hard-pair".to_string();
+    st.docs.lock().await.insert(id.clone(), Arc::new(tokio::sync::RwLock::new(server::state::Entry::new(d, vec![]))));
+    let url = format!("/api/app/docs/{id}/accept-all");
+    let rule = json!({ "check": "sep_hard_pair", "reason": "sep_hard_pair" });
+    let (s, v) = call(&st, "POST", &url, Some(json!({ "check": "sep_hard_pair", "reason": "sep_hard_pair", "dry_run": true }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((v["accepted"].clone(), v["held"].clone()), (json!([]), json!(ids)), "{v}");
+    let (s, v) = call(&st, "POST", &url, Some(rule)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((v["accepted"].clone(), v["held"].clone()), (json!([]), json!(ids)), "{v}");
+    let docs = st.docs.lock().await;
+    let e = docs.get(&id).unwrap().read().await;
+    assert_eq!(e.doc.tables, before, "no value changed");
+    for i in &ids {
+        assert!(e.doc.flags.iter().any(|f| &f.id == i && f.is_open() && f.reason == "sep_hard_pair"), "{i} open: {:?}", e.doc.flags);
+    }
+    for reason in ["sep_hard_pair", "sep_group_for_decimal_ask", "sep_decimal_for_group_ask"] {
+        assert!(server::ONE_BY_ONE.contains(&reason), "{reason}");
+    }
+}
+
+/// A rule whose suggestions go both ways in one column (some raise the value, some lower it):
+/// that column is held; a column where they go one way is accepted.
+#[tokio::test]
+async fn accept_all_holds_a_column_whose_suggestions_go_both_ways() {
+    let st = state("acceptall-two-way");
+    let t = model::build::table(
+        "t0",
+        model::Shape::NoTotal,
+        &[("amount", Role::Amount), ("tax", Role::Tax)],
+        &[&["12500", "10.00"], &["7250", "20.00"], &["3107", "5.00"]],
+    );
+    let mut d = model::build::doc(vec![t]);
+    let rows: Vec<String> = d.tables[0].rows.iter().map(|r| r.id.clone()).collect();
+    let at = |r: usize, c: &str| format!("t0/{}/{c}", rows[r]);
+    d.flags.push(suggestion("up", "num_test", at(0, "tax"), "11.00", "1100", 2));
+    d.flags.push(suggestion("down", "num_test", at(1, "tax"), "2.00", "200", 2));
+    d.flags.push(suggestion("one", "num_test", at(2, "amount"), "3108", "3108", 0));
+    let before = d.tables.clone();
+    let id = "doc-two-way".to_string();
+    st.docs.lock().await.insert(id.clone(), Arc::new(tokio::sync::RwLock::new(server::state::Entry::new(d, vec![]))));
+    let url = format!("/api/app/docs/{id}/accept-all");
+    let (_, v) = call(&st, "POST", &url, Some(json!({ "check": "numbers", "reason": "num_test", "dry_run": true }))).await;
+    assert_eq!((v["accepted"].clone(), v["held"].clone()), (json!(["one"]), json!(["up", "down"])), "{v}");
+    let (s, v) = call(&st, "POST", &url, Some(json!({ "check": "numbers", "reason": "num_test" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((v["accepted"].clone(), v["held"].clone()), (json!(["one"]), json!(["up", "down"])), "{v}");
+    let docs = st.docs.lock().await;
+    let after = &docs.get(&id).unwrap().read().await.doc.tables;
+    let cell = |x: &Vec<model::Table>, r: usize, c: &str| x[0].rows[r].cell(c).unwrap().effective().cloned();
+    for (r, c) in [(0, "tax"), (1, "tax"), (0, "amount"), (1, "amount"), (2, "tax")] {
+        assert_eq!(cell(after, r, c), cell(&before, r, c), "{r} {c} unchanged");
+    }
+    assert_ne!(cell(after, 2, "amount"), cell(&before, 2, "amount"), "the one-way suggestion was accepted");
 }
 
 #[test]

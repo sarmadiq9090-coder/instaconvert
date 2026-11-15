@@ -35,6 +35,7 @@ check-duplicates = { path = "../../checks/duplicates" }
 check-total-row = { path = "../../checks/total-row" }
 check-no-table = { path = "../../checks/no-table" }
 ooxml.workspace = true
+check-separators = { path = "../../checks/separators" }
 engine-ppocr = { path = "../../engines/ppocr" }
 serde_json.workspace = true
 
