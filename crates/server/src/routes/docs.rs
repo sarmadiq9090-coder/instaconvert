@@ -480,17 +480,61 @@ async fn decide(State(st): State<AppState>, Path(id): Path<String>, Json(r): Jso
 struct AcceptAll {
     check: String,
     reason: String,
+    /// Only say which flags would be accepted and which are held (the UI's count): `{accepted,
+    /// held}`, nothing changed.
+    #[serde(default)]
+    dry_run: bool,
 }
 
-/// Ctrl+Shift+Enter: accept every open suggestion of one rule (the UI confirms the count first).
-/// Answers `{accepted: [flag ids], skipped: [{id, reason}], doc}`: only flags that were
-/// really accepted are counted.
+/// Reasons accept-all never accepts: an Arabic-Indic separator reading that the same font can
+/// swap across a whole document («١٬٢٣٤» or «١٫٢٣٤», ×1000 either way). Each is decided one by one.
+pub const ONE_BY_ONE: &[&str] = &["sep_hard_pair", "sep_group_for_decimal_ask", "sep_decimal_for_group_ask"];
+
+/// The open suggestions of one rule that accept-all may accept, and those it holds for review one
+/// by one: every flag of a [`ONE_BY_ONE`] reason, and every flag in a column where the rule's
+/// suggestions go both ways (some raise the value, some lower it).
+pub fn accept_all_split(doc: &Document, check: &str, reason: &str) -> (Vec<String>, Vec<String>) {
+    let cands: Vec<&model::Flag> = doc.flags.iter().filter(|f| f.is_open() && f.check == check && f.reason == reason && f.suggestion.is_some()).collect();
+    if ONE_BY_ONE.contains(&reason) {
+        return (Vec::new(), cands.iter().map(|f| f.id.clone()).collect());
+    }
+    // (table/column, the suggestion is above the value in effect) of a money suggestion.
+    let way = |f: &model::Flag| -> Option<(String, bool)> {
+        let c = f.cell_ref()?;
+        let cell = doc.tables.iter().find(|t| t.id == c.table)?.rows.iter().find(|r| r.id == c.row)?.cell(&c.col)?;
+        let now = cell.effective()?.money()?;
+        let to = model::Money::from_parts(f.args.get("suggestion_minor")?, f.args.get("suggestion_scale")?.parse().ok()?).ok()?;
+        let d = to.checked_sub(now).ok()?;
+        (!d.is_zero()).then(|| (format!("{}/{}", c.table, c.col), d.minor > 0))
+    };
+    let mut ways: std::collections::HashMap<String, (bool, bool)> = std::collections::HashMap::new();
+    for f in &cands {
+        if let Some((k, up)) = way(f) {
+            let w = ways.entry(k).or_default();
+            if up { w.0 = true } else { w.1 = true }
+        }
+    }
+    let (mut take, mut held) = (Vec::new(), Vec::new());
+    for f in cands {
+        let both = way(f).is_some_and(|(k, _)| ways.get(&k).is_some_and(|w| w.0 && w.1));
+        if both { held.push(f.id.clone()) } else { take.push(f.id.clone()) }
+    }
+    (take, held)
+}
+
+/// Ctrl+Shift+Enter: accept every open suggestion of one rule (the UI confirms the count first),
+/// except those [`accept_all_split`] holds for review one by one, which stay open and unchanged.
+/// Answers `{accepted: [flag ids], skipped: [{id, reason}], held: [flag ids], doc}`: only flags
+/// that were really accepted are counted. With `dry_run`, `{accepted, held}` only.
 async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r): Json<AcceptAll>) -> Response {
     let Some(e) = entry(&st, &id).await else { return err(StatusCode::NOT_FOUND, "no such document") };
+    if r.dry_run {
+        let (take, held) = accept_all_split(&e.read().await.doc, &r.check, &r.reason);
+        return Json(json!({ "accepted": take, "held": held })).into_response();
+    }
     let ticket = st.improve_ticket().await;
     let res = on_blocking(e, move |e| {
-        let ids: Vec<String> =
-            e.doc.flags.iter().filter(|f| f.is_open() && f.check == r.check && f.reason == r.reason && f.suggestion.is_some()).map(|f| f.id.clone()).collect();
+        let (ids, held) = accept_all_split(&e.doc, &r.check, &r.reason);
         let mut accepted = Vec::new();
         let mut skipped = Vec::new();
         for id in ids {
@@ -501,7 +545,7 @@ async fn accept_all(State(st): State<AppState>, Path(id): Path<String>, Json(r):
         }
         recheck(&mut e.doc);
         let stats = if ticket.is_some() { platform::improve::derive(&e.doc, &accepted) } else { Vec::new() };
-        (json!({ "accepted": accepted, "skipped": skipped, "doc": e.doc }), stats)
+        (json!({ "accepted": accepted, "skipped": skipped, "held": held, "doc": e.doc }), stats)
     });
     match res.await {
         Ok((v, stats)) => {

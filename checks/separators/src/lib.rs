@@ -7,11 +7,19 @@
 //! - `sep_group_for_decimal`: a group mark then exactly 3 digits in a column of 3-decimal amounts
 //!   (IQD fils, KWD, BHD…), with no decimal mark of its own.
 //! - `sep_decimal_for_group`: the reverse, in a column that groups and has no decimals.
+//! - `sep_group_for_decimal_ask` / `sep_decimal_for_group_ask`: the same, worded as a question,
+//!   when the column's evidence for it is only other Arabic-Indic hard pairs, whose marks the same
+//!   font can swap alike (see [`hard_pair`]).
 //! - `sep_dot_as_zero`: a '0' where the column's decimal mark would be, and the value with a
 //!   point there fits the other amounts of the same row type better.
 //! - `sep_missing_decimal`: no decimal mark, about ×10/×100/×1000 the same row type's median.
 //! - `sep_total_*` / `sep_balance_*`: the printed total or the running balance is off by exactly
 //!   what one cell's separator misread would make (×10, ×100, ×1000, a moved point, '.' read '0').
+//! - `sep_hard_pair` (D-063, its own check [`hard_pair::SepHardPair`], id `sep_hard_pair`): an
+//!   Arabic-Indic amount with one «٬» or «٫» before exactly 3 digits («١٬٢٣٤» or «١٫٢٣٤») reads
+//!   both ways, and the readers can swap the two marks alike. When neither the column, the
+//!   printed total nor the running balance settles the mark, it is a warning with the other
+//!   reading as the suggestion.
 //!
 //! Glyph geometry (a '0' much narrower than the other digits) is not used: the document has no
 //! per-character boxes (`Read` keeps the text, `Page::words` keeps word boxes only).
@@ -37,6 +45,16 @@ static REASONS: &[Reason] = &[
         key: "sep_decimal_for_group",
         ar: "«{raw}» قُرئ {read} بفاصلة عشرية، لكن مبالغ هذا العمود بلا كسور وبفواصل آلاف: الأرجح أنها فاصلة آلاف ({alt})",
         en: "“{raw}” was read as {read} with a decimal mark, but this column's amounts have no decimals and use thousands separators: it is probably a thousands separator ({alt})",
+    },
+    Reason {
+        key: "sep_group_for_decimal_ask",
+        ar: "«{raw}» قُرئ {read} بفاصلة آلاف، ومبالغ هذا العمود بثلاث مراتب عشرية، لكن فواصلها قد تكون قُرئت خطأً هي أيضًا: هل هي فاصلة عشرية ({alt})؟",
+        en: "“{raw}” was read as {read} with a thousands separator, and this column's amounts have 3 decimals, but their marks may be misread too: is it the decimal mark ({alt})?",
+    },
+    Reason {
+        key: "sep_decimal_for_group_ask",
+        ar: "«{raw}» قُرئ {read} بفاصلة عشرية، ومبالغ هذا العمود بلا كسور وبفواصل آلاف، لكن فواصلها قد تكون قُرئت خطأً هي أيضًا: هل هي فاصلة آلاف ({alt})؟",
+        en: "“{raw}” was read as {read} with a decimal mark, and this column's amounts have no decimals and use thousands separators, but their marks may be misread too: is it a thousands separator ({alt})?",
     },
     Reason {
         key: "sep_dot_as_zero",
@@ -217,9 +235,9 @@ fn peers(es: &[Entry<'_>], me: usize, d: u8, whole_min: usize, spread: Option<f6
     }
 }
 
-fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
-    let es: Vec<Entry<'_>> = t
-        .rows
+/// The column's data cells that read as well-formed amounts.
+fn entries<'a>(t: &'a Table, col: &Column) -> Vec<Entry<'a>> {
+    t.rows
         .iter()
         .filter(|r| r.kind == RowKind::Data)
         .filter_map(|r| {
@@ -230,7 +248,11 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
             }
             Some(Entry { row: r, cell, raw, form: read(raw, col.role)?, kind: row_type(t, r) })
         })
-        .collect();
+        .collect()
+}
+
+fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
+    let es = entries(t, col);
     if es.len() < 3 || es.iter().any(|e| separator_use(e.raw) == SepUse::European) {
         return; // a European column is the numbers check's question
     }
@@ -261,6 +283,9 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
     let scales: Vec<u8> = es.iter().map(|e| e.form.money.scale).collect();
     let three = CurrencyRules { decimals: 3 }.minor_in_use(&scales) || (cur_decimals == Some(3) && !whole && n_d >= 1 && d == 3);
     let grouped = es.iter().filter(|e| e.form.money.scale == 0 && e.form.group.is_some()).count();
+    // "Probably" for an Arabic-Indic cell only when evidence that is not a hard pair itself says
+    // that mark («٫» when `decimal`); else the flag asks.
+    let sure = |i: usize, decimal: bool| es[i].form.script == DigitScript::Western || hard_pair::column_settles(&es, i, col) == Some(decimal);
     for (i, e) in es.iter().enumerate() {
         let f = &e.form;
         let dec_here = dec.unwrap_or_else(|| dec_glyph_for(f.script));
@@ -271,7 +296,8 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
             if let Some(idx) = idx
                 && let Some((alt, text)) = point_at(e.raw, idx, dec_here, col.role)
             {
-                out.push(suggest(flag("sep_group_for_decimal", t, e, col).arg("read", f.money).arg("alt", &text), f.money, alt, Some(text)));
+                let key = if sure(i, true) { "sep_group_for_decimal" } else { "sep_group_for_decimal_ask" };
+                out.push(suggest(flag(key, t, e, col).arg("read", f.money).arg("alt", &text), f.money, alt, Some(text)));
                 continue;
             }
         }
@@ -281,15 +307,11 @@ fn column_forms(t: &Table, col: &Column, out: &mut Vec<Flag>) {
             let g = es.iter().find_map(|x| x.form.group).unwrap_or(',');
             let chars: Vec<char> = e.raw.chars().collect();
             if let Some(idx) = (0..chars.len()).rev().find(|j| Some(chars[*j]) == f.dec) {
+                let key = if sure(i, false) { "sep_decimal_for_group" } else { "sep_decimal_for_group_ask" };
                 // Same digits, no fraction: ×1000.
                 let alt = Money::new(f.money.minor, 0);
                 let text = checked(swap_char(e.raw, idx, g), alt, col.role);
-                out.push(suggest(
-                    flag("sep_decimal_for_group", t, e, col).arg("read", f.money).arg("alt", numparse::show_like_in(e.raw, alt, col.role)),
-                    f.money,
-                    alt,
-                    text,
-                ));
+                out.push(suggest(flag(key, t, e, col).arg("read", f.money).arg("alt", numparse::show_like_in(e.raw, alt, col.role)), f.money, alt, text));
                 continue;
             }
         }
@@ -448,16 +470,22 @@ fn delta(t: &Table, row: &model::Row, swap: Option<(&str, Money)>) -> Option<Mon
     }
 }
 
-fn balance(t: &Table, out: &mut Vec<Flag>) {
-    let Some(bcol) = t.column(Role::Balance) else { return };
-    let rows: Vec<&model::Row> = t.rows.iter().filter(|r| r.kind == RowKind::Data).collect();
-    let bal = |r: &model::Row| r.cell(&bcol.key).and_then(|c| c.effective()).and_then(|v| v.money());
-    let opening = t.opening_balance.as_ref().and_then(|p| Money::from_parts(p.minor.as_deref()?, p.scale).ok());
-    // Direction by the rows that add up one way only; both ways is the balance check's question.
+/// The balance in effect on a row.
+fn balance_of(bcol: &Column, r: &model::Row) -> Option<Money> {
+    r.cell(&bcol.key).and_then(|c| c.effective()).and_then(|v| v.money())
+}
+
+fn opening_balance(t: &Table) -> Option<Money> {
+    t.opening_balance.as_ref().and_then(|p| Money::from_parts(p.minor.as_deref()?, p.scale).ok())
+}
+
+/// Whether a row's movement is subtracted from the balance (`Some(true)`) or added, by the rows
+/// (in this order) that add up one way only. Both ways is the balance check's question: `None`.
+fn direction(t: &Table, bcol: &Column, rows: &[&model::Row], opening: Option<Money>) -> Option<bool> {
     let (mut plus, mut minus) = (0, 0);
     for i in 0..rows.len() {
-        let prev = if i == 0 { opening } else { bal(rows[i - 1]) };
-        let (Some(p), Some(d), Some(b)) = (prev, delta(t, rows[i], None), bal(rows[i])) else { continue };
+        let prev = if i == 0 { opening } else { balance_of(bcol, rows[i - 1]) };
+        let (Some(p), Some(d), Some(b)) = (prev, delta(t, rows[i], None), balance_of(bcol, rows[i])) else { continue };
         if d.is_zero() {
             continue;
         }
@@ -467,10 +495,15 @@ fn balance(t: &Table, out: &mut Vec<Flag>) {
             minus += 1;
         }
     }
-    if plus > 0 && minus > 0 {
-        return;
-    }
-    let sub = minus > 0;
+    (plus == 0 || minus == 0).then_some(minus > 0)
+}
+
+fn balance(t: &Table, out: &mut Vec<Flag>) {
+    let Some(bcol) = t.column(Role::Balance) else { return };
+    let rows: Vec<&model::Row> = t.rows.iter().filter(|r| r.kind == RowKind::Data).collect();
+    let bal = |r: &model::Row| balance_of(bcol, r);
+    let opening = opening_balance(t);
+    let Some(sub) = direction(t, bcol, &rows, opening) else { return };
     let step = |p: Money, d: Money| if sub { p.checked_sub(d).ok() } else { p.checked_add(d).ok() };
     let movers: Vec<&Column> = t.columns.iter().filter(|c| matches!(c.role, Role::Debit | Role::Credit | Role::Amount)).collect();
     let mut prev = opening;
@@ -518,18 +551,25 @@ impl Check for Separators {
     fn run(&self, doc: &Document) -> Vec<Flag> {
         let mut out = Vec::new();
         for t in &doc.tables {
-            for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
-                column_forms(t, col, &mut out);
-            }
-            match t.shape {
-                Shape::TotalsOnly => totals(t, &mut out),
-                Shape::Balance => balance(t, &mut out),
-                Shape::NoTotal => {}
-            }
+            table_flags(t, &mut out);
         }
         out
     }
 }
+
+/// This check's flags on one table.
+fn table_flags(t: &Table, out: &mut Vec<Flag>) {
+    for col in t.columns.iter().filter(|c| MONEY.contains(&c.role)) {
+        column_forms(t, col, out);
+    }
+    match t.shape {
+        Shape::TotalsOnly => totals(t, out),
+        Shape::Balance => balance(t, out),
+        Shape::NoTotal => {}
+    }
+}
+
+pub mod hard_pair;
 
 #[cfg(test)]
 mod tests;

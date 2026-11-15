@@ -118,7 +118,8 @@ struct PCell {
     raw: String,
     reads: Vec<Read>,
     bbox: [u32; 4],
-    /// High accuracy: the text layer has a number here, but the page shows no ink.
+    /// The text layer has a number here, but the page shows no ink (high accuracy; Fast for dates
+    /// and for money nothing on its page reconciles).
     unseen: bool,
     /// A text cell's slip at an edge, confirmed by reading it again trimmed (`spans`).
     span: Option<crate::spans::SpanFix>,
@@ -309,7 +310,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         let mut unseen: Vec<(usize, usize)> = Vec::new();
         if mode == Mode::Accurate {
             let t = std::time::Instant::now();
-            let second = second_reads(&img, p, &order, &roles, &boxes, first, digits, text_layer, &mut cols_reads);
+            let second = second_reads(&img, p, &order, &roles, &boxes, first, digits, text_layer, &mut cols_reads, &|_, _| true);
             unseen = second.unseen;
             let mut slots = second.missing;
             slots.sort_by_key(|s| format!("{s:?}"));
@@ -412,6 +413,35 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                 total = amount_col.map(|i| (cells[i].raw.clone(), cells[i].bbox));
             }
         }
+        // Fast trusts a text layer only where a wrong digit in it would show: money under a running
+        // balance, or in the column a printed total on this page adds up to. Everything else that
+        // nothing reconciles is read again by the number readers, cell by cell: dates, other money,
+        // and a total column whose sum differs from its total (the totals check can only say the
+        // table is off; this says which cell). A reading that does not support the layer is flagged
+        // (`second_read_flags`), as in high accuracy. The layer stays the value.
+        let balance = roles.contains(&Role::Balance);
+        let adds_up = text_layer && !balance && amount_col.is_some_and(|ai| total_adds_up(&rows, ai, roles[ai], total.as_ref().map(|t| t.0.as_str())));
+        let reread = |li: usize, r: Role| r == Role::Date || (r.is_money() && !balance && !(adds_up && Some(li) == amount_col));
+        if mode != Mode::Accurate && text_layer && roles.iter().enumerate().any(|(li, r)| reread(li, *r)) {
+            let t = std::time::Instant::now();
+            let mut cols: Vec<Vec<Vec<Read>>> = (0..order.len()).map(|li| rows.iter().map(|(_, c)| c[li].reads.clone()).collect()).collect();
+            let second = second_reads(&img, p, &order, &roles, &boxes, first, digits, true, &mut cols, &reread);
+            for (li, col) in cols.into_iter().enumerate() {
+                for (ri, reads) in col.into_iter().enumerate() {
+                    rows[ri].1[li].reads = reads;
+                }
+            }
+            for (ri, li) in second.unseen {
+                rows[ri].1[li].unseen = true;
+            }
+            let mut slots = second.missing;
+            slots.sort_by_key(|s| format!("{s:?}"));
+            slots.dedup();
+            for s in slots {
+                flags.push(Flag::new("pipeline", "pipe_second_missing").arg("slot", format!("{s:?}")).arg("page", p.i + 1).warn());
+            }
+            prof(p.i, "money re-reads", t);
+        }
         // Drop trailing fully empty rows (ruled but unused lines on the form).
         while rows.last().is_some_and(|(_, c)| c.iter().all(|x| x.raw.trim().is_empty() && x.reads.is_empty())) {
             rows.pop();
@@ -430,6 +460,22 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
         out.push(PTable { page: p.i, bbox: g.bbox, rtl, roles, headers, header_words, rows, total, opening });
     }
     (out, flags, img)
+}
+
+/// Whether the printed total on this page is the sum of its column's data rows (`ai`, logical).
+/// Without a total, or with a cell or the total that does not parse cleanly, it is not.
+fn total_adds_up(rows: &[(RowKind, Vec<PCell>)], ai: usize, role: Role, total: Option<&str>) -> bool {
+    let parse = |s: &str| parse_amount_in(s, CurrencyRules { decimals: 6 }, Sides::column(role, false)).ok().filter(|a| a.issues.is_empty()).map(|a| a.money);
+    let Some(want) = total.and_then(parse) else { return false };
+    let mut sum = model::Money::default();
+    for (_, cells) in rows.iter().filter(|(k, _)| *k == RowKind::Data) {
+        let Some(c) = cells.get(ai).filter(|c| !c.raw.trim().is_empty()) else { continue };
+        match parse(&c.raw).and_then(|m| sum.checked_add(m).ok()) {
+            Some(s) => sum = s,
+            None => return false,
+        }
+    }
+    sum.same_value(want)
 }
 
 /// A reading made only of digits and number punctuation: a number, whatever its column says.
@@ -470,7 +516,8 @@ struct SecondReads {
 /// Those are every number in a text layer (Fast trusts the layer) and any cell holding nothing but
 /// a number in a text column (Fast reads it as text). The new reads follow the first, which stays
 /// the cell's value, and `Cell::reads` shows them. A text-layer cell chooses the pair by its own
-/// digits; a scanned one by the script of its table.
+/// digits; a scanned one by the script of its table. `columns` chooses the columns by role (Fast
+/// reads only some dates and money of a text layer again).
 #[allow(clippy::too_many_arguments)]
 fn second_reads(
     img: &GrayImage,
@@ -482,12 +529,16 @@ fn second_reads(
     script: Script,
     text_layer: bool,
     cols: &mut [Vec<Vec<Read>>],
+    columns: &dyn Fn(usize, Role) -> bool,
 ) -> SecondReads {
     let is_text_role = |r: Role| matches!(r, Role::Details | Role::Other);
     let mut out = SecondReads { unseen: Vec::new(), missing: Vec::new() };
     let mut plan: Vec<(Digits, usize, usize, [u32; 4], Role)> = Vec::new();
     for (li, &c) in order.iter().enumerate() {
         let role = roles[li];
+        if !columns(li, role) {
+            continue;
+        }
         for (ri, reads) in cols[li].iter().enumerate() {
             let Some(read) = reads.first().filter(|r| !r.raw.trim().is_empty()) else { continue };
             // In a number column of a text layer, a dash or a word is left to the number check.
@@ -733,11 +784,27 @@ fn better_turn(upright: usize, turned: &[(u32, usize)]) -> Option<(u32, usize)> 
     (best.1 >= 20 && best.1 >= upright * 2).then_some(best)
 }
 
-/// Read a page. A scan that yields far less than it holds is tried at the other three angles,
+/// Read a page. A photographed page is cut out of its surround and seen square on first
+/// (`layout::rectify_page`): its ruling lines are straight again, and its grid can be found.
+fn process_page(p: &PageData, mode: Mode) -> PageOut {
+    let Some(image) = p.chars.is_empty().then(|| layout::rectify_page(&p.image)).flatten() else { return read_page(p, mode) };
+    let mut out = read_page(&PageData { i: p.i, dpi: p.dpi, image, chars: vec![] }, mode);
+    out.flags.push(Flag::new("pipeline", "pipe_page_rectified").arg("page", p.i + 1).info());
+    out
+}
+
+#[linkme::distributed_slice(model::REASONS)]
+static RECTIFY_REASONS: &[model::Reason] = &[model::Reason {
+    key: "pipe_page_rectified",
+    ar: "الصفحة {page} صورة ملتقطة: قُصّت من خلفيتها وعُدّل ميلها قبل القراءة",
+    en: "Page {page} is a photo: it was cut out of its background and straightened before reading",
+}];
+
+/// A scan that yields far less than it holds is tried at the other three angles,
 /// because sideways text reads as fragments that can look like numbers; one that reads mostly in
 /// doubt is tried upside down, where digits still read as digits. Healthy pages pay only for
 /// counting their glyphs. The angles run one after another: they would multiply the peak memory.
-fn process_page(p: &PageData, mode: Mode) -> PageOut {
+fn read_page(p: &PageData, mode: Mode) -> PageOut {
     let t0 = std::time::Instant::now();
     let first = process_upright(p, mode);
     if !p.chars.is_empty() || model::engine(Slot::Text).is_none() {
@@ -856,12 +923,16 @@ fn no_layer_flags(table: &Table) -> Vec<Flag> {
 
 /// What the second reads of high accuracy found. A number in a number column can change the
 /// totals, so it is an error; one in a text column a warning. A number two OCR readers read is
-/// left to the agreement check, which skips text-layer cells and text columns.
-fn second_read_flags(table: &Table, unseen: &[(String, String)]) -> Vec<Flag> {
+/// left to the agreement check, which skips text-layer cells and text columns. `text_columns`:
+/// also the numbers of text columns (high accuracy reads those again; Fast does not).
+fn second_read_flags(table: &Table, unseen: &[(String, String)], text_columns: bool) -> Vec<Flag> {
     let mut flags = Vec::new();
     for r in &table.rows {
         for (c, col) in r.cells.iter().zip(&table.columns) {
             let is_text = matches!(col.role, Role::Details | Role::Other);
+            if is_text && !text_columns {
+                continue;
+            }
             let level = |f: Flag| if is_text { f.warn() } else { f };
             let at = model::CellRef::new(&table.id, &r.id, &c.col);
             if unseen.iter().any(|(row, col)| *row == r.id && *col == c.col) {
@@ -912,7 +983,10 @@ fn crops_to_keep(o: &PageOut, mode: Mode) -> Option<HashMap<[u32; 4], ocr_common
             .flat_map(|t| t.rows.iter().flat_map(move |(_, cells)| cells.iter().zip(&t.roles)))
             .filter(|(c, r)| crate::harvest::numeric(**r) && (c.reads.len() >= 2 || !c.raw.trim().is_empty()))
     };
-    if mode != Mode::Accurate && !numbers().any(|(c, _)| c.reads.len() >= 2 && c.reads[1..].iter().any(|r| r.raw != c.reads[0].raw)) {
+    // A text-layer cell read again (Fast: dates, money nothing reconciles) is never a
+    // disagreement the harvest answers: the agreement check skips the layer.
+    let disputed = |c: &PCell| c.reads.len() >= 2 && c.reads[0].reader != "text-layer" && c.reads[1..].iter().any(|r| r.raw != c.reads[0].raw);
+    if mode != Mode::Accurate && !numbers().any(|(c, _)| disputed(c)) {
         return None;
     }
     Some(numbers().filter_map(|(c, _)| Some((c.bbox, crate::harvest::crop(&o.image, c.bbox)?))).collect())
@@ -1197,9 +1271,9 @@ impl Collected {
                 }
             }
             flags.extend(no_layer_flags(&table));
-            if opts.mode == Mode::Accurate {
-                flags.extend(second_read_flags(&table, &unseen));
-            }
+            // Fast reads text-layer dates again, and money nothing on its page reconciles
+            // (`page_tables`); no other cell of a fast reading has a text-layer first read and more.
+            flags.extend(second_read_flags(&table, &unseen, opts.mode == Mode::Accurate));
             doc.tables.push(table);
         }
         let rtl = doc.tables.first().map_or_else(
