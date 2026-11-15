@@ -39,6 +39,7 @@ check-duplicates = { path = "../../checks/duplicates" }
 check-hijri = { path = "../../checks/hijri" }
 check-invoice = { path = "../../checks/invoice" }
 check-letter = { path = "../../checks/letter" }
+check-no-table = { path = "../../checks/no-table" }
 check-numbers = { path = "../../checks/numbers" }
 check-online = { path = "../../checks/online" }
 check-outliers = { path = "../../checks/outliers" }

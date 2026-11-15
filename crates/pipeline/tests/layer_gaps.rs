@@ -4,7 +4,7 @@
 //! in doubt; what cannot be read stays an open question. Fake readers stand in.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use image::{GrayImage, Luma};
 use model::{Document, Engine, Hints, Mode, PageInput, Placement, Read, ReadSink, Slot, Source, SourceKind, TextChar};
@@ -25,6 +25,8 @@ static CASE: Mutex<Option<Case>> = Mutex::new(None);
 static ONE: Mutex<()> = Mutex::new(());
 /// Line-reader jobs, to show which lines went to it.
 static TEXT_JOBS: AtomicUsize = AtomicUsize::new(0);
+/// The page is [`page`], with its table (not [`label_page`]).
+static TABLE_PAGE: AtomicBool = AtomicBool::new(false);
 
 struct Fake(Slot);
 
@@ -39,6 +41,19 @@ impl Engine for Fake {
         self.0
     }
     fn read(&self, page: &PageInput<'_>, _: &Hints, out: &mut dyn ReadSink) -> Result<(), String> {
+        // Fast reads the table's dates again (no total reconciles them): the number readers see
+        // what the layer says there.
+        if matches!(self.0, Slot::NumA | Slot::NumB)
+            && TABLE_PAGE.load(Ordering::SeqCst)
+            && !page.cells.is_empty()
+            && page.cells.iter().all(|j| table_text(j.bbox).is_some())
+        {
+            for j in page.cells {
+                let raw = table_text(j.bbox).unwrap_or_default();
+                out.push(j.idx, Read { reader: "fake".into(), raw: raw.into(), p_min: 0.99, alts: vec![] });
+            }
+            return Ok(());
+        }
         let case = CASE.lock().map_err(|e| e.to_string())?;
         let c = case.as_ref().ok_or("no case")?;
         let raw = match self.0 {
@@ -77,6 +92,29 @@ fn rect(g: &mut GrayImage, x0: u32, y0: u32, w: u32, h: u32) {
 
 const LINE: [u32; 4] = [300, 900, 400, 30];
 
+/// The table of [`page`]: column edges, top, row height, and its rows (the first is the header).
+const XS: [u32; 4] = [100, 500, 800, 1100];
+const Y0: u32 = 100;
+const RH: u32 = 50;
+const ROWS: [(&str, &str, &str); 4] =
+    [("Details", "Amount", "Date"), ("Rent", "1,000.00", "03/01/2025"), ("Fees", "250.50", "15/01/2025"), ("Water", "49.50", "20/01/2025")];
+
+/// What the page prints in the table cell at `bbox`, if it is one.
+fn table_text(bbox: [u32; 4]) -> Option<&'static str> {
+    let (x, y) = (bbox[0] + bbox[2] / 2, bbox[1] + bbox[3] / 2);
+    if !(Y0..Y0 + ROWS.len() as u32 * RH).contains(&y) || !(XS[0]..XS[3]).contains(&x) {
+        return None;
+    }
+    let row = ROWS[((y - Y0) / RH) as usize];
+    Some(if x < XS[1] {
+        row.0
+    } else if x < XS[2] {
+        row.1
+    } else {
+        row.2
+    })
+}
+
 /// How much of the line below the table the layer has text for.
 #[derive(Clone, Copy, PartialEq)]
 enum Layer {
@@ -92,8 +130,9 @@ enum Layer {
 /// and below it one line of ink: a long word and six digit-shaped glyphs. `date_gap`: the layer
 /// has no text for the second row's date.
 fn page(layer: Layer, date_gap: bool) -> PageData {
+    TABLE_PAGE.store(true, Ordering::SeqCst);
     let mut img = GrayImage::from_pixel(1240, 1754, Luma([255]));
-    let (xs, y0, rh, n) = ([100u32, 500, 800, 1100], 100u32, 50u32, 4u32);
+    let (xs, y0, rh, n) = (XS, Y0, RH, ROWS.len() as u32);
     for r in 0..=n {
         rect(&mut img, xs[0], y0 + r * rh, xs[3] - xs[0] + 2, 2);
     }
@@ -106,12 +145,13 @@ fn page(layer: Layer, date_gap: bool) -> PageData {
             chars.push(TextChar { ch, bbox: [x as f32 + 10.0 * i as f32, y as f32, 9.0, 18.0] });
         }
     };
-    let rows = [("Details", "Amount", "Date"), ("Rent", "1,000.00", "03/01/2025"), ("Fees", "250.50", "15/01/2025"), ("Water", "49.50", "20/01/2025")];
-    for (r, (d, a, t)) in rows.iter().enumerate() {
+    for (r, (d, a, t)) in ROWS.iter().enumerate() {
         let y = y0 + r as u32 * rh + 15;
         put(xs[0] + 20, y, d);
         put(xs[1] + 20, y, a);
         if r > 0 {
+            // Amounts and dates show on the page too (Fast reads them again: no total here).
+            rect(&mut img, xs[1] + 20, y, 80, 18);
             rect(&mut img, xs[2] + 20, y, 100, 18);
         }
         if !(date_gap && r == 2) {
@@ -235,6 +275,7 @@ enum Pic {
 /// A text-layer page with one line and no table: six label glyphs 9 px wide, 2 px apart, `ink_h`
 /// tall, in the layer as "Total:" (or "125000" for `Pic::Minus`), then `space` px, then `pic`.
 fn label_page(ink_h: u32, space: u32, pic: Pic) -> PageData {
+    TABLE_PAGE.store(false, Ordering::SeqCst);
     let mut img = GrayImage::from_pixel(1240, 600, Luma([255]));
     let (x0, y0) = (300u32, 200u32);
     let mut chars = Vec::new();

@@ -53,6 +53,7 @@ dependencies = [
  "check-hijri",
  "check-invoice",
  "check-letter",
+ "check-no-table",
  "check-numbers",
  "check-online",
  "check-outliers",
@@ -458,9 +459,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "check-no-table"
+version = "0.1.0"
+dependencies = [
+ "linkme",
+ "model",
+ "numparse",
+]
+
+[[package]]
 name = "check-numbers"
 version = "0.1.0"
 dependencies = [
+ "check-common",
  "linkme",
  "model",
  "numparse",
@@ -552,9 +563,11 @@ name = "check-total-row"
 version = "0.1.0"
 dependencies = [
  "check-common",
+ "check-subtotals",
  "linkme",
  "model",
  "numparse",
+ "serde_json",
 ]
 
 [[package]]
@@ -2803,6 +2816,7 @@ dependencies = [
  "check-completeness",
  "check-dates",
  "check-duplicates",
+ "check-no-table",
  "check-numbers",
  "check-outliers",
  "check-serials",
@@ -2818,6 +2832,7 @@ dependencies = [
  "model",
  "numparse",
  "ocr-common",
+ "ooxml",
  "rayon",
  "serde_json",
  "unicode-normalization",
@@ -4485,6 +4500,7 @@ dependencies = [
  "check-hijri",
  "check-invoice",
  "check-letter",
+ "check-no-table",
  "check-numbers",
  "check-online",
  "check-outliers",

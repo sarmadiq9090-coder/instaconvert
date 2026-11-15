@@ -256,12 +256,17 @@ pub fn table_diff(t: &Table) -> Option<Money> {
     Some(main)
 }
 
+/// The reason of the page-level flag a page gets when it holds numbers but no table was found to
+/// hold them (the `no-table` check). Its numbers have nothing to be reconciled against: a document
+/// with such a page is never "consistent", even after the flag is decided.
+pub const TABLE_NOT_DETECTED: &str = "ntb_table_not_detected";
+
 pub fn recompute_summary(doc: &mut Document) {
     let rows: u32 = doc.tables.iter().map(|t| t.rows.iter().filter(|r| r.kind == RowKind::Data).count() as u32).sum();
     let open = doc.flags.iter().filter(|f| f.is_open()).count() as u32;
     let open_err = doc.flags.iter().filter(|f| f.is_open() && f.severity == Severity::Error).count();
 
-    let mut checkable = !doc.tables.is_empty();
+    let mut checkable = !doc.tables.is_empty() && !doc.flags.iter().any(|f| f.reason == TABLE_NOT_DETECTED);
     let mut mismatch: Option<Money> = None;
     let mut total_diff = Money::default();
     let mut any_balance = false;

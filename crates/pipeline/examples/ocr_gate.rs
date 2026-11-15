@@ -38,8 +38,10 @@ extern crate check_agreement;
 extern crate check_balance;
 extern crate check_completeness;
 extern crate check_dates;
+extern crate check_no_table;
 extern crate check_numbers;
 extern crate check_serials;
+extern crate check_subtotals;
 extern crate check_text_spans;
 extern crate check_total_row;
 extern crate check_totals;
@@ -804,7 +806,8 @@ fn score_doc(doc: &Document, truth: &J, digits: &str, prefix: &str, r: &mut Page
                         }
                     }
                     if !ok && !covered {
-                        r.silent.push(format!("{} t{ti} r{ri} {k}: want {want:?} got {got:?}", r.id));
+                        let reads: Vec<String> = cell.map(|c| c.reads.iter().map(|x| format!("{}={:?}", x.reader, x.raw)).collect()).unwrap_or_default();
+                        r.silent.push(format!("{} t{ti} r{ri} {k}: want {want:?} got {got:?} reads [{}] {:?}", r.id, reads.join(", "), pt.shape));
                     }
                 }
             }

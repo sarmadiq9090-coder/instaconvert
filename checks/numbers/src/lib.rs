@@ -23,6 +23,7 @@
 
 use std::collections::BTreeMap;
 
+use check_common::{Convention, Settled, column_marks, convention};
 use linkme::distributed_slice;
 use model::walk::{CellView, cells_with, display_text};
 use model::{CHECKS, Check, Document, Flag, Reason, Role, RowKind, Shape, Table};
@@ -245,54 +246,6 @@ static REASONS: &[Reason] = &[
 
 const MONEY: [Role; 4] = [Role::Amount, Role::Debit, Role::Credit, Role::Balance];
 
-/// Currencies printed with "." for thousands and "," for decimals.
-const EURO_STYLE: &[&str] = &["EUR", "TRY", "BRL", "ARS", "IDR", "VND", "DKK", "CLP", "COP"];
-
-/// (English, European) evidence among these texts; only amounts that parse cleanly
-/// count ("35.13." says nothing). European counts only for unmistakable forms with a
-/// dot ("1.234,56", "1.234.567"); a lone "35,13" is a per-cell question, not evidence.
-fn evidence<'a>(raws: impl Iterator<Item = &'a str>) -> (usize, usize) {
-    // European forms always carry the parser's "ambiguous separator" note; nothing else.
-    let clean = |r: &str| parse_amount(r.trim(), CurrencyRules { decimals: 6 }).is_ok_and(|a| a.issues.iter().all(|i| *i == Issue::AmbiguousSeparator));
-    raws.filter(|r| clean(r)).fold((0, 0), |(e, u), r| match separator_use(r) {
-        SepUse::English => (e + 1, u),
-        SepUse::European if r.contains('.') => (e, u + 1),
-        _ => (e, u),
-    })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Convention {
-    /// "," groups, "." is decimal: the default, or confirmed.
-    English,
-    European,
-    /// Evidence both ways: the cells that read both ways are questions.
-    Mixed,
-    /// No evidence at all: the market default (English), noted once per table.
-    Assumed,
-}
-
-fn money_raws(t: &Table) -> impl Iterator<Item = &str> {
-    t.rows.iter().flat_map(move |r| t.columns.iter().filter(|c| MONEY.contains(&c.role)).filter_map(move |c| r.cell(&c.key))).map(|c| c.raw.as_str())
-}
-
-/// The column's convention: its own evidence, then a euro-style currency, then the
-/// document's evidence, then the market default (English, `Assumed`).
-fn convention(doc: &Document, t: &Table, col: &model::Column) -> Convention {
-    let raws = t.rows.iter().filter_map(|r| r.cell(&col.key)).map(|c| c.raw.as_str());
-    let from = |(e, u): (usize, usize)| match (e, u) {
-        (0, 0) => None,
-        (_, 0) => Some(Convention::English),
-        (0, _) => Some(Convention::European),
-        _ => Some(Convention::Mixed),
-    };
-    let euro_cur = col.cur.as_deref().is_some_and(|c| EURO_STYLE.iter().any(|x| x.eq_ignore_ascii_case(c)));
-    from(evidence(raws))
-        .or(euro_cur.then_some(Convention::European))
-        .or_else(|| from(evidence(doc.tables.iter().flat_map(money_raws))))
-        .unwrap_or(Convention::Assumed)
-}
-
 /// `raw` with each `sep` that sits between two digits replaced by `with` (or removed).
 fn swap_between_digits(raw: &str, sep: char, with: Option<char>) -> String {
     let cs: Vec<char> = raw.chars().collect();
@@ -429,21 +382,16 @@ impl Check for Numbers {
                 }
                 continue;
             }
-            let cm = marks.entry((v.table.id.as_str(), v.column.key.as_str())).or_insert_with(|| {
-                let raws = v.table.rows.iter().filter(|r| r.kind == RowKind::Data).filter_map(|r| r.cell(&v.column.key)).map(|c| c.raw.as_str());
-                ColumnMarks::scan(v.column.header.as_deref(), raws)
-            });
+            let cm = marks.entry((v.table.id.as_str(), v.column.key.as_str())).or_insert_with(|| column_marks(v.table, v.column));
             match parse_amount_in(raw, CurrencyRules::for_code(v.column.cur.as_deref()), cm.sides(v.column.role, raw)) {
                 Err(AmountError::TooLarge) => out.push(f("num_too_large")),
                 Err(_) => out.push(f("num_unparsed")),
                 Ok(a) => {
-                    // "1.234,56" in a European column is not a question.
-                    let settled_eu = separator_use(raw) == SepUse::European && convention(doc, v.table, v.column) == Convention::European;
+                    // "1.234,56" in a European column is not a question, nor marks that are all
+                    // part of the locale's symbols (the Arabic minus «؜-»).
+                    let settled = Settled::of(doc, v.table, v.column, raw);
                     let chars = number_charset(raw, v.column.cur.as_deref());
-                    // Marks that are all part of the locale's symbols (the Arabic minus «؜-») are not hidden.
-                    let marks_in_symbols = chars.as_ref().is_some_and(|c| c.stray_marks.is_empty());
-                    let skip = |i: &Issue| (settled_eu && *i == Issue::AmbiguousSeparator) || (marks_in_symbols && *i == Issue::BidiMarks);
-                    for i in a.issues.into_iter().filter(|i| !skip(i)) {
+                    for i in a.issues.into_iter().filter(|i| !settled.skips(i)) {
                         let key = match i {
                             Issue::MixedScripts => "num_mixed_scripts",
                             Issue::BadGrouping => "num_bad_grouping",
