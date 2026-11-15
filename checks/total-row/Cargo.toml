@@ -1,6 +1,6 @@
 [package]
 name = "check-total-row"
-description = "A table's total row read as data, and a printed total whose decimals differ from its column"
+description = "A table's total row read as data, a printed total whose decimals differ from its column, and total-row cells that do not read or do not agree"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -10,9 +10,11 @@ publish.workspace = true
 model.workspace = true
 linkme.workspace = true
 check-common = { path = "../common" }
+numparse.workspace = true
 
 [dev-dependencies]
-numparse.workspace = true
+serde_json.workspace = true
+check-subtotals = { path = "../subtotals" }
 
 [lints]
 workspace = true
