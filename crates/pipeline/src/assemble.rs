@@ -123,6 +123,8 @@ struct PCell {
     unseen: bool,
     /// A text cell's slip at an edge, confirmed by reading it again trimmed (`spans`).
     span: Option<crate::spans::SpanFix>,
+    /// OCR pages only: the tight-ink box the readers were given (`Cell::ink`).
+    ink: Option<[u32; 4]>,
 }
 
 struct PTable {
@@ -332,6 +334,7 @@ fn page_tables(p: &PageData, mode: Mode, text_layer: bool) -> (Vec<PTable>, Vec<
                         bbox: boxes[gr][c].unwrap_or_else(|| g.cell(gr, c)),
                         unseen: unseen.contains(&(ri, li)),
                         span: None,
+                        ink: if text_layer { None } else { boxes[gr][c] },
                     }
                 })
                 .collect();
@@ -1193,6 +1196,7 @@ impl Collected {
                                 crop_ref: Some(CropRef { page: seg.page, bbox: c.bbox, sha256: None }),
                                 reads: c.reads,
                                 fix: None,
+                                ink: c.ink,
                             }
                         })
                         .collect();
@@ -1412,7 +1416,7 @@ mod no_layer_tests {
 
     fn cell(col: &str, raw: &str, ink: bool) -> Cell {
         let reads = if ink { vec![Read { reader: "text-layer-ink".into(), raw: String::new(), p_min: 0.0, alts: vec![] }] } else { vec![] };
-        Cell { col: col.into(), raw: raw.into(), value: None, crop_ref: None, reads, fix: None }
+        Cell { col: col.into(), raw: raw.into(), value: None, crop_ref: None, reads, fix: None, ink: None }
     }
 
     #[test]

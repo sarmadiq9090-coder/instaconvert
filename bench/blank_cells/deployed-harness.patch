@@ -1,0 +1,169 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -11,6 +11,22 @@
+ use check_numbers as _;
+ use check_separators as _;
+ use check_serials as _;
++use check_balance as _;
++use check_columns as _;
++use check_completeness as _;
++use check_duplicates as _;
++use check_hijri as _;
++use check_invoice as _;
++use check_letter as _;
++use check_online as _;
++use check_outliers as _;
++use check_subtotals as _;
++use check_templates as _;
++use check_text_order as _;
++use check_text_spans as _;
++use check_total_row as _;
++use check_totals as _;
++use check_words as _;
+ use engine_indic_digits as _;
+ use engine_ppocr as _;
+ 
+@@ -59,6 +75,10 @@
+     script: String,
+     shape: Shape,
+     tight: bool,
++    /// Column currency None, as the pipeline builds columns (assemble.rs).
++    cur_none: bool,
++    /// Paper margin added around a tight detector crop before `tight_ink` (0 = the crop is the cell).
++    ink_pad: u32,
+     kinds: Vec<String>,
+     limit: usize,
+     offset: usize,
+@@ -124,6 +144,24 @@
+     Ok((img, sha))
+ }
+ 
++/// `Cell::ink` as the pipeline records it: `layout::tight_ink` on the cell box. A detector crop
++/// that is tight around the text first gets `pad` px of paper around it, so that its text does not
++/// touch the border (which `tight_ink` drops as ruling-line remains).
++fn cell_ink(img: &image::GrayImage, pad: u32) -> Option<[u32; 4]> {
++    if pad == 0 {
++        return layout::tight_ink(img, [0, 0, img.width(), img.height()]);
++    }
++    let mut px: Vec<u8> = img.as_raw().clone();
++    px.sort_unstable();
++    let paper = px[px.len() * 95 / 100];
++    let (w, h) = (img.width() + 2 * pad, img.height() + 2 * pad);
++    let mut big = image::GrayImage::from_pixel(w, h, image::Luma([paper]));
++    image::imageops::overlay(&mut big, img, i64::from(pad), i64::from(pad));
++    let [x, y, bw, bh] = layout::tight_ink(&big, [0, 0, w, h])?;
++    // Size as found (its 3 px margin may reach into the added paper); position in crop pixels.
++    Some([x.saturating_sub(pad), y.saturating_sub(pad), bw, bh])
++}
++
+ fn die(msg: &str) -> ! {
+     eprintln!("error: {msg}\n\n{USAGE}");
+     std::process::exit(2)
+@@ -132,6 +170,8 @@
+ fn parse_args() -> Args {
+     let mut kv: BTreeMap<String, String> = BTreeMap::new();
+     let mut tight = false;
++    let mut cur_none = false;
++    let mut ink_pad = 0u32;
+     let mut text = false;
+     let mut text_visual = false;
+     let mut it = std::env::args().skip(1);
+@@ -142,6 +182,8 @@
+                 std::process::exit(0)
+             }
+             "--tight-ink" => tight = true,
++            "--cur-none" => cur_none = true,
++            "--ink-pad" => ink_pad = it.next().and_then(|s| s.parse().ok()).unwrap_or(0),
+             "--text" => text = true,
+             "--text-visual" => text_visual = true,
+             s if s.starts_with("--") => {
+@@ -213,6 +255,8 @@
+         script,
+         shape,
+         tight,
++        cur_none,
++        ink_pad,
+         kinds: get("kinds").unwrap_or_else(|| "amount,date,serial".into()).split(',').map(str::to_string).collect(),
+         limit: num("limit", usize::MAX),
+         offset: num("offset", 0),
+@@ -407,9 +451,10 @@
+     let missing: Vec<&str> = order.iter().filter(|(_, r)| r.is_none()).map(|(s, _)| *s).collect();
+     let raw = reads.first().map(|r| r.raw.clone()).unwrap_or_default();
+     // Column currency from the label's `cur` (INDIC_APP_V5.md); absent = None, as before.
+-    let cur: Option<String> = label["cur"].as_str().map(str::to_string);
++    let cur: Option<String> = if a.cur_none { None } else { label["cur"].as_str().map(str::to_string) };
+     let value = parse_value(role, &raw, cur.as_deref(), column_dmy(&raw));
+-    let cell = Cell { col: "c".into(), raw: raw.clone(), value: value.clone(), crop_ref: None, reads: reads.clone(), fix: None };
++    let ink = cell_ink(&img, a.ink_pad);
++    let cell = Cell { col: "c".into(), raw: raw.clone(), value: value.clone(), crop_ref: None, reads: reads.clone(), fix: None, ink };
+     let table = Table {
+         id: "t0".into(),
+         shape: a.shape,
+@@ -420,10 +465,17 @@
+     let doc: Document = model::build::doc(vec![table]);
+     let mut flags: Vec<J> = Vec::new();
+     let mut agreement = None;
+-    let mut checks: Vec<_> = CHECKS.iter().filter(|c| a.checks.iter().any(|k| k == c.id())).collect();
++    let mut other_flags: Vec<J> = Vec::new();
++    let mut checks: Vec<_> = CHECKS.iter().filter(|c| a.checks.iter().any(|k| k == "all" || k == c.id())).collect();
+     checks.sort_by_key(|c| c.id());
+     for c in checks {
+         for f in c.run(&doc) {
++            // Cell and row flags only, as ocr_gate counts them: a table- or document-level flag
++            // (e.g. `bal_no_opening` on a one-row balance table) is about the one-cell document.
++            if !f.cell.as_deref().is_some_and(|c| c == "t0/r0" || c.starts_with("t0/r0/")) {
++                other_flags.push(json!({"check": f.check, "reason": f.reason, "cell": f.cell}));
++                continue;
++            }
+             if c.id() == "agreement" {
+                 agreement.get_or_insert(match f.reason.as_str() {
+                     "agr_disagree" => "disagree",
+@@ -447,12 +499,12 @@
+     let error_flags = flags.iter().filter(|f| f["severity"] == "error").count();
+     json!({
+         "id": id, "sha": sha, "kind": kind, "gt": label["text"], "indic_label": label["indic"], "cur": cur,
+-        "script": script, "script_evidence": evidence, "bbox": bbox,
++        "script": script, "script_evidence": evidence, "bbox": bbox, "ink": ink,
+         "num_a": read_json(&na), "num_b": read_json(&nb), "indic_a": read_json(&ia), "indic_b": read_json(&ib),
+         "reads_order": order.iter().filter(|(_, r)| r.is_some()).map(|(s, _)| *s).collect::<Vec<_>>(),
+         "missing_slots": missing,
+         "agreement": agreement,
+-        "shown": raw, "value": value, "flags": flags,
++        "shown": raw, "value": value, "flags": flags, "other_flags": other_flags,
+         "accepted": flags.is_empty(), "error_flags": error_flags,
+     })
+ }
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,6 +21,22 @@
+ check-dates = { path = "../../checks/dates" }
+ check-serials = { path = "../../checks/serials" }
+ check-separators = { path = "../../checks/separators" }
++check-balance = { path = "../../checks/balance" }
++check-columns = { path = "../../checks/columns" }
++check-completeness = { path = "../../checks/completeness" }
++check-duplicates = { path = "../../checks/duplicates" }
++check-hijri = { path = "../../checks/hijri" }
++check-invoice = { path = "../../checks/invoice" }
++check-letter = { path = "../../checks/letter" }
++check-online = { path = "../../checks/online" }
++check-outliers = { path = "../../checks/outliers" }
++check-subtotals = { path = "../../checks/subtotals" }
++check-templates = { path = "../../checks/templates" }
++check-text-order = { path = "../../checks/text-order" }
++check-text-spans = { path = "../../checks/text-spans" }
++check-total-row = { path = "../../checks/total-row" }
++check-totals = { path = "../../checks/totals" }
++check-words = { path = "../../checks/words" }
+ image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+ rayon = "1.12"
+ serde = { version = "1.0", features = ["derive"] }
+@@ -29,7 +45,7 @@
+ 
+ # `crates/models` with one hook (models-shim/src/lib.rs): a candidate NumB file that is not
+ # the pinned sha256 can be loaded under the manifest name `ppocr-v5-ar-rec`.
+-[patch."file:///home/user/ic-deployed-wt/crates/models"]
++[patch."file:///E:/fast kiwi pro neq/ic-indicsafe/crates/models"]
+ models = { path = "models-shim" }
+ 
+ # opt-level as the app's release profile; no lto/strip, more codegen units (build time only).

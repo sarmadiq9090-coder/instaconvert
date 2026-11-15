@@ -197,6 +197,7 @@ fn add_tables(doc: &mut Document, page: u32, reader_id: &str, reading: &PageRead
                             crop_ref: bbox.map(|bbox| CropRef { page, bbox, sha256: None }),
                             reads: vec![Read { reader: reader_id.to_string(), raw: c.text.clone(), p_min: c.conf.unwrap_or(0.0), alts: Vec::new() }],
                             fix: None,
+                            ink: None,
                         }
                     })
                     .collect(),
