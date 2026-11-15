@@ -781,11 +781,27 @@ fn better_turn(upright: usize, turned: &[(u32, usize)]) -> Option<(u32, usize)> 
     (best.1 >= 20 && best.1 >= upright * 2).then_some(best)
 }
 
-/// Read a page. A scan that yields far less than it holds is tried at the other three angles,
+/// Read a page. A photographed page is cut out of its surround and seen square on first
+/// (`layout::rectify_page`): its ruling lines are straight again, and its grid can be found.
+fn process_page(p: &PageData, mode: Mode) -> PageOut {
+    let Some(image) = p.chars.is_empty().then(|| layout::rectify_page(&p.image)).flatten() else { return read_page(p, mode) };
+    let mut out = read_page(&PageData { i: p.i, dpi: p.dpi, image, chars: vec![] }, mode);
+    out.flags.push(Flag::new("pipeline", "pipe_page_rectified").arg("page", p.i + 1).info());
+    out
+}
+
+#[linkme::distributed_slice(model::REASONS)]
+static RECTIFY_REASONS: &[model::Reason] = &[model::Reason {
+    key: "pipe_page_rectified",
+    ar: "الصفحة {page} صورة ملتقطة: قُصّت من خلفيتها وعُدّل ميلها قبل القراءة",
+    en: "Page {page} is a photo: it was cut out of its background and straightened before reading",
+}];
+
+/// A scan that yields far less than it holds is tried at the other three angles,
 /// because sideways text reads as fragments that can look like numbers; one that reads mostly in
 /// doubt is tried upside down, where digits still read as digits. Healthy pages pay only for
 /// counting their glyphs. The angles run one after another: they would multiply the peak memory.
-fn process_page(p: &PageData, mode: Mode) -> PageOut {
+fn read_page(p: &PageData, mode: Mode) -> PageOut {
     let t0 = std::time::Instant::now();
     let first = process_upright(p, mode);
     if !p.chars.is_empty() || model::engine(Slot::Text).is_none() {

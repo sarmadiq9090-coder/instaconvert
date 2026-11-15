@@ -16,7 +16,7 @@ pub use decide::{Decision, DecisionError, apply_decision, user_edit};
 pub use doc::*;
 pub use money::{Money, MoneyError};
 pub use registry::*;
-pub use summary::{newest_first, printed_total_diff, recompute_summary, role_key, side_total_diffs, status_key, table_diff};
+pub use summary::{TABLE_NOT_DETECTED, newest_first, printed_total_diff, recompute_summary, role_key, side_total_diffs, status_key, table_diff};
 
 /// The product's marketing name. The ONLY place it lives in Rust code
 /// (the UI reads it from `/api/app/info`). Technical names (repo `instaconvert`,

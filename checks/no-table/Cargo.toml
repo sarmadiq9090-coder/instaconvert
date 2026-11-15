@@ -1,0 +1,15 @@
+[package]
+name = "check-no-table"
+description = "Numbers with no table to hold them (a photo whose grid was not found): a page error, and every number flagged"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+model.workspace = true
+numparse.workspace = true
+linkme.workspace = true
+
+[lints]
+workspace = true
